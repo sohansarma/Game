@@ -39,10 +39,14 @@ export const PLAYERS = [
 const MAX_ACTIONS = 700; // a table that drags on this long is scored as it stands
 
 export class BluffTable {
-  constructor(rng, first = 0) {
+  /** n players (2–4). The deck is cut into n hands; with 3 players the first seat gets the odd card. */
+  constructor(rng, first = 0, n = 4) {
     this.rng = rng;
+    this.n = n;
     const deck = rng.shuffle([...Array(52).keys()]);
-    this.hands = [0, 1, 2, 3].map((p) => deck.slice(p * 13, p * 13 + 13));
+    const size = (p) => Math.floor(52 / n) + (p < 52 % n ? 1 : 0);
+    let at = 0;
+    this.hands = [...Array(n).keys()].map((p) => deck.slice(at, (at += size(p))));
     this.pile = []; // [{ p, cards, n }]
     this.rank = null; // claimed rank of this round (null = the next player leads)
     this.turn = first;
@@ -54,12 +58,12 @@ export class BluffTable {
     this.over = false;
     this.winner = null;
     this.reason = '';
-    this.events = [{ t: 'deal', first, counts: this.hands.map((h) => h.length), hand: this.hands[0].slice() }];
-    // stats for scoring the human (seat 0)
-    this.caught = [0, 0, 0, 0]; // correct calls made
-    this.escaped = [0, 0, 0, 0]; // lies that got away
-    this.wrongCalls = [0, 0, 0, 0];
-    for (let p = 0; p < 4; p++) this.checkQuads(p);
+    this.events = [{ t: 'deal', first, n, counts: this.hands.map((h) => h.length), hands: this.hands.map((h) => h.slice()) }];
+    // per-seat stats (the league scores seat 0)
+    this.caught = Array(n).fill(0); // correct calls made
+    this.escaped = Array(n).fill(0); // lies that got away
+    this.wrongCalls = Array(n).fill(0);
+    for (let p = 0; p < n; p++) this.checkQuads(p);
   }
 
   get pileCards() { return this.pile.reduce((a, x) => a + x.cards.length, 0); }
@@ -117,7 +121,7 @@ export class BluffTable {
     if (this.over) return true;
     this.passes++;
     this.events.push({ t: 'pass', p });
-    if (this.passes >= 3) {
+    if (this.passes >= this.n - 1) {
       this.burned += this.pileCards;
       this.events.push({ t: 'burn', n: this.pileCards, leader: lastP });
       this.newRound(lastP);
@@ -154,7 +158,7 @@ export class BluffTable {
   }
 
   next() {
-    this.turn = (this.turn + 1) % 4;
+    this.turn = (this.turn + 1) % this.n;
     this.tick();
   }
 
@@ -176,12 +180,17 @@ export class BluffTable {
   /** 1-based place: the winner first, then fewest cards (ties go to whoever sits closer after the winner). */
   placeOf(p) {
     if (!this.over) return null;
-    const order = [0, 1, 2, 3].sort((a, b) => {
+    return this.order().indexOf(p) + 1;
+  }
+
+  /** Seats from 1st to last. */
+  order() {
+    const n = this.n;
+    return [...Array(n).keys()].sort((a, b) => {
       if (a === this.winner) return -1;
       if (b === this.winner) return 1;
-      return this.hands[a].length - this.hands[b].length || (a - this.winner + 4) % 4 - (b - this.winner + 4) % 4;
+      return this.hands[a].length - this.hands[b].length || (a - this.winner + n) % n - (b - this.winner + n) % n;
     });
-    return order.indexOf(p) + 1;
   }
 }
 
@@ -270,6 +279,7 @@ class BluffLeague {
     this.last = null;
     this.events = [];
     this.mySide = 0;
+    this.players = PLAYERS.map((x, i) => ({ ...x, human: i === 0 }));
     this.newMatch();
   }
 
@@ -346,6 +356,82 @@ class BluffLeague {
     this.overReason = `Left the league after ${this.match - 1} table${this.match === 2 ? '' : 's'}`;
   }
   quit() { this.resign(); }
+}
+
+// ------------------------------------------------------------------ pass & play
+export const PARTY_ICONS = [['🧑', 205], ['👩', 330], ['🧔', 30], ['👧', 265]];
+
+/**
+ * One phone, 2–4 seats: people and/or bots, a single table (not ranked).
+ * players: [{ human: true, name } | { human: false }]
+ */
+export class BluffParty {
+  constructor({ seed, players, skill = 0.6, first = 0 }) {
+    this.rng = new Rng(seed);
+    this.party = true;
+    this.skillLevel = skill;
+    let bot = 1, hum = 0;
+    this.players = players.map((x) => {
+      if (x.human) { const [icon, hue] = PARTY_ICONS[hum++ % 4]; return { name: x.name || `Player ${hum}`, icon, hue, human: true }; }
+      const b = PLAYERS[bot++] || PLAYERS[1];
+      return { name: b.name, icon: b.icon, hue: b.hue, human: false };
+    });
+    this.log = [];
+    this.points = 0;
+    this.match = 1;
+    this.wins = 0;
+    this.over = false;
+    this.overReason = '';
+    this.t = new BluffTable(this.rng, first, this.players.length);
+    this.runAI();
+    this.events = this.t.events.slice();
+    if (this.t.over) this.finishParty(this.events);
+  }
+
+  get score() { return 0; }
+  get skill() { return this.skillLevel; }
+  get table() { return this.t; }
+  get humans() { return this.players.filter((x) => x.human).length; }
+
+  runAI() {
+    const t = this.t;
+    let guard = 0;
+    while (!t.over && !this.players[t.turn].human && guard++ < 5000) aiStep(t, t.turn, this.skill, this.rng);
+  }
+
+  myTurn() { return !this.over && !this.t.over && this.players[this.t.turn].human; }
+  canCall() { return this.myTurn() && this.t.canCall; }
+
+  act(fn, entry) {
+    if (!this.myTurn()) return { ok: false };
+    const t = this.t;
+    t.events = [];
+    if (!fn(t.turn)) return { ok: false };
+    this.log.push(entry);
+    this.runAI();
+    const events = t.events.slice();
+    if (t.over) this.finishParty(events);
+    this.events = events;
+    return { ok: true, events };
+  }
+
+  finishParty(events) {
+    const t = this.t;
+    this.over = true;
+    const order = t.order();
+    this.result = { order, counts: t.hands.map((h) => h.length), caught: t.caught.slice(), escaped: t.escaped.slice(), wrong: t.wrongCalls.slice() };
+    this.overReason = `${this.players[t.winner].name} ${this.players[t.winner].human && this.humans === 1 && t.winner === order[0] ? 'win' : 'wins'}!`;
+    events.push({ t: 'end', end: { party: true, winner: t.winner, order } });
+  }
+
+  play(cards, rank = null) {
+    if (!Array.isArray(cards)) return { ok: false };
+    return this.act((p) => this.t.play(p, cards, rank), ['p', cards.slice(), rank]);
+  }
+  pass() { return this.act((p) => this.t.pass(p), ['x']); }
+  call() { return this.act((p) => this.t.call(p), ['b']); }
+  quit() { this.over = true; this.overReason = 'Game ended'; }
+  resign() { this.quit(); }
 }
 
 function replay(seed, log) {
