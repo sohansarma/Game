@@ -6,6 +6,7 @@ import { solve as sortSolve } from '../public/js/arcade/sort.js';
 import { name as chessSq } from '../public/js/arcade/chess.js';
 
 import { aiChoose as ludoAI } from '../public/js/arcade/ludo.js';
+import { aiWantsCall as bluffCall, aiPlay as bluffPlay } from '../public/js/arcade/bluff.js';
 import { inverse as cubeInverse } from '../public/js/arcade/cube.js';
 
 export const BOTS = {
@@ -34,6 +35,14 @@ export const BOTS = {
     const t = sim.plan2[done];
     if (!t) { sim.quit(); return; }
     sim.twist(...t);
+  },
+  // Plays the human seat with the same logic the table's bots use.
+  bluff(sim, rng) {
+    const t = sim.table;
+    if (bluffCall(t, 0, 0.6, rng)) { sim.call(); return; }
+    const a = bluffPlay(t, 0, 0.6, rng);
+    if (a.pass) sim.pass();
+    else sim.play(a.cards, a.rank);
   },
   ludo(sim, rng) {
     if (!sim.log.length) sim.setColour(rng.int(4));

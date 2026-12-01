@@ -1,0 +1,935 @@
+// Bluff renderer: a green-baize card table with real-looking playing cards,
+// three sea-creature opponents, speech bubbles, a face-down pile and the big
+// "BLUFF!" reveal. All game logic lives in bluff.js – this file only draws
+// the events the sim produces, one after another, at a human pace.
+
+import { RANKS, RANK_PLURAL, PLAYERS, rankOf, suitOf, claimText } from './bluff.js';
+import { woodTexture, softShadow } from './table.js';
+import { sfx, haptic } from '../audio.js';
+
+const RED = '#c0182b', INK = '#15151d';
+const isRed = (c) => suitOf(c) === 1 || suitOf(c) === 2;
+const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const hash = (n) => { let x = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); x ^= x >>> 16; return (x >>> 0) / 4294967296; };
+
+const LINES = {
+  caught: ['Busted! 😅', 'Oops…', 'Worth a try 🙃', 'Fine, fine…', 'Ugh! 😤'],
+  gotcha: ['Gotcha! 😏', 'Nice try!', 'I knew it!', 'Liar! 🤨', 'Ha! 😄'],
+  honest: ['Told you 😇', 'All true!', 'Read ’em and weep', 'Never doubt me', 'Honest as a clam 🐚'],
+  wrong: ['Huh?! 😳', 'Oh no…', 'Hmm 😬', 'Ouch!'],
+};
+
+// ------------------------------------------------------------------ suit & card art
+function suitPath(ctx, s, x, y, size) {
+  const k = size / 2;
+  ctx.beginPath();
+  if (s === 2) { // diamond
+    ctx.moveTo(x, y - k); ctx.lineTo(x + k * 0.72, y); ctx.lineTo(x, y + k); ctx.lineTo(x - k * 0.72, y); ctx.closePath();
+  } else if (s === 1) { // heart
+    ctx.moveTo(x, y + k * 0.9);
+    ctx.bezierCurveTo(x - k * 1.15, y + k * 0.05, x - k * 1.05, y - k * 1.05, x, y - k * 0.42);
+    ctx.bezierCurveTo(x + k * 1.05, y - k * 1.05, x + k * 1.15, y + k * 0.05, x, y + k * 0.9);
+  } else if (s === 0) { // spade
+    ctx.moveTo(x, y - k);
+    ctx.bezierCurveTo(x + k * 1.25, y - k * 0.05, x + k * 0.95, y + k * 0.85, x + k * 0.08, y + k * 0.38);
+    ctx.quadraticCurveTo(x + k * 0.2, y + k * 0.8, x + k * 0.45, y + k);
+    ctx.lineTo(x - k * 0.45, y + k);
+    ctx.quadraticCurveTo(x - k * 0.2, y + k * 0.8, x - k * 0.08, y + k * 0.38);
+    ctx.bezierCurveTo(x - k * 0.95, y + k * 0.85, x - k * 1.25, y - k * 0.05, x, y - k);
+  } else { // club
+    const r = k * 0.42;
+    ctx.arc(x, y - k * 0.48, r, 0, Math.PI * 2);
+    ctx.moveTo(x - k * 0.48 + r, y + k * 0.08);
+    ctx.arc(x - k * 0.48, y + k * 0.08, r, 0, Math.PI * 2);
+    ctx.moveTo(x + k * 0.48 + r, y + k * 0.08);
+    ctx.arc(x + k * 0.48, y + k * 0.08, r, 0, Math.PI * 2);
+    ctx.moveTo(x - k * 0.1, y);
+    ctx.quadraticCurveTo(x - k * 0.12, y + k * 0.75, x - k * 0.45, y + k);
+    ctx.lineTo(x + k * 0.45, y + k);
+    ctx.quadraticCurveTo(x + k * 0.12, y + k * 0.75, x + k * 0.1, y);
+    ctx.closePath();
+  }
+}
+function drawSuit(ctx, s, x, y, size, flip = false) {
+  ctx.save();
+  if (flip) { ctx.translate(x, y); ctx.rotate(Math.PI); ctx.translate(-x, -y); }
+  ctx.fillStyle = s === 1 || s === 2 ? RED : INK;
+  suitPath(ctx, s, x, y, size);
+  ctx.fill();
+  ctx.restore();
+}
+
+function rr(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+const PIPS = {
+  2: [[0.5, 0.2], [0.5, 0.8]],
+  3: [[0.5, 0.2], [0.5, 0.5], [0.5, 0.8]],
+  4: [[0.3, 0.2], [0.7, 0.2], [0.3, 0.8], [0.7, 0.8]],
+  5: [[0.3, 0.2], [0.7, 0.2], [0.5, 0.5], [0.3, 0.8], [0.7, 0.8]],
+  6: [[0.3, 0.2], [0.7, 0.2], [0.3, 0.5], [0.7, 0.5], [0.3, 0.8], [0.7, 0.8]],
+  7: [[0.3, 0.2], [0.7, 0.2], [0.5, 0.35], [0.3, 0.5], [0.7, 0.5], [0.3, 0.8], [0.7, 0.8]],
+  8: [[0.3, 0.2], [0.7, 0.2], [0.5, 0.35], [0.3, 0.5], [0.7, 0.5], [0.5, 0.65], [0.3, 0.8], [0.7, 0.8]],
+  9: [[0.3, 0.2], [0.7, 0.2], [0.3, 0.4], [0.7, 0.4], [0.5, 0.5], [0.3, 0.6], [0.7, 0.6], [0.3, 0.8], [0.7, 0.8]],
+  10: [[0.3, 0.2], [0.7, 0.2], [0.5, 0.3], [0.3, 0.4], [0.7, 0.4], [0.3, 0.6], [0.7, 0.6], [0.5, 0.7], [0.3, 0.8], [0.7, 0.8]],
+};
+const COURT = { 10: { hat: '#2b5fb8', robe: '#c0182b', glyph: '⚔' }, 11: { hat: '#c0182b', robe: '#2b8a4a', glyph: '❀' }, 12: { hat: '#e0a91b', robe: '#2b5fb8', glyph: '♛' } };
+
+/** Paints one card face at w×h (device pixels) into its own canvas. */
+function paintFace(c, w, h) {
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d');
+  const r = rankOf(c), s = suitOf(c), col = isRed(c) ? RED : INK;
+  const rad = w * 0.075;
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, '#fffefa'); g.addColorStop(1, '#f1ece0');
+  rr(ctx, 0.5, 0.5, w - 1, h - 1, rad);
+  ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.28)'; ctx.lineWidth = Math.max(1, w * 0.008); ctx.stroke();
+  // corner indices
+  const idx = (flip) => {
+    ctx.save();
+    if (flip) { ctx.translate(w, h); ctx.rotate(Math.PI); }
+    ctx.fillStyle = col;
+    ctx.font = `700 ${Math.round(w * (RANKS[r] === '10' ? 0.19 : 0.21))}px Georgia, 'Times New Roman', serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText(RANKS[r], w * 0.13, h * 0.035);
+    drawSuit(ctx, s, w * 0.13, h * 0.215, w * 0.12);
+    ctx.restore();
+  };
+  idx(false); idx(true);
+  // centre
+  const ix = w * 0.24, iy = h * 0.12, iw = w * 0.52, ih = h * 0.76;
+  if (r === 0) {
+    drawSuit(ctx, s, w / 2, h / 2, w * (s === 0 ? 0.42 : 0.3));
+    if (s === 0) { ctx.strokeStyle = 'rgba(0,0,0,0.15)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(w / 2, h / 2, w * 0.3, h * 0.25, 0, 0, Math.PI * 2); ctx.stroke(); }
+  } else if (r <= 9) {
+    for (const [px, py] of PIPS[r + 1]) drawSuit(ctx, s, ix + px * iw, iy + py * ih, w * 0.17, py > 0.55);
+  } else {
+    // court card: an original framed portrait, mirrored like a real deck
+    const C = COURT[r];
+    ctx.save();
+    rr(ctx, ix - w * 0.04, iy, iw + w * 0.08, ih, w * 0.03);
+    const pg = ctx.createLinearGradient(0, iy, 0, iy + ih);
+    pg.addColorStop(0, '#fbf3dc'); pg.addColorStop(0.5, '#f3e2b4'); pg.addColorStop(1, '#fbf3dc');
+    ctx.fillStyle = pg; ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, w * 0.012); ctx.stroke();
+    ctx.clip();
+    const half = (flip) => {
+      ctx.save();
+      if (flip) { ctx.translate(w, h); ctx.rotate(Math.PI); }
+      const cx = w / 2, top = iy, mid = h / 2;
+      // robe
+      ctx.fillStyle = C.robe;
+      ctx.beginPath(); ctx.moveTo(cx - iw * 0.48, mid); ctx.quadraticCurveTo(cx, top + ih * 0.22, cx + iw * 0.48, mid); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#e8b923'; ctx.lineWidth = w * 0.02;
+      ctx.beginPath(); ctx.moveTo(cx - iw * 0.3, mid - ih * 0.04); ctx.quadraticCurveTo(cx, top + ih * 0.3, cx + iw * 0.3, mid - ih * 0.04); ctx.stroke();
+      // face
+      ctx.fillStyle = '#f6d7b0';
+      ctx.beginPath(); ctx.ellipse(cx, top + ih * 0.2, iw * 0.15, ih * 0.085, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(80,40,20,0.6)'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = INK;
+      ctx.beginPath(); ctx.arc(cx - iw * 0.055, top + ih * 0.19, w * 0.012, 0, 7); ctx.arc(cx + iw * 0.055, top + ih * 0.19, w * 0.012, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#8a3020'; ctx.beginPath(); ctx.arc(cx, top + ih * 0.225, iw * 0.05, 0.2, Math.PI - 0.2); ctx.stroke();
+      // hat / crown
+      ctx.fillStyle = C.hat;
+      ctx.beginPath();
+      if (r === 10) { ctx.moveTo(cx - iw * 0.2, top + ih * 0.13); ctx.quadraticCurveTo(cx, top - ih * 0.02, cx + iw * 0.24, top + ih * 0.12); ctx.closePath(); }
+      else {
+        const b = top + ih * 0.125, tp = top + ih * 0.03;
+        ctx.moveTo(cx - iw * 0.17, b); ctx.lineTo(cx - iw * 0.17, tp + ih * 0.02); ctx.lineTo(cx - iw * 0.085, b - ih * 0.04); ctx.lineTo(cx, tp);
+        ctx.lineTo(cx + iw * 0.085, b - ih * 0.04); ctx.lineTo(cx + iw * 0.17, tp + ih * 0.02); ctx.lineTo(cx + iw * 0.17, b); ctx.closePath();
+      }
+      ctx.fill(); ctx.strokeStyle = '#6b4a10'; ctx.lineWidth = 1; ctx.stroke();
+      // emblem
+      ctx.fillStyle = '#e8b923';
+      ctx.font = `${Math.round(w * 0.11)}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(C.glyph, cx + iw * 0.3, top + ih * 0.36);
+      drawSuit(ctx, s, cx - iw * 0.32, top + ih * 0.1, w * 0.1);
+      ctx.restore();
+    };
+    half(false); half(true);
+    ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(ix - w * 0.04, h / 2); ctx.lineTo(ix + iw + w * 0.04, h / 2); ctx.stroke();
+    ctx.restore();
+  }
+  return cv;
+}
+
+function paintBack(w, h) {
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d');
+  const rad = w * 0.075;
+  rr(ctx, 0.5, 0.5, w - 1, h - 1, rad);
+  ctx.fillStyle = '#fbf8f0'; ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 1; ctx.stroke();
+  const m = w * 0.06;
+  ctx.save();
+  rr(ctx, m, m, w - 2 * m, h - 2 * m, rad * 0.6);
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, '#163d77'); g.addColorStop(1, '#0c2550');
+  ctx.fillStyle = g; ctx.fill();
+  ctx.clip();
+  // fine lattice like an engraved back
+  ctx.strokeStyle = 'rgba(255,214,120,0.32)';
+  ctx.lineWidth = Math.max(0.6, w * 0.008);
+  const step = w * 0.09;
+  for (let x = -h; x < w + h; x += step) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + h, h); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + h, 0); ctx.lineTo(x, h); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255,214,120,0.7)'; ctx.lineWidth = Math.max(1, w * 0.014);
+  rr(ctx, m * 1.8, m * 1.8, w - 3.6 * m, h - 3.6 * m, rad * 0.4); ctx.stroke();
+  // medallion
+  ctx.fillStyle = '#0c2550';
+  ctx.beginPath(); ctx.ellipse(w / 2, h / 2, w * 0.24, w * 0.24, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,214,120,0.85)'; ctx.stroke();
+  ctx.font = `${Math.round(w * 0.26)}px system-ui, 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('🐚', w / 2, h / 2 + w * 0.01);
+  ctx.restore();
+  return cv;
+}
+
+function feltTexture(w, h) {
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#106b3c';
+  ctx.fillRect(0, 0, w, h);
+  const img = ctx.getImageData(0, 0, w, h);
+  let s = 12345;
+  const rnd = () => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (rnd() - 0.5) * 22;
+    img.data[i] += n * 0.6; img.data[i + 1] += n; img.data[i + 2] += n * 0.7;
+  }
+  ctx.putImageData(img, 0, 0);
+  return cv;
+}
+
+// ------------------------------------------------------------------ view
+export default class BluffView {
+  constructor({ canvas, controls, sim, hooks, reducedMotion }) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.controls = controls;
+    this.sim = sim;
+    this.hooks = hooks;
+    this.reduced = reducedMotion;
+    this.speed = reducedMotion ? 0.55 : 1;
+    this.selected = new Set();
+    this.claim = null;
+    this.busy = false;
+    this.queue = [];
+    this.flying = [];
+    this.bubbles = [];
+    this.stamps = [];
+    this.reveal = null;
+    this.thinking = null;
+    this.crown = null;
+    this.faces = new Map();
+    this.destroyed = false;
+    this.lastPlay = null;
+    this.d = { counts: [0, 0, 0, 0], hand: [], pile: [], rank: null, claims: 0, quads: [], table: 1, turn: 0 };
+    this.resize();
+    if (typeof ResizeObserver !== 'undefined') { this.sizeObs = new ResizeObserver(() => { if (!this.destroyed) this.resize(); }); this.sizeObs.observe(this.canvas); }
+    this.bind();
+    this.loop = this.loop.bind(this);
+    this.raf = requestAnimationFrame(this.loop);
+    this.enqueue(this.sim.table.events.slice());
+  }
+
+  destroy() {
+    this.destroyed = true;
+    cancelAnimationFrame(this.raf);
+    this.sizeObs?.disconnect();
+    this.unbind?.();
+    clearTimeout(this.timer);
+  }
+
+  // ---------------------------------------------------------------- layout
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    this.dpr = dpr;
+    this.W = rect.width; this.H = rect.height;
+    this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    const W = this.W, H = this.H;
+    this.cw = clamp(Math.min(W / 6.6, H / 5.6), 40, 104);
+    this.ch = this.cw * 1.4;
+    this.sw = this.cw * 0.5; this.sh = this.ch * 0.5; // small (opponent) cards
+    this.R = clamp(Math.min(W, H) * 0.06, 20, 32);
+    this.pileC = { x: W / 2, y: H * 0.42 };
+    const side = Math.max(this.R + 10, W * 0.11);
+    this.seats = [
+      { x: W / 2, y: H - this.ch * 0.55 - 6, a: -Math.PI / 2 },
+      { x: side, y: H * 0.36, a: 0 },
+      { x: W / 2, y: this.R + 12, a: Math.PI / 2 },
+      { x: W - side, y: H * 0.36, a: Math.PI },
+    ];
+    this.faces.clear();
+    this.backImg = paintBack(Math.round(this.cw * dpr), Math.round(this.ch * dpr));
+    this.feltImg = feltTexture(256, 256);
+    this.feltPat = null;
+    this.woodImg = woodTexture('walnut', 512, 512);
+  }
+
+  face(c) {
+    if (!this.faces.has(c)) this.faces.set(c, paintFace(c, Math.round(this.cw * this.dpr), Math.round(this.ch * this.dpr)));
+    return this.faces.get(c);
+  }
+
+  /** Where a seat's cards come from / go to. */
+  fanPos(p) {
+    const s = this.seats[p];
+    if (p === 0) return { x: s.x, y: s.y };
+    return { x: s.x + Math.cos(s.a) * this.R * 2.1, y: s.y + Math.sin(s.a) * this.R * 2.1 };
+  }
+
+  handLayout() {
+    const n = this.d.hand.length;
+    const W = this.W, cw = this.cw;
+    const avail = W - cw - 16;
+    const step = n > 1 ? Math.min(cw * 0.6, avail / (n - 1)) : 0;
+    const total = step * (n - 1);
+    const x0 = W / 2 - total / 2;
+    const base = this.seats[0].y;
+    return this.d.hand.map((c, i) => {
+      const t = n > 1 ? i / (n - 1) - 0.5 : 0;
+      const sel = this.selected.has(c);
+      return { c, x: x0 + i * step, y: base + t * t * this.ch * 0.18 - (sel ? this.ch * 0.2 : 0), rot: t * 0.22 };
+    });
+  }
+
+  pileSpot(c, i) {
+    const a = hash(c * 31 + i * 7) - 0.5, b = hash(c * 17 + i * 13 + 5) - 0.5, r = hash(c * 5 + i * 3 + 9) - 0.5;
+    return { x: this.pileC.x + a * this.cw * 0.55, y: this.pileC.y + b * this.cw * 0.4, rot: r * 0.9 };
+  }
+
+  // ---------------------------------------------------------------- input
+  bind() {
+    const cv = this.canvas;
+    const down = (e) => {
+      if (this.busy || !this.sim.myTurn()) return;
+      const rect = cv.getBoundingClientRect();
+      const x = e.clientX - rect.left, y = e.clientY - rect.top;
+      const cards = this.handLayout();
+      for (let i = cards.length - 1; i >= 0; i--) {
+        const k = cards[i];
+        const dx = x - k.x, dy = y - k.y;
+        const lx = dx * Math.cos(-k.rot) - dy * Math.sin(-k.rot), ly = dx * Math.sin(-k.rot) + dy * Math.cos(-k.rot);
+        if (Math.abs(lx) <= this.cw / 2 && Math.abs(ly) <= this.ch / 2) { this.toggle(k.c); return; }
+      }
+    };
+    const key = (e) => {
+      if (document.querySelector('.modal.open')) return;
+      if (e.key === 'Enter') this.controls.querySelector('[data-play]:not([disabled])')?.click();
+      else if (e.key === 'b' || e.key === 'B') this.controls.querySelector('[data-call]')?.click();
+      else if (e.key === 'p' || e.key === 'P') this.controls.querySelector('[data-pass]')?.click();
+    };
+    cv.addEventListener('pointerdown', down);
+    window.addEventListener('keydown', key);
+    this.unbind = () => { cv.removeEventListener('pointerdown', down); window.removeEventListener('keydown', key); };
+  }
+
+  toggle(c) {
+    if (this.selected.has(c)) this.selected.delete(c);
+    else if (this.selected.size >= 4) { sfx.bad(); this.flash('You can play at most 4 cards'); return; }
+    else this.selected.add(c);
+    sfx.tap();
+    haptic(8);
+    if (this.sim.table.leading && !this.claimTouched) this.claim = this.bestClaim();
+    this.renderControls();
+  }
+
+  bestClaim() {
+    const sel = [...this.selected];
+    if (!sel.length) return null;
+    const n = Array(13).fill(0);
+    for (const c of sel) n[rankOf(c)]++;
+    return n.indexOf(Math.max(...n));
+  }
+
+  flash(text) {
+    const el = this.controls.querySelector('[data-hint]');
+    if (el) { el.textContent = text; el.classList.add('warn'); }
+  }
+
+  renderControls() {
+    const s = this.sim, t = s.table;
+    if (this.destroyed) return;
+    if (this.busy || !s.myTurn()) {
+      const who = this.thinking !== null ? PLAYERS[this.thinking] : null;
+      this.controls.innerHTML = `<div class="bluff-ctl"><span class="bluff-status">${who ? `${who.icon} ${who.name} is thinking…` : s.over ? '' : '🃏 Watch the table…'}</span></div>`;
+      return;
+    }
+    const sel = [...this.selected];
+    const n = sel.length;
+    let html = '<div class="bluff-ctl">';
+    if (t.canCall && this.lastPlay) {
+      const L = this.lastPlay;
+      html += `<button class="btn sm red bluff-call" data-call>🚨 BLUFF! <span class="small">${PLAYERS[L.p].icon} ${claimText(L.n, L.rank)}?</span></button>`;
+    }
+    if (t.leading) {
+      const claim = this.claim;
+      html += `<div class="bluff-ranks" role="group" aria-label="Rank to claim">${RANKS.map((r, i) => `<button class="rk ${i === claim ? 'on' : ''}" data-rank="${i}" aria-pressed="${i === claim}">${r}</button>`).join('')}</div>`;
+      const lie = claim !== null && sel.some((c) => rankOf(c) !== claim);
+      html += `<button class="btn sm green" data-play ${n && claim !== null ? '' : 'disabled'}>${n && claim !== null ? `🃏 Play ${claimText(n, claim)}${lie ? ' 🤫' : ''}` : n ? 'Pick a rank to claim' : 'Tap 1–4 cards, then a rank'}</button>`;
+    } else {
+      const lie = sel.some((c) => rankOf(c) !== t.rank);
+      html += `<button class="btn sm green" data-play ${n ? '' : 'disabled'}>${n ? `🃏 Play ${claimText(n, t.rank)}${lie ? ' 🤫' : ''}` : `Tap cards to play as ${RANK_PLURAL[t.rank]}`}</button>`;
+      html += '<button class="btn sm ghost" data-pass>✋ Pass</button>';
+    }
+    const have = t.rank !== null ? t.hands[0].filter((c) => rankOf(c) === t.rank).length : 0;
+    html += `<span class="small bluff-hint" data-hint>${t.leading ? 'You lead: claim any rank – the truth is optional 😉' : have ? `You hold ${have} real ${have === 1 ? 'one' : 'ones'}` : `No ${RANK_PLURAL[t.rank]} in your hand…`}</span>`;
+    html += '</div>';
+    this.controls.innerHTML = html;
+    for (const b of this.controls.querySelectorAll('[data-rank]')) b.onclick = () => { this.claim = Number(b.dataset.rank); this.claimTouched = true; sfx.tap(); this.renderControls(); };
+    this.controls.querySelector('[data-play]')?.addEventListener('click', () => this.doPlay());
+    this.controls.querySelector('[data-pass]')?.addEventListener('click', () => this.doAct(() => this.sim.pass()));
+    this.controls.querySelector('[data-call]')?.addEventListener('click', () => this.doAct(() => this.sim.call()));
+  }
+
+  doPlay() {
+    const cards = this.handLayout().filter((k) => this.selected.has(k.c)).map((k) => k.c);
+    if (!cards.length) return;
+    this.doAct(() => this.sim.play(cards, this.sim.table.leading ? this.claim : null));
+  }
+
+  doAct(fn) {
+    if (this.busy || !this.sim.myTurn()) return;
+    const r = fn();
+    if (!r.ok) { sfx.bad(); return; }
+    this.claimTouched = false;
+    this.claim = null;
+    this.enqueue(r.events);
+  }
+
+  // ---------------------------------------------------------------- event playback
+  enqueue(events) {
+    this.queue.push(...events);
+    if (!this.busy) this.drain();
+  }
+
+  wait(ms) { return new Promise((res) => { this.timer = setTimeout(res, ms * this.speed); }); }
+
+  async drain() {
+    this.busy = true;
+    this.renderControls();
+    while (this.queue.length && !this.destroyed) {
+      const e = this.queue.shift();
+      try { await this.show(e); } catch { /* keep the table going */ }
+    }
+    if (this.destroyed) return;
+    this.busy = false;
+    this.thinking = null;
+    this.syncHand();
+    this.hooks.onChange?.(this.sim);
+    if (this.sim.over) { this.hooks.onOver?.(this.sim); return; }
+    this.d.turn = this.sim.table.turn;
+    this.renderControls();
+    if (this.sim.myTurn()) { sfx.tap(); haptic(12); }
+  }
+
+  syncHand() {
+    const h = this.sim.table.hands[0].slice().sort((a, b) => rankOf(a) - rankOf(b) || suitOf(a) - suitOf(b));
+    this.d.hand = h;
+    for (const c of [...this.selected]) if (!h.includes(c)) this.selected.delete(c);
+    this.d.counts = this.sim.table.hands.map((x) => x.length);
+  }
+
+  say(p, text, { color = '#fff', ink = '#1a1a1a', ms = 1600, big = false } = {}) {
+    this.bubbles = this.bubbles.filter((b) => b.p !== p);
+    this.bubbles.push({ p, text, color, ink, big, t0: performance.now(), ms: ms * this.speed });
+  }
+
+  fly(cards, from, to, { dur = 380, faceUp = false, stagger = 0, small = false } = {}) {
+    const now = performance.now();
+    const items = cards.map((c, i) => ({ c, from: typeof from === 'function' ? from(c, i) : from, to: typeof to === 'function' ? to(c, i) : to, t0: now + i * stagger * this.speed, dur: dur * this.speed, faceUp, small }));
+    this.flying.push(...items);
+    return this.wait(dur + stagger * cards.length + 20).then(() => { this.flying = this.flying.filter((f) => !items.includes(f)); });
+  }
+
+  async show(e) {
+    const d = this.d;
+    const name = (p) => (p === 0 ? 'You' : PLAYERS[p].name);
+    switch (e.t) {
+      case 'deal': {
+        d.table = e.table || this.sim.match;
+        d.pile = []; d.rank = null; d.claims = 0; d.quads = [];
+        d.counts = [0, 0, 0, 0]; d.hand = [];
+        this.lastPlay = null; this.crown = null; this.reveal = null;
+        this.selected.clear();
+        this.stamps.push({ text: `Table ${d.table}`, sub: e.skill ? `Bots ${Math.round(e.skill * 100)}% sharp` : '', t0: performance.now(), ms: 1400 * this.speed, color: '#ffd66e' });
+        sfx.shuffle();
+        await this.wait(500);
+        const counts = e.counts;
+        const total = Math.max(...counts);
+        // deal round-robin from the centre
+        const order = [];
+        for (let i = 0; i < total; i++) for (let p = 0; p < 4; p++) if (i < counts[p]) order.push(p);
+        const stag = this.reduced ? 8 : 22;
+        const all = order.map((p, i) => ({ p, i }));
+        let k = 0;
+        await this.fly(all.map((x) => x.i), this.pileC, (i) => { const p = all[i].p; return p === 0 ? { x: this.W / 2 + (k++ % 13 - 6) * this.cw * 0.3, y: this.seats[0].y } : this.fanPos(p); }, { dur: 260, stagger: stag, small: true });
+        d.counts = counts.slice();
+        d.hand = e.hand.slice().sort((a, b) => rankOf(a) - rankOf(b) || suitOf(a) - suitOf(b));
+        d.turn = e.first;
+        await this.wait(250);
+        if (e.first !== 0) this.say(e.first, 'I’ll start 😎', { ms: 1100 });
+        break;
+      }
+      case 'quads': {
+        d.quads.push(e.rank);
+        d.counts[e.p] = Math.max(0, d.counts[e.p] - 4);
+        if (e.p === 0) d.hand = d.hand.filter((c) => !e.cards.includes(c));
+        sfx.coin();
+        this.say(e.p, `Four ${RANK_PLURAL[e.rank]}! Out they go`, { color: '#ffe9a8', ms: 1500 });
+        this.reveal = { cards: e.cards, t0: performance.now(), label: `${e.p === 0 ? 'Your' : PLAYERS[e.p].name + '’s'} four ${RANK_PLURAL[e.rank]} are discarded`, tone: 'gold' };
+        await this.wait(1500);
+        this.reveal = null;
+        break;
+      }
+      case 'lead':
+        break;
+      case 'play': {
+        if (e.p !== 0) {
+          this.thinking = e.p; d.turn = e.p;
+          this.renderControls();
+          await this.wait(520 + hash(e.cards[0] * 3 + d.claims) * 520);
+          this.thinking = null;
+        }
+        const base = d.pile.length;
+        let from = this.fanPos(e.p);
+        if (e.p === 0) {
+          const pos = new Map(this.handLayout().map((k) => [k.c, k]));
+          from = (c) => pos.get(c) || this.seats[0];
+          d.hand = d.hand.filter((c) => !e.cards.includes(c));
+          this.selected.clear();
+        }
+        if (d.rank === null) { d.rank = e.rank; d.claims = 0; }
+        d.counts[e.p] = e.left;
+        this.say(e.p, claimText(e.n, e.rank), { ms: 2200 });
+        sfx.card((e.p === 1 ? -0.6 : e.p === 3 ? 0.6 : 0));
+        const fromFn = typeof from === 'function' ? from : () => from;
+        await this.fly(e.cards, fromFn, (c, i) => this.pileSpot(c, base + i), { dur: 360, stagger: 70 });
+        d.pile.push(...e.cards.map((c, i) => ({ c, ...this.pileSpot(c, base + i), p: e.p })));
+        d.claims += e.n;
+        this.lastPlay = { p: e.p, n: e.n, rank: e.rank };
+        if (e.left === 0) this.say(e.p, e.p === 0 ? 'Last cards!' : 'Last cards! 🫣', { color: '#ffe082', ms: 2200 });
+        break;
+      }
+      case 'pass':
+        if (e.p !== 0) { this.thinking = e.p; this.renderControls(); await this.wait(380); this.thinking = null; }
+        this.say(e.p, 'Pass', { color: '#e3e7ea', ms: 1200 });
+        this.lastPlay = null;
+        await this.wait(260);
+        break;
+      case 'burn': {
+        this.say(e.leader, 'Everyone passed – my lead', { ms: 1400 });
+        const cards = d.pile.slice();
+        d.pile = [];
+        sfx.swap();
+        await this.fly(cards.map((x) => x.c), (c, i) => cards[i], { x: this.W + this.cw, y: this.pileC.y - this.ch, rot: 1 }, { dur: 480, stagger: 8 });
+        d.rank = null; d.claims = 0; this.lastPlay = null;
+        break;
+      }
+      case 'call': {
+        if (e.p !== 0) { this.thinking = e.p; this.renderControls(); await this.wait(420); this.thinking = null; }
+        sfx.bluff(); haptic(40);
+        this.say(e.p, 'BLUFF!', { color: '#ff5252', ink: '#fff', big: true, ms: 1800 });
+        this.shake = performance.now();
+        await this.wait(650);
+        // flip the doubted cards
+        this.reveal = { cards: e.cards, rank: e.rank, t0: performance.now(), label: `${name(e.target)} claimed ${claimText(e.n, e.rank).toLowerCase()}`, lie: e.lie };
+        for (let i = 0; i < e.cards.length; i++) setTimeout(() => sfx.flip(), (120 + i * 140) * this.speed);
+        await this.wait(650 + e.cards.length * 140);
+        this.stamps.push({ text: e.lie ? 'LIAR!' : 'TRUTH!', t0: performance.now(), ms: 1300 * this.speed, color: e.lie ? '#ff5252' : '#69f0ae', rot: -0.18 });
+        e.lie ? (e.target === 0 ? sfx.lose() : sfx.coin()) : (e.p === 0 ? sfx.bad() : sfx.coin());
+        const loserLine = e.lie ? LINES.caught : LINES.wrong;
+        const winnerLine = e.lie ? LINES.gotcha : LINES.honest;
+        const winP = e.lie ? e.p : e.target;
+        const pick = (arr) => arr[Math.floor(hash(e.taken.length * 7 + e.p * 3 + e.target) * arr.length)];
+        if (winP !== 0) this.say(winP, pick(winnerLine), { ms: 1700 });
+        if (e.loser !== 0) this.say(e.loser, pick(loserLine), { ms: 1700 });
+        await this.wait(1250);
+        this.reveal = null;
+        // the whole pile slides to whoever was wrong
+        const cards = d.pile.slice();
+        d.pile = [];
+        sfx.swap();
+        const to = e.loser === 0 ? { x: this.W / 2, y: this.seats[0].y } : this.fanPos(e.loser);
+        await this.fly(cards.map((x) => x.c), (c, i) => cards[i], to, { dur: 450, stagger: 12 });
+        d.counts[e.loser] += e.taken.length;
+        if (e.loser === 0) d.hand = [...d.hand, ...e.taken].sort((a, b) => rankOf(a) - rankOf(b) || suitOf(a) - suitOf(b));
+        d.rank = null; d.claims = 0; this.lastPlay = null;
+        if (e.loser === 0) this.say(0, `+${e.taken.length} cards 😩`, { color: '#ffcdd2', ms: 1400 });
+        await this.wait(250);
+        break;
+      }
+      case 'win':
+        this.crown = { p: e.p, t0: performance.now() };
+        this.say(e.p, e.p === 0 ? 'I’m out! 🎉' : e.reason === 'time' ? 'Fewest cards!' : 'I’m out! 👑', { color: '#ffe082', ms: 2200 });
+        e.p === 0 ? sfx.win() : sfx.lose();
+        await this.wait(1600);
+        break;
+      case 'end': {
+        const en = e.end;
+        this.stamps.push({ text: en.reason, sub: `+${en.gained.toLocaleString('en-US')} points${en.caught ? ` · ${en.caught} liar${en.caught > 1 ? 's' : ''} caught` : ''}${en.escaped ? ` · ${en.escaped} lie${en.escaped > 1 ? 's' : ''} got away` : ''}`, t0: performance.now(), ms: 2300 * this.speed, color: en.place <= 2 ? '#ffd66e' : '#ff8a80' });
+        this.hooks.onRound?.(en, this.sim);
+        this.hooks.onChange?.(this.sim);
+        await this.wait(2400);
+        break;
+      }
+      default:
+        break;
+    }
+    this.hooks.onChange?.(this.sim);
+  }
+
+  // ---------------------------------------------------------------- drawing
+  loop() {
+    if (this.destroyed) return;
+    this.draw(performance.now());
+    this.raf = requestAnimationFrame(this.loop);
+  }
+
+  drawCard(ctx, c, x, y, rot, { faceUp = false, scale = 1, flipX = 1, glow = false, dim = false } = {}) {
+    const w = this.cw * scale, h = this.ch * scale;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot || 0);
+    // shadow
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = 6 * scale;
+    ctx.shadowOffsetY = 2 * scale;
+    ctx.scale(flipX, 1);
+    if (glow) { ctx.shadowColor = 'rgba(255,214,94,0.95)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 0; }
+    ctx.drawImage(faceUp ? this.face(c) : this.backImg, -w / 2, -h / 2, w, h);
+    ctx.shadowColor = 'transparent';
+    if (glow) { ctx.strokeStyle = '#ffd65e'; ctx.lineWidth = 2.5; rr(ctx, -w / 2 + 1, -h / 2 + 1, w - 2, h - 2, w * 0.075); ctx.stroke(); }
+    if (dim) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; rr(ctx, -w / 2, -h / 2, w, h, w * 0.075); ctx.fill(); }
+    ctx.restore();
+  }
+
+  draw(now) {
+    const ctx = this.ctx, W = this.W, H = this.H, d = this.d;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    let sx = 0;
+    if (this.shake && now - this.shake < 300 && !this.reduced) sx = Math.sin((now - this.shake) / 18) * 4 * (1 - (now - this.shake) / 300);
+    ctx.save();
+    ctx.translate(sx, 0);
+    this.drawTable(ctx, W, H);
+    for (let p = 1; p < 4; p++) this.drawOpponent(ctx, p, now);
+    this.drawPile(ctx, now);
+    // flying cards
+    for (const f of this.flying) {
+      const t = clamp((now - f.t0) / f.dur, 0, 1);
+      if (t <= 0) { if (f.from.x !== undefined) this.drawCard(ctx, f.c, f.from.x, f.from.y, f.from.rot || 0, { scale: f.small ? 0.5 : 1 }); continue; }
+      const k = ease(t);
+      const x = f.from.x + (f.to.x - f.from.x) * k, y = f.from.y + (f.to.y - f.from.y) * k - Math.sin(k * Math.PI) * this.ch * 0.25;
+      const rot = (f.from.rot || 0) + ((f.to.rot || 0) - (f.from.rot || 0)) * k;
+      this.drawCard(ctx, f.c, x, y, rot, { faceUp: f.faceUp, scale: f.small ? 0.55 : 1 });
+    }
+    this.drawHand(ctx, now);
+    this.drawReveal(ctx, now);
+    this.drawBubbles(ctx, now);
+    this.drawStamps(ctx, now);
+    ctx.restore();
+  }
+
+  drawTable(ctx, W, H) {
+    // wooden rail + felt, lit by a warm lamp
+    const m = 4, rail = clamp(Math.min(W, H) * 0.035, 8, 18);
+    ctx.save();
+    rr(ctx, m, m, W - 2 * m, H - 2 * m, Math.min(W, H) * 0.12);
+    ctx.save(); ctx.clip();
+    ctx.drawImage(this.woodImg, 0, 0, Math.max(W, 512), Math.max(H, 512));
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 2; ctx.stroke();
+    const fx = m + rail, fy = m + rail, fw = W - 2 * (m + rail), fh = H - 2 * (m + rail);
+    rr(ctx, fx, fy, fw, fh, Math.min(W, H) * 0.1);
+    ctx.save();
+    ctx.clip();
+    this.feltPat ||= ctx.createPattern(this.feltImg, 'repeat');
+    ctx.fillStyle = this.feltPat;
+    ctx.fillRect(fx, fy, fw, fh);
+    const g = ctx.createRadialGradient(W / 2, H * 0.4, Math.min(W, H) * 0.05, W / 2, H * 0.45, Math.max(W, H) * 0.75);
+    g.addColorStop(0, 'rgba(255,240,190,0.16)');
+    g.addColorStop(0.5, 'rgba(0,0,0,0.05)');
+    g.addColorStop(1, 'rgba(0,0,0,0.6)');
+    ctx.fillStyle = g;
+    ctx.fillRect(fx, fy, fw, fh);
+    // inner gold pinstripe + table name
+    ctx.strokeStyle = 'rgba(255,214,120,0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(W / 2, this.pileC.y, Math.min(fw * 0.32, this.cw * 2.3), Math.min(fh * 0.2, this.ch * 1.05), 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,224,150,0.18)';
+    ctx.font = `700 ${Math.round(clamp(W * 0.035, 11, 16))}px Georgia, serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(`🃏 BLUFF · TABLE ${this.d.table}`, W / 2, this.pileC.y + Math.min(fh * 0.2, this.ch * 1.05) + 14);
+    ctx.restore();
+    // rail highlight
+    ctx.strokeStyle = 'rgba(255,220,170,0.18)'; ctx.lineWidth = 1;
+    rr(ctx, fx - 1, fy - 1, fw + 2, fh + 2, Math.min(W, H) * 0.1); ctx.stroke();
+    ctx.restore();
+  }
+
+  drawOpponent(ctx, p, now) {
+    const s = this.seats[p], R = this.R, d = this.d;
+    const n = d.counts[p];
+    const f = this.fanPos(p);
+    // fan of card backs toward the centre
+    const show = Math.min(n, 9);
+    const dirA = s.a;
+    for (let i = 0; i < show; i++) {
+      const t = show > 1 ? i / (show - 1) - 0.5 : 0;
+      const arc = (show - 1) * 0.07;
+      const ang = dirA + Math.PI / 2 + t * arc * 2;
+      const spread = t * this.sw * 0.22 * show;
+      const x = f.x + Math.cos(dirA + Math.PI / 2) * spread - Math.cos(dirA) * Math.abs(t) * this.sw * 0.25;
+      const y = f.y + Math.sin(dirA + Math.PI / 2) * spread - Math.sin(dirA) * Math.abs(t) * this.sw * 0.25;
+      this.drawCard(ctx, -1, x, y, ang, { scale: 0.5 });
+    }
+    // avatar
+    const active = (this.thinking === p) || (!this.busy && this.sim.table.turn === p && !this.sim.over);
+    softShadow(ctx, s.x, s.y + R * 0.9, R * 1.1, R * 0.35, 0.4);
+    if (active) {
+      const pulse = 0.5 + 0.5 * Math.sin(now / 200);
+      ctx.beginPath(); ctx.arc(s.x, s.y, R + 5 + pulse * 3, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255,214,94,${0.25 + pulse * 0.25})`; ctx.fill();
+    }
+    const g = ctx.createRadialGradient(s.x - R * 0.3, s.y - R * 0.4, R * 0.2, s.x, s.y, R);
+    g.addColorStop(0, `hsl(${PLAYERS[p].hue},70%,72%)`); g.addColorStop(1, `hsl(${PLAYERS[p].hue},60%,38%)`);
+    ctx.beginPath(); ctx.arc(s.x, s.y, R, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+    ctx.lineWidth = 2.5; ctx.strokeStyle = active ? '#ffd65e' : 'rgba(255,240,210,0.7)'; ctx.stroke();
+    ctx.font = `${Math.round(R * 1.15)}px system-ui, 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(PLAYERS[p].icon, s.x, s.y + R * 0.06);
+    // name plate + count
+    const label = PLAYERS[p].name;
+    ctx.font = `700 ${Math.round(clamp(R * 0.48, 10, 14))}px system-ui, sans-serif`;
+    const tw = ctx.measureText(label).width + 12;
+    const ny = p === 2 ? s.y + R + 10 : s.y + R + 12;
+    const nx = p === 2 ? s.x - R - tw / 2 - 30 : s.x;
+    const plateY = p === 2 ? s.y : ny;
+    rr(ctx, nx - tw / 2, plateY - 9, tw, 18, 9);
+    ctx.fillStyle = 'rgba(10,20,12,0.75)'; ctx.fill();
+    ctx.fillStyle = '#fff3d6';
+    ctx.fillText(label, nx, plateY + 0.5);
+    // card count badge
+    const bx = s.x + R * 0.78, by = s.y - R * 0.78;
+    ctx.beginPath(); ctx.arc(bx, by, 11, 0, Math.PI * 2);
+    ctx.fillStyle = n <= 2 ? '#e53935' : '#fff8e7'; ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = n <= 2 ? '#fff' : '#222';
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText(String(n), bx, by + 0.5);
+    if (this.thinking === p) {
+      const dots = '.'.repeat(1 + Math.floor(now / 300) % 3);
+      ctx.fillStyle = '#fff'; ctx.font = '700 14px system-ui, sans-serif';
+      ctx.fillText(dots, s.x, s.y - R - 8);
+    }
+    if (this.crown?.p === p) this.drawCrown(ctx, s.x, s.y - R - 6, now);
+  }
+
+  drawCrown(ctx, x, y, now) {
+    const k = clamp((now - this.crown.t0) / 400, 0, 1);
+    ctx.save();
+    ctx.globalAlpha = k;
+    ctx.font = `${Math.round(this.R * 1.1)}px system-ui, 'Apple Color Emoji', sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    ctx.fillText('👑', x, y - (1 - k) * 20);
+    ctx.restore();
+  }
+
+  drawPile(ctx, now) {
+    const d = this.d;
+    if (d.pile.length) {
+      softShadow(ctx, this.pileC.x, this.pileC.y + this.ch * 0.1, this.cw * 1.1, this.ch * 0.5, 0.25);
+      for (const k of d.pile) this.drawCard(ctx, k.c, k.x, k.y, k.rot);
+    }
+    // claim plaque
+    const W = this.W;
+    if (d.rank !== null && !this.reveal && d.pile.length) {
+      const text = `${RANK_PLURAL[d.rank]}`;
+      const sub = `${d.pile.length} card${d.pile.length === 1 ? '' : 's'} · ${d.claims} claimed`;
+      const y = this.pileC.y - this.ch * 0.95;
+      ctx.font = `700 ${Math.round(clamp(W * 0.042, 13, 18))}px Georgia, serif`;
+      const tw = Math.max(ctx.measureText(text).width, 90) + 34;
+      rr(ctx, W / 2 - tw / 2, y - 16, tw, 34, 17);
+      ctx.fillStyle = 'rgba(8,18,10,0.78)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(255,214,120,0.6)'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.fillStyle = '#ffe3a3'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(text, W / 2, y - 3);
+      ctx.font = '600 10px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,240,210,0.75)';
+      ctx.fillText(sub, W / 2, y + 10);
+    } else if (!this.busy && this.sim.myTurn()) {
+      ctx.font = `700 ${Math.round(clamp(W * 0.042, 13, 18))}px Georgia, serif`;
+      ctx.fillStyle = 'rgba(255,232,170,0.85)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('Your lead', W / 2, this.pileC.y - 10);
+      ctx.font = `600 ${Math.round(clamp(W * 0.032, 11, 14))}px system-ui, sans-serif`;
+      ctx.fillStyle = 'rgba(255,232,170,0.65)';
+      ctx.fillText('pick cards, then claim a rank', W / 2, this.pileC.y + 12);
+    }
+    // discarded fours
+    if (d.quads.length) {
+      ctx.font = '600 11px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(255,240,210,0.75)';
+      ctx.fillText(`Discarded: ${d.quads.map((r) => RANKS[r]).join(' · ')}`, this.W - 24, this.seats[0].y - this.ch * 0.5 - 22);
+    }
+  }
+
+  drawHand(ctx, now) {
+    const cards = this.handLayout();
+    const mine = !this.busy && this.sim.myTurn();
+    const t = this.sim.table;
+    for (const k of cards) {
+      const match = t.rank !== null && rankOf(k.c) === t.rank && mine;
+      this.drawCard(ctx, k.c, k.x, k.y, k.rot, { faceUp: true, glow: this.selected.has(k.c) });
+      if (match && !this.selected.has(k.c)) {
+        ctx.save(); ctx.translate(k.x, k.y); ctx.rotate(k.rot);
+        ctx.fillStyle = '#ffd65e'; ctx.beginPath(); ctx.arc(0, -this.ch / 2 - 5, 3, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+    }
+    // your seat tag
+    const s = this.seats[0];
+    const active = mine || this.thinking === 0;
+    ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const label = `${active ? '▶ ' : ''}You · ${this.d.hand.length} card${this.d.hand.length === 1 ? '' : 's'}`;
+    const tw = ctx.measureText(label).width + 16;
+    const y = s.y - this.ch * 0.5 - 22;
+    rr(ctx, s.x - tw / 2, y - 10, tw, 20, 10);
+    ctx.fillStyle = active ? 'rgba(255,214,94,0.92)' : 'rgba(10,20,12,0.75)'; ctx.fill();
+    ctx.fillStyle = active ? '#3a2a00' : '#fff3d6';
+    ctx.fillText(label, s.x, y + 0.5);
+    if (this.crown?.p === 0) this.drawCrown(ctx, s.x, y - 10, now);
+  }
+
+  drawReveal(ctx, now) {
+    const r = this.reveal;
+    if (!r) return;
+    const W = this.W;
+    const n = r.cards.length;
+    const scale = 0.95;
+    const gap = this.cw * scale * 1.08;
+    const x0 = W / 2 - gap * (n - 1) / 2;
+    const y = this.pileC.y + this.ch * 0.05;
+    // dark spotlight behind
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(0, 0, W, this.H);
+    r.cards.forEach((c, i) => {
+      const t = clamp((now - r.t0 - i * 140 * this.speed) / (260 * this.speed), 0, 1);
+      const flipX = Math.abs(Math.cos(t * Math.PI));
+      const up = t >= 0.5;
+      const bad = r.rank !== undefined && rankOf(c) !== r.rank;
+      this.drawCard(ctx, c, x0 + i * gap, y, 0, { faceUp: up, scale, flipX: Math.max(0.02, flipX) });
+      if (up && r.rank !== undefined) {
+        ctx.save();
+        ctx.font = `${Math.round(this.cw * 0.4)}px system-ui, 'Apple Color Emoji', sans-serif`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(bad ? '❌' : '✅', x0 + i * gap + this.cw * 0.32, y + this.ch * 0.38);
+        ctx.restore();
+      }
+    });
+    ctx.font = `700 ${Math.round(clamp(W * 0.04, 13, 17))}px Georgia, serif`;
+    ctx.fillStyle = '#fff3d6'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(r.label, W / 2, y - this.ch * 0.5 * scale - 16);
+  }
+
+  drawBubbles(ctx, now) {
+    this.bubbles = this.bubbles.filter((b) => now - b.t0 < b.ms);
+    for (const b of this.bubbles) {
+      const age = now - b.t0;
+      const a = Math.min(1, age / 120, (b.ms - age) / 250);
+      const pop = Math.min(1, age / 160);
+      const s = this.seats[b.p];
+      const R = this.R;
+      let x, y, tail;
+      if (b.p === 0) { x = this.W / 2; y = s.y - this.ch * 0.5 - 58; tail = 'down'; }
+      else if (b.p === 2) { x = s.x + R + 8; y = s.y + R * 0.2; tail = 'left'; }
+      else if (b.p === 1) { x = s.x + R * 0.2; y = s.y - R - 26; tail = 'down'; }
+      else { x = s.x - R * 0.2; y = s.y - R - 26; tail = 'down'; }
+      ctx.save();
+      ctx.globalAlpha = a;
+      const fs = b.big ? 22 : 13;
+      ctx.font = `800 ${fs}px system-ui, sans-serif`;
+      const tw = ctx.measureText(b.text).width + (b.big ? 26 : 18);
+      const th = b.big ? 38 : 26;
+      let bx = tail === 'left' ? x : x - tw / 2;
+      bx = clamp(bx, 6, this.W - tw - 6);
+      const by = y - th / 2;
+      ctx.translate(bx + tw / 2, y);
+      ctx.scale(0.6 + 0.4 * pop, 0.6 + 0.4 * pop);
+      if (b.big) ctx.rotate(-0.06);
+      ctx.translate(-(bx + tw / 2), -y);
+      ctx.shadowColor = 'rgba(0,0,0,0.4)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
+      rr(ctx, bx, by, tw, th, th / 2);
+      ctx.fillStyle = b.color; ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.beginPath();
+      if (tail === 'left') { ctx.moveTo(bx + 4, y - 5); ctx.lineTo(bx - 8, y + 2); ctx.lineTo(bx + 6, y + 6); }
+      else { const tx = clamp(x, bx + 14, bx + tw - 14); ctx.moveTo(tx - 7, by + th - 1); ctx.lineTo(tx, by + th + 9); ctx.lineTo(tx + 7, by + th - 1); }
+      ctx.fill();
+      ctx.fillStyle = b.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(b.text, bx + tw / 2, y + 1);
+      ctx.restore();
+    }
+  }
+
+  drawStamps(ctx, now) {
+    this.stamps = this.stamps.filter((s) => now - s.t0 < s.ms);
+    for (const s of this.stamps) {
+      const age = now - s.t0;
+      const k = Math.min(1, age / 180);
+      const a = Math.min(1, (s.ms - age) / 300);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.translate(this.W / 2, this.pileC.y + (s.sub ? 0 : this.ch * 0.8));
+      ctx.rotate(s.rot || 0);
+      const sc = this.reduced ? 1 : 1.8 - 0.8 * k;
+      ctx.scale(sc, sc);
+      const fs = Math.round(clamp(this.W * 0.09, 26, 44));
+      const h = fs + (s.sub ? 30 : 16);
+      ctx.font = `900 ${fs}px Georgia, 'Times New Roman', serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const w = Math.max(ctx.measureText(s.text).width + 30, s.sub ? Math.min(this.W - 30, 260) : 0);
+      rr(ctx, -w / 2, -fs / 2 - 8, w, h, 10);
+      ctx.fillStyle = 'rgba(10,14,10,0.82)'; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = s.color; ctx.stroke();
+      ctx.fillStyle = s.color;
+      ctx.fillText(s.text, 0, 0);
+      if (s.sub) { ctx.font = '600 12px system-ui, sans-serif'; ctx.fillStyle = '#fff3d6'; ctx.fillText(s.sub, 0, fs / 2 + 8); }
+      ctx.restore();
+    }
+  }
+}
+
+export function hud(sim) {
+  return [
+    { label: 'Score', value: sim.score.toLocaleString('en-US'), big: true },
+    { label: 'Table', value: `🃏 ${sim.match}` },
+    { label: 'Wins', value: `🏆 ${sim.wins}` },
+  ];
+}
+
+export const HOW = `<div class="tip">🃏 <b>Tap 1–4 cards</b> and play them <b>face down</b>, claiming they're all the round's rank. When you lead, you pick the rank – and your cards don't have to match. That's the bluff! 🤫</div>
+<div class="tip">🔁 Round the table, each player adds cards claiming the same rank, or <b>passes</b>. If everyone passes, the pile is cleared and the last player to play leads.</div>
+<div class="tip">🚨 Think the last player lied? Hit <b>BLUFF!</b> The cards are turned over: a liar picks up the whole pile – but if they told the truth, <i>you</i> pick it up.</div>
+<div class="tip">🏆 First to empty their hand wins – if nobody catches that last play. Hold all four of a rank and they're discarded. <b>League:</b> finish 1st or 2nd to reach a table of sharper bots; 3rd or 4th ends the run. Bonus points for every liar you catch and every lie you get away with.</div>`;

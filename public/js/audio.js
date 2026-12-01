@@ -269,6 +269,25 @@ export const sfx = {
     }
     tone(180, 0.12, { vol: 0.25, when: 0.42, to: 120, verb: 0.1, attack: 0.001 });
   },
+  card(pan = 0) { // a playing card sliding across felt
+    if (!ok()) return;
+    noise(0.11, { vol: 0.16, type: 'bandpass', from: 2600, to: 1200, q: 0.8, pan, verb: 0.04 });
+    noise(0.02, { vol: 0.1, type: 'highpass', from: 4000, to: 4000, when: 0.09, pan, verb: 0 });
+  },
+  flip() { // a card snapped face up
+    if (!ok()) return;
+    noise(0.035, { vol: 0.22, type: 'highpass', from: 2200, to: 3500, verb: 0.05 });
+    tone(420, 0.04, { type: 'triangle', vol: 0.05, to: 300, verb: 0 });
+  },
+  shuffle() { // a riffle shuffle / dealing
+    if (!ok()) return;
+    for (let i = 0; i < 14; i++) noise(0.025, { vol: 0.08 + Math.random() * 0.05, type: 'highpass', from: 2500 + Math.random() * 1500, to: 3000, when: i * 0.035 + Math.random() * 0.01, verb: 0.02 });
+  },
+  bluff() { // "BLUFF!" – a sharp table slap
+    if (!ok()) return;
+    tone(140, 0.18, { vol: 0.35, to: 70, verb: 0.15, attack: 0.001 });
+    noise(0.08, { vol: 0.25, type: 'lowpass', from: 1800, to: 400, verb: 0.15 });
+  },
   place() { // Reef Blocks: soft wooden "thock"
     if (!ok()) return;
     tone(190, 0.12, { vol: 0.32, to: 120, verb: 0.08, attack: 0.001 });

@@ -1087,7 +1087,7 @@ async function onboarding() {
   const res = await modal(`
     <h2 class="sr-only">Welcome to Tidepop</h2>
     <div class="logo" aria-hidden="true">Tide<span>pop</span></div>
-    <p>Welcome to <b>Tidepop</b> – a cozy arcade by the sea. A new shared puzzle every day, match-3, block puzzles, chess and ludo with friends, and more.</p>
+    <p>Welcome to <b>Tidepop</b> – a cozy arcade by the sea. A new shared puzzle every day, match-3, block puzzles, chess, ludo and bluff, and more.</p>
     <p class="small muted">Free to play · plays offline</p>
     <div class="tip name-tip"><label for="nf-input"><b>${kid ? 'Your player name' : 'Choose your name'}</b></label>${nameFieldHtml(name)}${kid ? '<p class="small muted">Tap 🎲 for a new one.</p>' : ''}</div>
     ${api.inArtifact() || kid ? '' : '<p class="small center" id="ob-login-row" style="display:none">Played before? <a href="#" id="ob-login">Log in to your account</a></p>'}
@@ -1532,7 +1532,7 @@ async function pauseMenu() {
     buttons: [
       { label: '▶ Resume', value: 'resume', cls: 'green' },
       ...(run?.kind === 'level' || run?.kind === 'deep' || run?.practice || run?.kind === 'blocks' || run?.kind === 'arcade' ? [{ label: '↻ Restart', value: 'restart', cls: 'blue' }] : []),
-      ...(run?.kind === 'arcade' && run.id === 'ludo' ? [{ label: '🏳️ Leave table (save score)', value: 'leave', cls: 'blue' }] : []),
+      ...(run?.kind === 'arcade' && (run.id === 'ludo' || run.id === 'bluff') ? [{ label: '🏳️ Leave table (save score)', value: 'leave', cls: 'blue' }] : []),
       { label: '❓ How to play', value: 'help', cls: 'ghost' },
       { label: run?.kind === 'daily' && !run.practice ? '🏠 Home (progress saved)' : '🏠 Quit to home', value: 'quit', cls: 'ghost' },
     ],
@@ -1738,6 +1738,7 @@ const VIEWS = {
   catch: () => import('./arcade/catch-view.js'),
   chess: () => import('./arcade/chess-view.js'),
   ludo: () => import('./arcade/ludo-view.js'),
+  bluff: () => import('./arcade/bluff-view.js'),
   tide: () => import('./arcade/tide-view.js'),
   cube: () => import('./arcade/cube-view.js'),
 };
@@ -1763,7 +1764,7 @@ function hubGames() {
 /** Shell Swap first, then the games you play most (or a good starter set), at most 6 + the hot game. */
 function featuredGames(games, hot) {
   const s = load();
-  const starters = ['tidepop', 'reef', 'chess', 'ludo', 'miner', 'stack'];
+  const starters = ['tidepop', 'reef', 'chess', 'ludo', 'bluff', 'miner'];
   const score = (g) => (s.played?.[g.id] || 0) * 10 + (starters.includes(g.id) ? 6 - starters.indexOf(g.id) : 0);
   const pick = [games.find((g) => g.id === 'tidepop'), ...games.filter((g) => g.id !== 'tidepop').sort((a, b) => score(b) - score(a))].filter(Boolean).slice(0, 6);
   if (hot && !pick.includes(hot)) pick[pick.length - 1] = hot;
@@ -2225,7 +2226,7 @@ async function arcadeMenu(id) {
     ${(() => { const t = tierOf(g, st.best); return `<p class="small">${t.tier ? `Rank: <b>${t.tier.icon} ${t.tier.name}</b>` : 'Unranked'}${t.next ? ` · ${t.next.icon} ${t.next.name} at <b>${fmt(t.nextAt)}</b>` : ' · top tier!'}</p>`; })()}
     <div class="tip">📅 The <b>daily challenge</b> is the same for every player today. Best score of the day wins – it ends in <b>${hms(msToReset())}</b>.</div>`, {
     buttons: [
-      { label: g.board ? '▶ Play the ladder' : '▶ Play', value: 'play', cls: 'green' },
+      { label: g.board ? '▶ Play the ladder' : id === 'bluff' ? '▶ Play the league · vs 3 bots (offline)' : '▶ Play', value: 'play', cls: 'green' },
       ...(id === 'ludo' ? [{ label: '👥 Pass & play · 2–4 players (offline)', value: 'party', cls: 'blue' }, { label: '🤖 Quick game vs computer', value: 'cpu', cls: 'blue' }] : []),
       ...(id === 'chess' ? [{ label: `🧩 Daily puzzle${load().chessPuzzles?.days?.[dayKey()] ? ' ✓' : ''}`, value: 'pz-daily', cls: 'green' }, { label: '🧩 Practice puzzles', value: 'pz-more', cls: 'blue' }, { label: '🤖 Play a sea-creature bot', value: 'cpu', cls: 'blue' }, { label: '👥 Pass & play · 2 players (offline)', value: 'party', cls: 'blue' }] : []),
       ...(id === 'cube' ? [{ label: `📅 Daily Scramble – fewest moves${load().cubeDaily?.[dayKey()] ? ' ✓' : ''}`, value: 'dscr', cls: 'blue' }, { label: '⏱️ Free solve · 3×3 (timer, no limit)', value: 'free3', cls: 'blue' }, { label: '⏱️ Free solve · 2×2', value: 'free2', cls: 'blue' }] : []),
@@ -2247,9 +2248,9 @@ async function arcadeMenu(id) {
   else if (r === 'pz-daily' || r === 'pz-more') playChessPuzzle({ daily: r === 'pz-daily' });
 }
 
-/** Chess & Ludo are played on a real-looking wooden table instead of the arcade frame. */
+/** Chess, Ludo & Bluff are played on a real-looking wooden table instead of the arcade frame. */
 function applyTable(el, id) {
-  const on = id === 'chess' || id === 'ludo';
+  const on = id === 'chess' || id === 'ludo' || id === 'bluff';
   el.classList.toggle('table-mode', on);
   el.classList.toggle('ludo-clean', id === 'ludo');
   el.style.backgroundImage = on ? tableBackgroundCSS() : '';
@@ -3023,6 +3024,7 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
       onOver: () => endArcade(run),
       onRound: (end) => {
         if (end.winner && end.winner === (sim.mySide || 'w')) toast(`🏆 ${end.reason}! +${fmt(end.gained)} · next: ${sim.opponent}`);
+        else if (end.place && run.id === 'bluff') toast(end.place <= 2 ? `🃏 ${end.reason}! +${fmt(end.gained)} · next table: sharper bots` : `🃏 ${end.reason} · +${fmt(end.gained)}`);
         else if (end.place) toast(end.place <= 2 ? `🎲 ${end.reason}! +${fmt(end.gained)} · next table: smarter bots` : `🎲 ${end.reason} · +${fmt(end.gained)}`);
         else if (!end.winner) toast(`🤝 ${end.reason} · +${fmt(end.gained)} · rematch!`);
       },
