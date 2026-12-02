@@ -2635,6 +2635,7 @@ async function endBluffParty(run) {
   const res = sim.result;
   const P = sim.players;
   P[res.order[0]].human ? sfx.win() : sfx.lose();
+  noteGameEnd('bluff', false, 'versus');
   const medals = ['🥇', '🥈', '🥉', '4️⃣'];
   const rows = res.order.map((p, i) => `<div class="party-result ${i === 0 ? 'first' : ''}"><span class="medal">${medals[i]}</span><span class="grow"><b>${P[p].icon} ${esc(P[p].name)}</b><span class="small muted"> ${res.counts[p] ? `${res.counts[p]} card${res.counts[p] === 1 ? '' : 's'} left` : 'went out'} · 🕵️ ${res.caught[p]} caught · 🤫 ${res.escaped[p]} got away</span></span></div>`).join('');
   const r = await modal(`<h2>🃏 ${P[res.order[0]].icon} ${esc(P[res.order[0]].name)} wins!</h2><div class="party-results">${rows}</div>`, {
@@ -2875,6 +2876,7 @@ async function endBluffOnline(run) {
   const res = sim.result;
   const P = sim.players;
   res.order[0] === sim.me ? sfx.win() : sfx.lose();
+  noteGameEnd('bluff', false, 'versus');
   const medals = ['🥇', '🥈', '🥉', '4️⃣'];
   const rows = res.order.map((p, i) => `<div class="party-result ${p === sim.me ? 'first' : ''}"><span class="medal">${medals[i]}</span><span class="grow"><b>${P[p].icon} ${esc(P[p].name)}</b>${p === sim.me ? ' <span class="small muted">· you</span>' : ''}<span class="small muted"> ${res.counts[p] ? `${res.counts[p]} card${res.counts[p] === 1 ? '' : 's'} left` : 'went out'} · 🕵️ ${res.caught[p]} caught · 🤫 ${res.escaped[p]} got away</span></span></div>`).join('');
   const host = sim.state.host;

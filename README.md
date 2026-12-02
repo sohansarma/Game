@@ -165,6 +165,10 @@ npm run balance      # re-tune levels 1–60 with the bot (~30 s)
 
 On your phone, open the URL and choose **Add to Home Screen** to install it.
 
+### Team stats page
+
+Start the server with an `ADMIN_KEY` (e.g. `ADMIN_KEY=some-long-secret npm start`, or set it in your host's environment), then open **`/stats.html`** and enter that key. It shows which games are played most, games finished per day (all games or one game), app opens (first-day vs returning players), new players and shares, for the last 7, 30 or 90 days, with a table view for every chart. It reads the server's anonymous daily counts only: nothing identifies a player, and nothing per player is ever stored. The key is never saved unless you tick **Remember on this device**.
+
 ## Play it now (hosted, free)
 
 **Live game with a shared leaderboard:** https://claude.ai/artifact/EH7sjmjLGQTBD4fSKyeJFM
