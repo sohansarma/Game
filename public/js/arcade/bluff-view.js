@@ -941,11 +941,20 @@ export default class BluffView {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(this.pl(p).icon, s.x, s.y + R * 0.06);
     // name plate + count
-    const label = `${this.pl(p).name}${d.passed.has(p) && !d.places[p] ? ' · passed' : ''}`;
     ctx.font = `700 ${Math.round(clamp(R * 0.48, 10, 14))}px system-ui, sans-serif`;
+    // long names (real players online) are shortened so the tag stays on the table
+    const maxW = top ? this.W / 2 - R - 30 : Math.max(70, this.W * 0.26);
+    const passedTag = d.passed.has(p) && !d.places[p] ? ' · passed' : '';
+    const room = maxW - ctx.measureText(passedTag).width;
+    let nm = this.pl(p).name;
+    if (ctx.measureText(nm).width > room) {
+      while (nm.length > 3 && ctx.measureText(nm + '…').width > room) nm = nm.slice(0, -1);
+      nm = nm.trimEnd() + '…';
+    }
+    const label = nm + passedTag;
     const tw = ctx.measureText(label).width + 12;
     const ny = s.y + R + 12;
-    const nx = top ? s.x + R + 16 + tw / 2 : s.x;
+    const nx = clamp(top ? s.x + R + 16 + tw / 2 : s.x, tw / 2 + 6, this.W - tw / 2 - 6);
     const plateY = top ? s.y : ny;
     rr(ctx, nx - tw / 2, plateY - 9, tw, 18, 9);
     ctx.fillStyle = 'rgba(10,20,12,0.75)'; ctx.fill();
