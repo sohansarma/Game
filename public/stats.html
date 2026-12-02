@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Tidepop Stats</title>
+<link rel="icon" href="icons/icon.svg">
+<style>
+/* Team-only stats page. Reads the server's anonymous daily tallies (/api/metrics, needs ADMIN_KEY).
+   Nothing here identifies a player – the server never stores per-player usage. */
+:root {
+  color-scheme: light;
+  --surface-0: #f4f6f8;
+  --surface-1: #ffffff;
+  --border: #e3e6ea;
+  --grid: #eceef1;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --bar: #257de0;
+  --good: #006c10;
+  --bad: #c62828;
+  --focus: #257de0;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --surface-0: #111213;
+    --surface-1: #191919;
+    --border: #2c2e31;
+    --grid: #262729;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --bar: #338ced;
+    --good: #57c46a;
+    --bad: #ef7a7a;
+    --focus: #6aabf1;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface-0: #111213;
+  --surface-1: #191919;
+  --border: #2c2e31;
+  --grid: #262729;
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --bar: #338ced;
+  --good: #57c46a;
+  --bad: #ef7a7a;
+  --focus: #6aabf1;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--surface-0); color: var(--text-primary); font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 20px 16px 48px; }
+h1 { font-size: 1.5rem; margin: 0 0 2px; }
+h2 { font-size: 1.05rem; margin: 0 0 2px; }
+.sub { color: var(--text-secondary); margin: 0 0 16px; font-size: .92rem; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+.muted { color: var(--text-secondary); }
+.small { font-size: .85rem; }
+button, select, input { font: inherit; color: inherit; }
+.btn { border: 1px solid var(--border); background: var(--surface-1); border-radius: 10px; padding: 8px 14px; cursor: pointer; min-height: 40px; }
+.btn.primary { background: var(--series-1); border-color: var(--series-1); color: #fff; font-weight: 600; }
+.btn:focus-visible, select:focus-visible, input:focus-visible, .seg button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+input[type=password], input[type=text] { border: 1px solid var(--border); background: var(--surface-0); border-radius: 10px; padding: 8px 12px; min-height: 40px; width: 100%; }
+#login form { display: grid; gap: 10px; max-width: 420px; }
+.err { color: var(--bad); font-weight: 600; min-height: 1.2em; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface-1); }
+.seg button { border: 0; background: transparent; padding: 8px 12px; min-height: 40px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--series-1); color: #fff; font-weight: 600; }
+select { border: 1px solid var(--border); background: var(--surface-1); border-radius: 10px; padding: 8px 10px; min-height: 40px; }
+.grow { flex: 1; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
+.tile .lbl { color: var(--text-secondary); font-size: .85rem; }
+.tile .val { font-size: 1.9rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.tile .delta { font-size: .82rem; font-variant-numeric: tabular-nums; }
+.delta.up { color: var(--good); } .delta.down { color: var(--bad); }
+.chart-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: .85rem; color: var(--text-secondary); }
+.legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.plot { position: relative; width: 100%; }
+.plot svg { display: block; width: 100%; overflow: visible; }
+.plot text { fill: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.plot .lab { fill: var(--text-primary); font-size: 12.5px; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; font-size: .85rem; box-shadow: 0 4px 14px rgba(0,0,0,.14); white-space: nowrap; z-index: 5; display: none; }
+.tip b { font-variant-numeric: tabular-nums; }
+.tip .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.toggle { background: none; border: 0; color: var(--series-1); cursor: pointer; padding: 6px 0; font-size: .85rem; }
+table { border-collapse: collapse; width: 100%; font-size: .88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+td.n, th.n { text-align: right; }
+.tablewrap { max-height: 320px; overflow: auto; margin-top: 8px; }
+.empty { padding: 28px 0; text-align: center; color: var(--text-secondary); }
+.two { display: grid; grid-template-columns: 1fr; gap: 16px; }
+@media (min-width: 860px) { .two { grid-template-columns: 1fr 1fr; } }
+.note { font-size: .82rem; color: var(--text-secondary); }
+</style>
+</head>
+<body>
+<main>
+  <h1>🐚 Tidepop stats</h1>
+  <p class="sub">Which games people play, from the server's anonymous daily counts. No player is identified – nothing per player is ever stored.</p>
+
+  <section id="login" class="card">
+    <h2>Team key</h2>
+    <p class="muted small">Enter the server's <code>ADMIN_KEY</code>. It's sent only to your own server and never stored, unless you tick “remember”.</p>
+    <form id="login-form">
+      <label class="small" for="key">Admin key</label>
+      <input id="key" type="password" autocomplete="current-password" required>
+      <label class="small"><input type="checkbox" id="remember"> Remember on this device</label>
+      <div><button class="btn primary" type="submit">Show stats</button></div>
+      <div class="err" id="login-err" role="alert"></div>
+    </form>
+  </section>
+
+  <div id="dash" hidden>
+    <div class="filters" role="group" aria-label="Filters">
+      <div class="seg" id="range" role="group" aria-label="Time range">
+        <button data-days="7" aria-pressed="false">7 days</button>
+        <button data-days="30" aria-pressed="true">30 days</button>
+        <button data-days="90" aria-pressed="false">90 days</button>
+      </div>
+      <label class="small muted" for="game-filter">Daily chart:</label>
+      <select id="game-filter"><option value="">All games</option></select>
+      <span class="grow"></span>
+      <button class="btn" id="refresh">↻ Refresh</button>
+      <button class="btn" id="logout">Forget key</button>
+    </div>
+
+    <div class="tiles" id="tiles"></div>
+
+    <section class="card">
+      <div class="chart-head"><div><h2>Most played games</h2><div class="muted small" id="rank-sub"></div></div></div>
+      <div class="plot" id="rank-plot"></div>
+      <button class="toggle" data-table="rank">Show as table</button>
+      <div class="tablewrap" id="rank-table" hidden></div>
+    </section>
+
+    <div class="two">
+      <section class="card">
+        <div class="chart-head"><div><h2 id="daily-title">Games finished per day</h2><div class="muted small">Each finished game counts once</div></div></div>
+        <div class="plot" id="daily-plot"></div>
+        <button class="toggle" data-table="daily">Show as table</button>
+        <div class="tablewrap" id="daily-table" hidden></div>
+      </section>
+      <section class="card">
+        <div class="chart-head"><div><h2>App opens per day</h2><div class="muted small">First-day players vs everyone else</div></div>
+          <div class="legend"><span><i style="background:var(--series-1)"></i>Returning</span><span><i style="background:var(--series-2)"></i>First day</span></div></div>
+        <div class="plot" id="opens-plot"></div>
+        <button class="toggle" data-table="opens">Show as table</button>
+        <div class="tablewrap" id="opens-table" hidden></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Other activity</h2>
+      <p class="muted small">Shares, referrals, returns and more, in the selected range.</p>
+      <div class="tablewrap" id="other-table" style="max-height:none"></div>
+    </section>
+    <p class="note">Counts are kept for 120 days. “Games finished” counts each game played to its end (a level, a run, a table…).</p>
+  </div>
+</main>
+
+<script src="config.js"></script>
+<script type="module">
+import { ARCADE } from './js/arcade/index.js';
+
+const API = (window.TIDEPOP_API || '').replace(/\/$/, '');
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString('en-US');
+const NS = 'http://www.w3.org/2000/svg';
+
+// game ids (as the game reports them) → names people know
+const NAMES = { tidepop: ['🐚', 'Shell Swap'], reef: ['🧱', 'Reef Blocks'], community: ['🎨', 'Community games'] };
+for (const g of ARCADE) NAMES[g.id] = [g.icon, g.title];
+const gameName = (id) => (NAMES[id] ? `${NAMES[id][0]} ${NAMES[id][1]}` : id);
+
+const store = {
+  get() { try { return sessionStorage.getItem('tpStatsKey') || localStorage.getItem('tpStatsKey') || ''; } catch { return ''; } },
+  set(k, remember) { try { sessionStorage.setItem('tpStatsKey', k); if (remember) localStorage.setItem('tpStatsKey', k); } catch { /* private mode */ } },
+  clear() { try { sessionStorage.removeItem('tpStatsKey'); localStorage.removeItem('tpStatsKey'); } catch { /* private mode */ } },
+};
+
+let metrics = null, key = '', days = 30, gameFilter = '';
+
+async function load(k) {
+  const r = await fetch(`${API}/api/metrics?key=${encodeURIComponent(k)}`, { cache: 'no-store' });
+  if (r.status === 403) throw Object.assign(new Error("That key isn't right (or the server has no ADMIN_KEY set)."), { auth: true });
+  if (!r.ok) throw new Error(`The server said ${r.status}.`);
+  return (await r.json()).metrics || {};
+}
+
+// ---------------------------------------------------------------- data shaping
+const dayKey = (d) => d.toISOString().slice(0, 10);
+function daysBack(n, offset = 0) {
+  const out = [];
+  const today = new Date();
+  for (let i = n - 1 + offset; i >= offset; i--) out.push(dayKey(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - i))));
+  return out;
+}
+const count = (day, e, b) => { const ev = metrics[day]?.[e]; if (!ev) return 0; return b === undefined ? Object.values(ev).reduce((a, x) => a + x, 0) : ev[b] || 0; };
+const sum = (list, e, b) => list.reduce((a, d) => a + count(d, e, b), 0);
+function gameTotals(list) {
+  const t = {};
+  for (const d of list) for (const [id, n] of Object.entries(metrics[d]?.game || {})) t[id] = (t[id] || 0) + n;
+  return Object.entries(t).sort((a, b) => b[1] - a[1]);
+}
+
+// ---------------------------------------------------------------- render
+function render() {
+  const cur = daysBack(days), prev = daysBack(days, days);
+  // filter options follow the games that appear at all
+  const all = gameTotals(Object.keys(metrics));
+  const sel = $('#game-filter');
+  const keep = sel.value;
+  sel.innerHTML = '<option value="">All games</option>' + all.map(([id]) => `<option value="${esc(id)}">${esc(gameName(id))}</option>`).join('');
+  sel.value = all.some(([id]) => id === keep) ? keep : '';
+  gameFilter = sel.value;
+
+  // tiles: the headline numbers, with the change vs the previous period of the same length
+  const tile = (label, now, before) => {
+    const d = before ? Math.round(((now - before) / before) * 100) : null;
+    const delta = d === null ? '<span class="delta muted">no earlier data</span>' : `<span class="delta ${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${Math.abs(d)}% vs previous ${days} days</span>`;
+    return `<div class="tile"><div class="lbl">${label}</div><div class="val">${fmt(now)}</div>${delta}</div>`;
+  };
+  const totals = gameTotals(cur);
+  const top = totals[0];
+  $('#tiles').innerHTML = [
+    tile('Games finished', sum(cur, 'game'), sum(prev, 'game')),
+    tile('App opens', sum(cur, 'open'), sum(prev, 'open')),
+    tile('New players', sum(cur, 'onboard'), sum(prev, 'onboard')),
+    `<div class="tile"><div class="lbl">Most played game</div><div class="val" style="font-size:1.25rem;padding-top:6px">${top ? esc(gameName(top[0])) : '—'}</div><span class="delta muted">${top ? `${fmt(top[1])} games · ${Math.round((top[1] / Math.max(1, sum(cur, 'game'))) * 100)}% of all` : 'no games yet'}</span></div>`,
+  ].join('');
+
+  renderRank(totals, cur);
+  renderDaily(cur);
+  renderOpens(cur);
+  renderOther(cur);
+}
+
+function svgEl(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  parent?.appendChild(e);
+  return e;
+}
+function niceMax(v) {
+  if (v <= 4) return 4;
+  const p = 10 ** Math.floor(Math.log10(v));
+  for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+function tipFor(plot) {
+  let t = plot.querySelector('.tip');
+  if (!t) { t = document.createElement('div'); t.className = 'tip'; t.setAttribute('role', 'status'); plot.appendChild(t); }
+  return t;
+}
+function placeTip(plot, tip, x, y) {
+  tip.style.display = 'block';
+  const w = tip.offsetWidth, h = tip.offsetHeight, W = plot.clientWidth;
+  tip.style.left = `${Math.max(0, Math.min(W - w, x + 12))}px`;
+  tip.style.top = `${Math.max(0, y - h - 10)}px`;
+}
+
+/** Ranked horizontal bars: one hue (it's magnitude, one series), value at each bar's end. */
+function renderRank(totals, cur) {
+  const plot = $('#rank-plot');
+  plot.innerHTML = '';
+  const total = totals.reduce((a, [, n]) => a + n, 0);
+  $('#rank-sub').textContent = `${fmt(total)} finished games in the last ${days} days`;
+  if (!totals.length) { plot.innerHTML = '<div class="empty">No games finished in this range yet.</div>'; $('#rank-table').innerHTML = ''; return; }
+  const W = plot.clientWidth || 600;
+  // the label column fits the longest game name (measured), but never takes more than ~45% of the width
+  const ctx2 = (renderRank.c ||= document.createElement('canvas').getContext('2d'));
+  ctx2.font = '12.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  const longest = Math.max(...totals.map(([id]) => ctx2.measureText(gameName(id)).width));
+  const rowH = 30, labelW = Math.min(W * 0.45, longest + 18), valW = 92;
+  const H = totals.length * rowH + 6;
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': `Most played games, ${days} days` }, plot);
+  const max = totals[0][1];
+  const scale = (W - labelW - valW) / max;
+  const tip = tipFor(plot);
+  totals.forEach(([id, n], i) => {
+    const y = i * rowH + 4;
+    const g = svgEl('g', {}, svg);
+    svgEl('text', { x: labelW - 10, y: y + rowH / 2 + 1, 'text-anchor': 'end', 'dominant-baseline': 'middle', class: 'lab' }, g).textContent = gameName(id);
+    const w = Math.max(2, n * scale);
+    const bh = 16;
+    // 4px rounded data end, square at the baseline
+    svgEl('path', { d: `M${labelW},${y + (rowH - bh) / 2} h${Math.max(0, w - 4)} a4,4 0 0 1 4,4 v${bh - 8} a4,4 0 0 1 -4,4 h${-Math.max(0, w - 4)} z`, fill: 'var(--bar)' }, g);
+    svgEl('text', { x: labelW + w + 8, y: y + rowH / 2 + 1, 'dominant-baseline': 'middle' }, g).textContent = `${fmt(n)} · ${Math.round((n / total) * 100)}%`;
+    // the hit target is the whole row, bigger than the bar
+    const hit = svgEl('rect', { x: 0, y, width: W, height: rowH, fill: 'transparent', tabindex: 0, 'aria-label': `${gameName(id)}: ${n} games` }, g);
+    const show = (ev) => {
+      tip.innerHTML = `<b>${esc(gameName(id))}</b><br>${fmt(n)} finished games · ${Math.round((n / total) * 100)}% of all<br><span class="muted">${(n / days).toFixed(1)} per day on average</span>`;
+      const r = plot.getBoundingClientRect();
+      placeTip(plot, tip, ev?.clientX ? ev.clientX - r.left : labelW + w, y);
+    };
+    hit.addEventListener('pointermove', show);
+    hit.addEventListener('focus', () => show());
+    hit.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
+    hit.addEventListener('blur', () => { tip.style.display = 'none'; });
+  });
+  $('#rank-table').innerHTML = `<table><thead><tr><th>Game</th><th class="n">Finished games</th><th class="n">Share</th><th class="n">Per day</th></tr></thead><tbody>${totals.map(([id, n]) => `<tr><td>${esc(gameName(id))}</td><td class="n">${fmt(n)}</td><td class="n">${Math.round((n / total) * 100)}%</td><td class="n">${(n / days).toFixed(1)}</td></tr>`).join('')}</tbody></table>`;
+}
+
+/** Line chart over days, 1–2 series, with a crosshair + tooltip. */
+function lineChart(plot, list, series, label) {
+  plot.innerHTML = '';
+  const W = plot.clientWidth || 500, H = 230, padL = 40, padR = series.length > 1 ? 78 : 16, padT = 10, padB = 26;
+  const max = niceMax(Math.max(1, ...series.flatMap((s) => s.values)));
+  const x = (i) => padL + (list.length > 1 ? (i / (list.length - 1)) * (W - padL - padR) : (W - padL - padR) / 2);
+  const y = (v) => padT + (1 - v / max) * (H - padT - padB);
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': label }, plot);
+  // recessive grid + axis labels
+  for (let k = 0; k <= 4; k++) {
+    const v = (max / 4) * k;
+    svgEl('line', { x1: padL, x2: W - padR, y1: y(v), y2: y(v), stroke: 'var(--grid)', 'stroke-width': 1 }, svg);
+    svgEl('text', { x: padL - 8, y: y(v), 'text-anchor': 'end', 'dominant-baseline': 'middle' }, svg).textContent = fmt(Math.round(v));
+  }
+  const ticks = Math.min(list.length, W < 420 ? 4 : 7);
+  for (let k = 0; k < ticks; k++) {
+    const i = Math.round((k / Math.max(1, ticks - 1)) * (list.length - 1));
+    svgEl('text', { x: x(i), y: H - 6, 'text-anchor': 'middle' }, svg).textContent = list[i].slice(5).replace('-', '/');
+  }
+  for (const s of series) {
+    const d = s.values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+    svgEl('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+    // direct label at the line end (only when there's more than one series)
+    if (series.length > 1) svgEl('text', { x: x(list.length - 1) + 8, y: y(s.values.at(-1)), 'dominant-baseline': 'middle', class: 'lab' }, svg).textContent = s.name;
+  }
+  // crosshair + tooltip
+  const cross = svgEl('line', { y1: padT, y2: H - padB, stroke: 'var(--text-secondary)', 'stroke-width': 1, 'stroke-dasharray': '3 3', visibility: 'hidden' }, svg);
+  const dots = series.map((s) => svgEl('circle', { r: 4.5, fill: s.color, stroke: 'var(--surface-1)', 'stroke-width': 2, visibility: 'hidden' }, svg));
+  const tip = tipFor(plot);
+  const hit = svgEl('rect', { x: padL, y: padT, width: W - padL - padR, height: H - padT - padB, fill: 'transparent', tabindex: 0, 'aria-label': `${label}: use arrow keys to read each day` }, svg);
+  let at = list.length - 1;
+  const show = (i) => {
+    at = Math.max(0, Math.min(list.length - 1, i));
+    cross.setAttribute('x1', x(at)); cross.setAttribute('x2', x(at)); cross.setAttribute('visibility', 'visible');
+    series.forEach((s, k) => { dots[k].setAttribute('cx', x(at)); dots[k].setAttribute('cy', y(s.values[at])); dots[k].setAttribute('visibility', 'visible'); });
+    tip.innerHTML = `<b>${new Date(list[at] + 'T00:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })}</b>` +
+      series.map((s) => `<br><span class="sw" style="background:${s.color}"></span>${esc(s.name)}: <b>${fmt(s.values[at])}</b>`).join('');
+    const scaleX = plot.clientWidth / W;
+    placeTip(plot, tip, x(at) * scaleX, Math.min(...series.map((s) => y(s.values[at]))) * scaleX);
+  };
+  const hide = () => { cross.setAttribute('visibility', 'hidden'); dots.forEach((d) => d.setAttribute('visibility', 'hidden')); tip.style.display = 'none'; };
+  hit.addEventListener('pointermove', (ev) => {
+    const r = svg.getBoundingClientRect();
+    const px = ((ev.clientX - r.left) / r.width) * W;
+    show(Math.round(((px - padL) / (W - padL - padR)) * (list.length - 1)));
+  });
+  hit.addEventListener('pointerleave', hide);
+  hit.addEventListener('blur', hide);
+  hit.addEventListener('focus', () => show(at));
+  hit.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') { show(at - 1); e.preventDefault(); }
+    if (e.key === 'ArrowRight') { show(at + 1); e.preventDefault(); }
+  });
+}
+
+function dayTable(list, cols) {
+  return `<table><thead><tr><th>Day (UTC)</th>${cols.map((c) => `<th class="n">${esc(c.name)}</th>`).join('')}</tr></thead><tbody>${list.slice().reverse().map((d) => `<tr><td>${d}</td>${cols.map((c) => `<td class="n">${fmt(c.get(d))}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+function renderDaily(list) {
+  const name = gameFilter ? gameName(gameFilter) : 'All games';
+  $('#daily-title').textContent = gameFilter ? `${name} – finished per day` : 'Games finished per day';
+  const get = (d) => count(d, 'game', gameFilter || undefined);
+  lineChart($('#daily-plot'), list, [{ name, color: 'var(--series-1)', values: list.map(get) }], `${name} finished per day`);
+  $('#daily-table').innerHTML = dayTable(list, [{ name, get }]);
+}
+
+function renderOpens(list) {
+  const ret = (d) => count(d, 'open', 'later'), fresh = (d) => count(d, 'open', 'd0');
+  lineChart($('#opens-plot'), list, [
+    { name: 'Returning', color: 'var(--series-1)', values: list.map(ret) },
+    { name: 'First day', color: 'var(--series-2)', values: list.map(fresh) },
+  ], 'App opens per day');
+  $('#opens-table').innerHTML = dayTable(list, [{ name: 'Returning', get: ret }, { name: 'First day', get: fresh }]);
+}
+
+function renderOther(list) {
+  const LABEL = {
+    share: 'Shares', ref: 'Visits from a shared link', ret: 'Players coming back', tide: 'Tide of the Day solved',
+    chest: 'Daily chests opened', signup: 'Accounts created', publish: 'Community games published', onboard: 'New players (how they arrived)',
+  };
+  // the game's short codes, in words
+  const BUCKET = {
+    ret: { d1: 'next day', d3: 'after 3 days', d7: 'after a week', d14: 'after 2 weeks', d30: 'after a month' },
+    onboard: { direct: 'came directly', ref: 'from a shared link' },
+    share: { daily: 'daily result', challenge: 'challenge link', score: 'score', bluff: 'Bluff invite', tide: 'Tide of the Day' },
+  };
+  const rows = [];
+  for (const e of Object.keys(LABEL)) {
+    const b = {};
+    for (const d of list) for (const [k, n] of Object.entries(metrics[d]?.[e] || {})) b[k] = (b[k] || 0) + n;
+    const total = Object.values(b).reduce((a, n) => a + n, 0);
+    if (!total) continue;
+    const parts = Object.keys(b).length === 1 && (b['-'] || b.solved) ? '' : Object.entries(b).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${esc(BUCKET[e]?.[k] || k)}: ${fmt(n)}`).join(' · ');
+    rows.push(`<tr><td>${LABEL[e]}</td><td class="n">${fmt(total)}</td><td class="muted small">${parts}</td></tr>`);
+  }
+  $('#other-table').innerHTML = rows.length ? `<table><thead><tr><th>What</th><th class="n">Total</th><th>Breakdown</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '<div class="empty">Nothing else recorded in this range.</div>';
+}
+
+// ---------------------------------------------------------------- wiring
+async function open(k, remember) {
+  $('#login-err').textContent = '';
+  try {
+    metrics = await load(k);
+  } catch (e) {
+    $('#login-err').textContent = e.message || "Couldn't reach the server.";
+    if (e.auth) store.clear();
+    $('#login').hidden = false; $('#dash').hidden = true;
+    return;
+  }
+  key = k;
+  store.set(k, remember);
+  $('#login').hidden = true;
+  $('#dash').hidden = false;
+  render();
+}
+
+$('#login-form').addEventListener('submit', (e) => { e.preventDefault(); open($('#key').value.trim(), $('#remember').checked); });
+for (const b of document.querySelectorAll('#range button')) b.addEventListener('click', () => {
+  days = Number(b.dataset.days);
+  for (const x of document.querySelectorAll('#range button')) x.setAttribute('aria-pressed', String(x === b));
+  render();
+});
+$('#game-filter').addEventListener('change', (e) => { gameFilter = e.target.value; renderDaily(daysBack(days)); });
+$('#refresh').addEventListener('click', () => open(key, false));
+$('#logout').addEventListener('click', () => { store.clear(); key = ''; metrics = null; $('#key').value = ''; $('#dash').hidden = true; $('#login').hidden = false; });
+for (const t of document.querySelectorAll('.toggle')) t.addEventListener('click', () => {
+  const box = $(`#${t.dataset.table}-table`);
+  box.hidden = !box.hidden;
+  t.textContent = box.hidden ? 'Show as table' : 'Hide table';
+});
+let rt = null;
+let lastW = innerWidth;
+addEventListener('resize', () => { if (innerWidth === lastW) return; lastW = innerWidth; clearTimeout(rt); rt = setTimeout(() => { if (metrics) render(); }, 120); });
+
+const saved = store.get();
+if (saved) open(saved, false);
+</script>
+</body>
+</html>
