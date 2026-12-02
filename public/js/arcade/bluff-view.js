@@ -247,7 +247,7 @@ export default class BluffView {
     this.destroyed = false;
     this.lastPlay = null;
     this.n = sim.table.n || 4;
-    this.d = { counts: Array(this.n).fill(0), hand: [], pile: [], rank: null, claims: 0, quads: [], table: 1, turn: 0, places: {} };
+    this.d = { counts: Array(this.n).fill(0), hand: [], pile: [], rank: null, claims: 0, quads: [], table: 1, turn: 0, places: {}, passed: new Set() };
     // whose hand is at the bottom. Pass & play: whoever's turn it is, behind a "pass the phone" cover
     const humans = sim.players.map((x, i) => (x.human ? i : -1)).filter((i) => i >= 0);
     this.multi = humans.length > 1;
@@ -269,7 +269,7 @@ export default class BluffView {
     this.sizeObs?.disconnect();
     this.unbind?.();
     clearTimeout(this.timer);
-    clearTimeout(this.winTimer);
+    clearTimeout(this.stepTimer);
   }
 
   pl(p) { return this.sim.players[p]; }
@@ -359,8 +359,7 @@ export default class BluffView {
     const key = (e) => {
       if (document.querySelector('.modal.open')) return;
       if (e.key === 'Enter') this.controls.querySelector('[data-play]:not([disabled])')?.click();
-      else if (e.key === 'b' || e.key === 'B') (this.controls.querySelector('[data-call]') || this.controls.querySelector('[data-wcall]'))?.click();
-      else if (e.key === 'Escape' || e.key === 'n' || e.key === 'N') this.controls.querySelector('[data-letgo]')?.click();
+      else if (e.key === 'b' || e.key === 'B') this.controls.querySelector('[data-call]')?.click();
       else if (e.key === 'p' || e.key === 'P') this.controls.querySelector('[data-pass]')?.click();
     };
     cv.addEventListener('pointerdown', down);
@@ -394,37 +393,35 @@ export default class BluffView {
   renderControls() {
     const s = this.sim, t = s.table;
     if (this.destroyed) return;
-    if (!this.busy && s.window && !s.over) {
-      const w = s.window, tg = this.pl(w.target);
-      const secs = (this.winMs || 3000) / 1000;
-      let html = `<div class="bluff-ctl"><span class="bluff-status">${tg.icon} ${esc(this.name(w.target))} claims <b>${claimText(w.n, w.rank).toLowerCase()}</b> – believe it?</span>`;
-      if (!this.multi) html += `<button class="btn sm red bluff-call" data-wcall="${w.seats[0]}">🚨 BLUFF!</button><button class="btn sm ghost" data-letgo>👍 Let it go</button>`;
-      else html += `${w.seats.map((p) => `<button class="btn sm red" data-wcall="${p}">🚨 ${this.pl(p).icon} ${esc(this.pl(p).name)}: BLUFF!</button>`).join('')}<button class="btn sm ghost" data-letgo>👍 Nobody</button>`;
-      html += `<div class="bluff-timer" aria-hidden="true"><i style="animation-duration:${secs}s"></i></div></div>`;
-      this.controls.innerHTML = html;
-      for (const b of this.controls.querySelectorAll('[data-wcall]')) b.onclick = () => this.windowAct(() => this.sim.call(Number(b.dataset.wcall)));
-      this.controls.querySelector('[data-letgo]').onclick = () => this.windowAct(() => this.sim.letGo());
-      return;
-    }
+    // BLUFF stays on the table for as long as the latest play can be called – any time, not just on your turn
+    const callers = this.busy ? [] : s.callers();
+    const L = t.last;
+    const callBtns = !callers.length || !L ? '' : !this.multi
+      ? `<button class="btn sm red bluff-call" data-call="${callers[0]}">🚨 BLUFF! <span class="small">${this.pl(L.p).icon} ${claimText(L.n, t.rank)}?</span></button>`
+      : `<span class="bluff-callrow"><span class="small">Doubt ${this.pl(L.p).icon} ${claimText(L.n, t.rank).toLowerCase()}?</span>${callers.map((p) => `<button class="btn sm red" data-call="${p}">🚨 ${this.pl(p).icon} ${esc(this.pl(p).name)}</button>`).join('')}</span>`;
+    const wire = () => {
+      for (const b of this.controls.querySelectorAll('[data-call]')) b.onclick = () => this.doCall(Number(b.dataset.call));
+    };
     if (this.cover && !this.busy && s.myTurn()) {
       const who = this.pl(t.turn);
-      this.controls.innerHTML = `<div class="bluff-ctl"><span class="bluff-status">🙈 Everyone else, look away!</span><button class="btn sm green" data-reveal>👀 I'm ${who.icon} ${esc(who.name)} – show my cards</button></div>`;
+      this.controls.innerHTML = `<div class="bluff-ctl"><span class="bluff-status">🙈 Everyone else, look away!</span><button class="btn sm green" data-reveal>👀 I'm ${who.icon} ${esc(who.name)} – show my cards</button>${callers.some((p) => p !== t.turn) ? callBtns : ''}</div>`;
       this.controls.querySelector('[data-reveal]').onclick = () => this.uncover();
+      wire();
       return;
     }
     if (!this.canAct()) {
       const who = this.thinking !== null ? this.pl(this.thinking) : null;
-      if (!who && !s.over && !this.busy && this.d.places[this.me] && !this.multi) { this.controls.innerHTML = `<div class="bluff-ctl"><span class="bluff-status">${MEDAL[this.d.places[this.me]]} You're out – ${PLACE[this.d.places[this.me]]} place!</span></div>`; return; }
-      this.controls.innerHTML = `<div class="bluff-ctl"><span class="bluff-status">${who ? `${who.icon} ${esc(who.name)} is thinking…` : s.over ? '' : '🃏 Watch the table…'}</span></div>`;
+      let status = who ? `${who.icon} ${esc(who.name)} is thinking…` : s.over ? '' : '🃏 Watch the table…';
+      if (!who && !s.over && !this.busy && this.d.places[this.me] && !this.multi) status = `${MEDAL[this.d.places[this.me]]} You're out – ${PLACE[this.d.places[this.me]]} place!`;
+      const passedNote = !this.multi && t.passed.has(this.me) && !t.leading ? '<span class="small bluff-hint">You passed – you sit out this round, but you can still call BLUFF</span>' : '';
+      this.controls.innerHTML = `<div class="bluff-ctl"><span class="bluff-status">${status}</span>${callBtns}${passedNote}</div>`;
+      wire();
       return;
     }
     const sel = [...this.selected];
     const n = sel.length;
     let html = '<div class="bluff-ctl">';
-    if (t.canCall && this.lastPlay) {
-      const L = this.lastPlay;
-      html += `<button class="btn sm red bluff-call" data-call>🚨 BLUFF! <span class="small">${this.pl(L.p).icon} ${claimText(L.n, L.rank)}?</span></button>`;
-    }
+    html += callBtns;
     if (t.leading) {
       const claim = this.claim;
       html += `<div class="bluff-ranks" role="group" aria-label="Rank to claim">${RANKS.map((r, i) => `<button class="rk ${i === claim ? 'on' : ''}" data-rank="${i}" aria-pressed="${i === claim}">${r}</button>`).join('')}</div>`;
@@ -442,7 +439,18 @@ export default class BluffView {
     for (const b of this.controls.querySelectorAll('[data-rank]')) b.onclick = () => { this.claim = Number(b.dataset.rank); this.claimTouched = true; sfx.tap(); this.renderControls(); };
     this.controls.querySelector('[data-play]')?.addEventListener('click', () => this.doPlay());
     this.controls.querySelector('[data-pass]')?.addEventListener('click', () => this.doAct(() => this.sim.pass()));
-    this.controls.querySelector('[data-call]')?.addEventListener('click', () => this.doAct(() => this.sim.call()));
+    wire();
+  }
+
+  /** Someone shouts BLUFF – allowed whenever the latest play can still be called. */
+  doCall(seat) {
+    if (this.busy || this.destroyed) return;
+    const r = this.sim.call(seat);
+    if (!r.ok) { sfx.bad(); return; }
+    clearTimeout(this.stepTimer);
+    this.thinking = null;
+    if (this.multi) this.hidden = true;
+    this.enqueue(r.events);
   }
 
   doPlay() {
@@ -461,24 +469,29 @@ export default class BluffView {
     this.enqueue(r.events);
   }
 
-  windowAct(fn) {
-    clearTimeout(this.winTimer);
-    if (this.busy || !this.sim.window) return;
-    const r = fn();
-    if (!r.ok) return;
-    this.enqueue(r.events);
-  }
-
-  /** A short moment to shout BLUFF on someone else's play – it closes by itself. */
-  openWindow() {
-    clearTimeout(this.winTimer);
-    this.winMs = (this.multi ? 4500 : 3000) * (this.reduced ? 1.4 : 1);
-    const tick = () => {
-      if (this.destroyed || !this.sim.window || this.busy) return;
-      if (document.querySelector('.modal.open')) { this.winTimer = setTimeout(tick, 400); return; } // paused
-      this.windowAct(() => this.sim.letGo());
+  /**
+   * The bots move one step at a time, with a human-sized pause before each,
+   * so there's always a moment to shout BLUFF before the next cards go down.
+   */
+  scheduleStep() {
+    clearTimeout(this.stepTimer);
+    const s = this.sim;
+    if (!s.needsStep()) return;
+    const react = s.pending;
+    const who = react ? null : s.table.turn;
+    // a bit longer when a person could call the play that's on the table
+    const canDoubt = s.callers().length > 0;
+    const ms = react ? 320 : (canDoubt ? 1100 : 650) + hash(s.steps * 7 + 3) * (canDoubt ? 700 : 450);
+    this.thinking = who;
+    this.renderControls();
+    const go = () => {
+      if (this.destroyed || this.busy || !this.sim.needsStep()) return;
+      if (document.querySelector('.modal.open')) { this.stepTimer = setTimeout(go, 400); return; } // paused
+      const r = this.sim.step();
+      this.thinking = null;
+      if (r.ok) this.enqueue(r.events);
     };
-    this.winTimer = setTimeout(tick, this.winMs);
+    this.stepTimer = setTimeout(go, ms * this.speed);
   }
 
   // ---------------------------------------------------------------- event playback
@@ -503,7 +516,7 @@ export default class BluffView {
     this.hooks.onChange?.(this.sim);
     if (this.sim.over) { this.hooks.onOver?.(this.sim); return; }
     this.d.turn = this.sim.table.turn;
-    if (this.sim.window) { this.renderControls(); this.openWindow(); sfx.tap(); return; }
+    if (this.sim.needsStep()) { this.scheduleStep(); return; }
     // pass & play: a person's turn – turn the table to them and hide the cards until they're ready
     if (this.sim.myTurn() && (this.sim.table.turn !== this.me || (this.multi && this.hidden))) {
       this.me = this.sim.table.turn;
@@ -553,7 +566,7 @@ export default class BluffView {
         d.table = e.table || this.sim.match;
         d.pile = []; d.rank = null; d.claims = 0; d.quads = [];
         d.counts = Array(this.n).fill(0); d.hand = [];
-        this.lastPlay = null; this.crown = null; this.reveal = null; d.places = {};
+        this.lastPlay = null; this.crown = null; this.reveal = null; d.places = {}; d.passed = new Set();
         this.selected.clear();
         this.stamps.push({ text: `Table ${d.table}`, sub: e.skill ? `Bots ${Math.round(e.skill * 100)}% sharp` : '', t0: performance.now(), ms: 1400 * this.speed, color: '#ffd66e' });
         sfx.shuffle();
@@ -588,12 +601,6 @@ export default class BluffView {
       case 'lead':
         break;
       case 'play': {
-        if (!this.pl(e.p).human) {
-          this.thinking = e.p; d.turn = e.p;
-          this.renderControls();
-          await this.wait(520 + hash(e.cards[0] * 3 + d.claims) * 520);
-          this.thinking = null;
-        }
         const base = d.pile.length;
         let from = this.fanPos(e.p);
         if (e.p === me) {
@@ -615,9 +622,8 @@ export default class BluffView {
         break;
       }
       case 'pass':
-        if (!this.pl(e.p).human) { this.thinking = e.p; this.renderControls(); await this.wait(380); this.thinking = null; }
+        d.passed.add(e.p);
         this.say(e.p, 'Pass', { color: '#e3e7ea', ms: 1200 });
-        this.lastPlay = null;
         await this.wait(260);
         break;
       case 'burn': {
@@ -626,11 +632,10 @@ export default class BluffView {
         d.pile = [];
         sfx.swap();
         await this.fly(cards.map((x) => x.c), (c, i) => cards[i], { x: this.W + this.cw, y: this.pileC.y - this.ch, rot: 1 }, { dur: 480, stagger: 8 });
-        d.rank = null; d.claims = 0; this.lastPlay = null;
+        d.rank = null; d.claims = 0; this.lastPlay = null; d.passed.clear();
         break;
       }
       case 'call': {
-        if (!this.pl(e.p).human) { this.thinking = e.p; this.renderControls(); await this.wait(420); this.thinking = null; }
         sfx.bluff(); haptic(40);
         this.say(e.p, 'BLUFF!', { color: '#ff5252', ink: '#fff', big: true, ms: 1800 });
         this.shake = performance.now();
@@ -657,7 +662,7 @@ export default class BluffView {
         await this.fly(cards.map((x) => x.c), (c, i) => cards[i], to, { dur: 450, stagger: 12 });
         d.counts[e.loser] += e.taken.length;
         if (e.loser === me) d.hand = [...d.hand, ...e.taken].sort((a, b) => rankOf(a) - rankOf(b) || suitOf(a) - suitOf(b));
-        d.rank = null; d.claims = 0; this.lastPlay = null;
+        d.rank = null; d.claims = 0; this.lastPlay = null; d.passed.clear();
         if (e.loser === me) this.say(me, `+${e.taken.length} cards 😩`, { color: '#ffcdd2', ms: 1400 });
         await this.wait(250);
         break;
@@ -838,7 +843,7 @@ export default class BluffView {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(this.pl(p).icon, s.x, s.y + R * 0.06);
     // name plate + count
-    const label = this.pl(p).name;
+    const label = `${this.pl(p).name}${d.passed.has(p) && !d.places[p] ? ' · passed' : ''}`;
     ctx.font = `700 ${Math.round(clamp(R * 0.48, 10, 14))}px system-ui, sans-serif`;
     const tw = ctx.measureText(label).width + 12;
     const ny = s.y + R + 12;
@@ -936,7 +941,7 @@ export default class BluffView {
     ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const who = this.multi ? `${this.pl(this.me).icon} ${this.pl(this.me).name}` : 'You';
     const place = this.d.places[this.me];
-    const label = place && !this.d.hand.length ? `${MEDAL[place]} ${who} · out, ${PLACE[place]}` : `${active ? '▶ ' : ''}${who} · ${this.d.hand.length} card${this.d.hand.length === 1 ? '' : 's'}`;
+    const label = place && !this.d.hand.length ? `${MEDAL[place]} ${who} · out, ${PLACE[place]}` : `${active ? '▶ ' : ''}${who} · ${this.d.hand.length} card${this.d.hand.length === 1 ? '' : 's'}${this.d.passed.has(this.me) ? ' · passed' : ''}`;
     const tw = ctx.measureText(label).width + 16;
     const y = s.y - this.ch * 0.5 - 22;
     rr(ctx, s.x - tw / 2, y - 10, tw, 20, 10);
@@ -1058,7 +1063,7 @@ export function hud(sim) {
 }
 
 export const HOW = `<div class="tip">🃏 <b>Tap 1–4 cards</b> and play them <b>face down</b>, claiming they're all the round's rank. When you lead, you pick the rank – and your cards don't have to match. That's the bluff! 🤫</div>
-<div class="tip">🔁 Round the table, each player adds cards claiming the same rank, or <b>passes</b>. If everyone passes, the pile is cleared and the last player to play leads.</div>
-<div class="tip">🚨 Think someone lied? <b>Anyone</b> can shout <b>BLUFF!</b> – right after another player's play you get a few seconds to call it, or call it on your own turn before you play. The cards are turned over: a liar picks up the whole pile – but if they told the truth, <i>you</i> pick it up. Whoever didn't pick up leads next.</div>
-<div class="tip">🏆 Empty your hand and survive any call on that last play, and you're out: 🥇, then 🥈, 🥉… The last player still holding cards loses. Hold all four of a rank and they're discarded. <b>League:</b> finish 1st or 2nd to reach a table of sharper bots; 3rd or 4th ends the run. Bonus points for every liar you catch and every lie you get away with.</div>
-<div class="tip">👥 <b>Pass & play:</b> 2–4 people (plus bots if you like) share one phone. Between turns a <b>“pass the phone”</b> screen hides the cards – tap it once only you can see.</div>`;
+<div class="tip">🔁 Round the table, each player adds cards claiming the same rank, or <b>passes</b>. Once you pass you sit out the rest of that round. When everyone else has passed, the pile is set aside unseen and the last player to put cards down leads a new round.</div>
+<div class="tip">🚨 <b>BLUFF!</b> Anyone can call it – on their turn or not, even after passing – any time after a play, until the next cards go down on top of it. Only that last play is turned over: a liar picks up the whole pile, but if it was true, the caller does. Whoever was proved right leads next.</div>
+<div class="tip">🏆 Empty your hand and survive any call on that last play, and you're out: 🥇, then 🥈, 🥉… The last player still holding cards loses. <b>League:</b> finish 1st or 2nd to reach a table of sharper bots; 3rd or 4th ends the run. Bonus points for every liar you catch and every lie you get away with.</div>
+<div class="tip">👥 <b>Pass & play:</b> 2–4 people (plus bots if you like) share one phone. A <b>“pass the phone”</b> screen hides the cards between turns, and everyone's BLUFF button stays on screen. Optional house rule: holding all four of a rank, you discard them.</div>`;

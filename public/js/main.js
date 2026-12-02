@@ -2545,6 +2545,7 @@ async function bluffParty(again) {
   const seats = (again?.seats || saved.seats || ['human', 'human', 'ai', null]).slice();
   const names = [0, 1, 2, 3].map((i) => (again?.names || saved.names || [])[i] || '');
   let skill = again?.skill ?? saved.skill ?? 0.6;
+  let fours = again?.fours ?? saved.fours ?? false;
   const people = (ss) => ss.filter((x) => x === 'human').length;
   const conf = again || await new Promise((resolve) => {
     const rowHtml = (i) => `<div class="party-row" data-i="${i}" style="--c:${BLUFF_SEAT_TINT[i]}">
@@ -2557,6 +2558,8 @@ async function bluffParty(again) {
       <div class="party-rows">${[0, 1, 2, 3].map(rowHtml).join('')}</div>
       <h3>Bot skill</h3>
       <div class="seg bluff-skill">${BLUFF_SKILLS.map(([l, v]) => `<button class="seg-btn" data-s="${v}">${l}</button>`).join('')}</div>
+      <h3>House rule</h3>
+      <label class="rule"><input type="checkbox" id="bp-fours" ${fours ? 'checked' : ''}><span><b>🂡 Four of a kind is discarded</b><span class="small muted">Hold all four of a rank and you show them and throw them out. Off in the standard rules.</span></span></label>
       <p class="small muted party-hint"></p>`, {
       buttons: [{ label: '▶ Deal the cards', value: 'go', cls: 'green' }, { label: 'Back', value: null, cls: 'ghost' }],
       onOpen: (sheet) => {
@@ -2581,9 +2584,10 @@ async function bluffParty(again) {
           $('.party-name', row).oninput = (e) => { names[i] = e.target.value.trim(); };
         }
         for (const b of $$('.bluff-skill .seg-btn', sheet)) b.onclick = () => { skill = Number(b.dataset.s); sfx.tap(); sync(); };
+        $('#bp-fours', sheet).onchange = (e) => { fours = e.target.checked; sfx.tap(); };
         sync();
       },
-    }).then((r) => resolve(r === 'go' ? { seats: seats.slice(), names: names.slice(), skill } : null));
+    }).then((r) => resolve(r === 'go' ? { seats: seats.slice(), names: names.slice(), skill, fours } : null));
   });
   if (!conf || people(conf.seats) < 1 || conf.seats.filter(Boolean).length < 2) return arcadeMenu('bluff');
   update((d) => { d.bluffParty = conf; });
@@ -2591,7 +2595,7 @@ async function bluffParty(again) {
   conf.seats.forEach((x, i) => { if (x) players.push({ human: x === 'human', name: x === 'human' ? (conf.names[i] || `Player ${i + 1}`).slice(0, 14) : '' }); });
   const seed = randSeed();
   const { BluffParty } = await import('./arcade/bluff.js');
-  const sim = new BluffParty({ seed, players, skill: conf.skill, first: seed % players.length });
+  const sim = new BluffParty({ seed, players, skill: conf.skill, first: seed % players.length, rules: { fours: !!conf.fours } });
   return playBluffTable(sim, conf);
 }
 

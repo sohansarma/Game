@@ -1,20 +1,28 @@
 // Bluff – the classic card game of lying with a straight face (also known as
-// "Cheat" or "I Doubt It"). Rules engine + deterministic bots. Pure (no DOM).
+// "Cheat", "Bullshit" or "I Doubt It"). Rules engine + deterministic bots.
+// Pure (no DOM).
 //
-// Table rules, as played at a real table:
-//  – The whole deck is dealt out (2–4 players). Anyone holding all four of a
-//    rank shows them and discards them.
+// Table rules (the same-rank "I Doubt It" / Indian Bluff family – see
+// pagat.com/beating/doubt.html and partygamesworld.com/bluff-card-game-rules):
+//  – The whole deck is dealt out (2–4 players).
 //  – The leader puts 1–4 cards FACE DOWN and claims a rank ("two Kings").
 //    Going round the table, each player adds 1–4 cards claiming that same
-//    rank, or passes.
-//  – After any play, ANY other player may shout "BLUFF!". The cards are
-//    turned over: if any card isn't the claimed rank the liar picks up the
-//    whole pile and the caller leads next; if the claim was true the caller
-//    picks it up and the player who was doubted leads next.
-//  – If everyone passes after a play, the pile is set aside and the last
-//    player to play leads a new round with any rank.
-//  – Play your last cards and nobody calls (or the call fails) and you're
-//    out. Play goes on for 2nd, 3rd… until one player is left holding cards.
+//    rank, or passes. Once you pass you sit out the rest of that round.
+//  – ANY other player – even one who has passed – may shout "BLUFF!" at any
+//    moment after a play, until the next cards go down on top of it. Only
+//    that last play is turned over: if any card isn't the claimed rank the
+//    liar picks up the whole pile; if the claim was true the caller does.
+//    The player who was proved right leads the next round.
+//  – If everyone else passes, the pile is set aside unseen and the last
+//    player to put cards down leads a new round with any rank.
+//  – Play your last cards and survive any call on them and you're out. Play
+//    goes on for 2nd, 3rd… until one player is left holding cards.
+//  – House rule (off unless chosen): holding all four of a rank, you show
+//    them and discard them.
+//
+// The engine runs one step at a time (`step()` = one bot decision), so a
+// person can shout BLUFF between any two steps, just like at a real table.
+// The log records each call with the step it came at, so replays are exact.
 //
 // Ranked mode "Bluff League": you sit at the bottom and face three bots.
 // Finishing 1st or 2nd moves you to a table of sharper bots; 3rd or 4th ends
@@ -31,6 +39,7 @@ export const suitOf = (c) => Math.floor(c / 13);
 const WORDS = ['', 'One', 'Two', 'Three', 'Four'];
 export const claimText = (n, r) => `${WORDS[n]} ${n === 1 ? RANK_NAME[r] : RANK_PLURAL[r]}`;
 export const PLACE = ['', '1st', '2nd', '3rd', '4th'];
+export const DEFAULT_RULES = { fours: false };
 
 export const PLAYERS = [
   { name: 'You', icon: '🧑', hue: 205 },
@@ -43,9 +52,10 @@ const MAX_ACTIONS = 900; // a table that drags on this long is scored as it stan
 
 export class BluffTable {
   /** n players (2–4). The deck is cut into n hands; with 3 players the first seat gets the odd card. */
-  constructor(rng, first = 0, n = 4) {
+  constructor(rng, first = 0, n = 4, rules = DEFAULT_RULES) {
     this.rng = rng;
     this.n = n;
+    this.rules = { ...DEFAULT_RULES, ...(rules || {}) };
     const deck = rng.shuffle([...Array(52).keys()]);
     const size = (p) => Math.floor(52 / n) + (p < 52 % n ? 1 : 0);
     let at = 0;
@@ -53,9 +63,9 @@ export class BluffTable {
     this.pile = []; // [{ p, cards, n }]
     this.rank = null; // claimed rank of this round (null = the next player leads)
     this.turn = first;
-    this.last = null; // the latest play – it may still be called
-    this.passes = 0;
-    this.quads = []; // ranks discarded face up
+    this.last = null; // the latest play – callable until cards go on top of it
+    this.passed = new Set(); // sitting out the rest of this round
+    this.quads = []; // ranks discarded face up (house rule)
     this.out = []; // finishing order
     this.burned = 0;
     this.actions = 0;
@@ -78,10 +88,11 @@ export class BluffTable {
   /** Still holding cards (a player whose last play is pending has none, but isn't out yet). */
   hasCards(p) { return this.hands[p].length > 0; }
   inGame(p) { return !this.out.includes(p); }
-  /** May seat p shout BLUFF on the latest play right now? */
+  /** May seat p shout BLUFF on the latest play right now? (Passing doesn't stop you.) */
   mayCall(p) { return this.canCall && p !== this.last.p && this.hasCards(p); }
 
   checkQuads(p) {
+    if (!this.rules.fours) return;
     const h = this.hands[p];
     for (let r = 0; r < 13; r++) {
       const cs = h.filter((c) => rankOf(c) === r);
@@ -95,7 +106,7 @@ export class BluffTable {
     if (!this.hands[p].length && this.inGame(p) && this.last?.p !== p) this.goOut(p);
   }
 
-  /** Play moves on without a call: the latest play stands. */
+  /** Cards went on top (or the pile was set aside): the latest play can no longer be called. */
   accept() {
     const L = this.last;
     if (!L) return;
@@ -117,7 +128,7 @@ export class BluffTable {
 
   /** Play 1–4 of your cards face down. `rank` is the claim when leading. */
   play(p, cards, rank) {
-    if (this.over || p !== this.turn || !Array.isArray(cards)) return false;
+    if (this.over || p !== this.turn || !Array.isArray(cards) || this.passed.has(p)) return false;
     if (cards.length < 1 || cards.length > 4 || new Set(cards).size !== cards.length) return false;
     if (!cards.every((c) => Number.isInteger(c) && this.hands[p].includes(c))) return false;
     if (this.leading && !(Number.isInteger(rank) && rank >= 0 && rank < 13)) return false;
@@ -131,25 +142,26 @@ export class BluffTable {
     const play = { p, cards: cards.slice(), n: cards.length };
     this.pile.push(play);
     this.last = play;
-    this.passes = 0;
     this.events.push({ t: 'play', p, n: play.n, rank: this.rank, cards: play.cards, left: this.hands[p].length });
     this.next();
     return true;
   }
 
+  /** Pass: sit out the rest of this round. The latest play stays open to a call. */
   pass(p) {
     if (this.over || p !== this.turn || this.leading) return false;
-    const lastP = this.pile[this.pile.length - 1].p;
-    this.accept();
-    if (this.over) return true;
-    this.passes++;
+    this.passed.add(p);
     this.events.push({ t: 'pass', p });
-    // everyone still holding cards (other than the last player) has passed: set the pile aside
-    const others = [...Array(this.n).keys()].filter((q) => q !== lastP && this.hasCards(q)).length;
-    if (this.passes >= others) {
-      this.burned += this.pileCards;
+    const lastP = this.pile[this.pile.length - 1].p;
+    // everyone else still holding cards has passed: the pile is set aside unseen
+    const waiting = [...Array(this.n).keys()].some((q) => q !== lastP && this.hasCards(q) && !this.passed.has(q));
+    if (!waiting) {
+      const n = this.pileCards;
+      this.accept();
+      if (this.over) return true;
+      this.burned += n;
       const leader = this.hasCards(lastP) ? lastP : this.nextWithCards(lastP);
-      this.events.push({ t: 'burn', n: this.pileCards, leader });
+      this.events.push({ t: 'burn', n, leader });
       this.newRound(leader);
       return true;
     }
@@ -157,7 +169,7 @@ export class BluffTable {
     return true;
   }
 
-  /** Any player still holding cards may call the latest play – in turn or not. */
+  /** Any player still holding cards may call the latest play – in turn or not, passed or not. */
   call(p) {
     if (this.over || !this.mayCall(p)) return false;
     const L = this.last;
@@ -171,16 +183,16 @@ export class BluffTable {
     this.last = null;
     this.checkQuads(loser);
     if (!lie && !this.hasCards(L.p)) { this.goOut(L.p); if (this.over) return true; }
-    // whoever didn't pick up the pile leads (if they're out, the next player does)
+    // the player who was proved right leads (if they're out, the next player does)
     const lead = lie ? p : L.p;
     this.newRound(this.hasCards(lead) ? lead : this.nextWithCards(lead));
     return true;
   }
 
-  nextWithCards(from) {
+  nextWithCards(from, skipPassed = false) {
     for (let k = 1; k <= this.n; k++) {
       const q = (from + k) % this.n;
-      if (this.hasCards(q)) return q;
+      if (this.hasCards(q) && !(skipPassed && this.passed.has(q))) return q;
     }
     return from;
   }
@@ -189,13 +201,13 @@ export class BluffTable {
     this.pile = [];
     this.rank = null;
     this.last = null;
-    this.passes = 0;
+    this.passed.clear();
     this.turn = leader;
     this.tick();
   }
 
   next() {
-    this.turn = this.nextWithCards(this.turn);
+    this.turn = this.nextWithCards(this.turn, true);
     this.tick();
   }
 
@@ -266,7 +278,7 @@ export function aiPlay(t, p, skill, rng) {
     const max = Math.max(...counts);
     const ranks = counts.map((n, r) => (n === max ? r : -1)).filter((r) => r >= 0);
     const r = ranks[rng.int(ranks.length)];
-    const cards = hand.filter((c) => rankOf(c) === r);
+    const cards = hand.filter((c) => rankOf(c) === r).slice(0, 4);
     if (hand.length <= 4 && hand.length > cards.length && rng.next() < 0.35 + skill * 0.4) return { cards: hand.slice(), rank: r }; // all in!
     if (cards.length < 4 && hand.length > cards.length + 1 && rng.next() < 0.15 + skill * 0.2) cards.push(junk(hand, r, rng));
     return { cards, rank: r };
@@ -278,9 +290,9 @@ export function aiPlay(t, p, skill, rng) {
     if (cards.length < 4 && hand.length > cards.length && rng.next() < 0.1 + skill * 0.25) cards.push(junk(hand, R, rng));
     return { cards };
   }
-  // nothing of that rank: bluff or pass
+  // nothing of that rank: bluff or pass (passing sits you out for the round)
   const claimed = t.roundClaims;
-  let pb = 0.3 + skill * 0.2 - (claimed >= 3 ? 0.25 : 0) + (hand.length <= 3 ? 0.25 : 0);
+  let pb = 0.35 + skill * 0.2 - (claimed >= 3 ? 0.25 : 0) + (hand.length <= 3 ? 0.25 : 0);
   if (t.quads.includes(R)) pb = 0.05;
   if (rng.next() < pb) {
     const cards = [junk(hand, R, rng)];
@@ -292,128 +304,133 @@ export function aiPlay(t, p, skill, rng) {
 
 // ------------------------------------------------------------------ table runner (shared)
 /**
- * Runs one table with people and bots. After every play the bots get a chance
- * to shout BLUFF (in seat order from the player), then – if nobody did – the
- * people who aren't next get a short window to call it (`this.window`).
- * The person whose turn is next decides on their own turn.
+ * Runs one table with people and bots, one step at a time.
+ *  – `step()` makes one bot move: right after any play the bots decide (in seat
+ *    order) whether to shout BLUFF; otherwise the bot whose turn it is plays or passes.
+ *  – People may `call(seat)` at any time a call is allowed, and `play` / `pass`
+ *    on their own turn (once no step is due).
  */
 class BluffRunner {
-  setupTable(first, n) {
-    this.t = new BluffTable(this.rng, first, n);
-    this.window = null;
+  setupTable(first, n, rules) {
+    this.t = new BluffTable(this.rng, first, n, rules);
     this.pending = false;
-    this.advance();
   }
 
   get table() { return this.t; }
   get humans() { return this.players.filter((x) => x.human).length; }
   isHuman(p) { return !!this.players[p]?.human; }
-  myTurn() { return !this.over && !this.t.over && !this.window && this.isHuman(this.t.turn); }
-  canCall() { return this.myTurn() && this.t.mayCall(this.t.turn); }
   /** Table is decided for this mode (the league stops once your place is known). */
   decided() { return false; }
+  live() { return !this.over && !this.t.over; }
+  /** A bot move (or the bots' reaction to a play) is due. */
+  needsStep() { return this.live() && (this.pending || !this.isHuman(this.t.turn)); }
+  /** A person's turn to play or pass. */
+  myTurn() { return this.live() && !this.pending && this.isHuman(this.t.turn); }
+  /** People who may shout BLUFF right now. */
+  callers() { return this.live() ? this.players.map((_, p) => p).filter((p) => this.isHuman(p) && this.t.mayCall(p)) : []; }
+  canCall(p = this.t.turn) { return this.callers().includes(p); }
 
-  advance() {
+  begin() { this.t.events = []; }
+  end() {
     const t = this.t;
-    let guard = 0;
-    while (!t.over && !this.window && guard++ < 20000) {
-      if (this.decided()) { t.finish('decided'); break; }
-      if (this.pending) { this.pending = false; this.react(); continue; }
-      const p = t.turn;
-      if (this.isHuman(p)) break;
-      const a = aiPlay(t, p, this.skill, this.rng);
-      if (a.pass) t.pass(p);
-      else if (t.play(p, a.cards, a.rank) && t.last?.p === p) this.pending = true;
-    }
     if (!t.over && this.decided()) t.finish('decided');
-  }
-
-  /** Someone just played: bots may shout, then people may. */
-  react() {
-    const t = this.t, L = t.last;
-    if (!L) return;
-    for (let k = 1; k < t.n; k++) {
-      const p = (L.p + k) % t.n;
-      if (this.isHuman(p) || !t.mayCall(p)) continue;
-      if (aiWantsCall(t, p, this.skill, this.rng, p === t.turn)) { t.call(p); return; }
-    }
-    const seats = [];
-    for (let k = 1; k < t.n; k++) {
-      const p = (L.p + k) % t.n;
-      if (this.isHuman(p) && t.mayCall(p) && p !== t.turn) seats.push(p);
-    }
-    if (seats.length) this.window = { seats, target: L.p, n: L.n, rank: t.rank };
-  }
-
-  act(fn, entry) {
-    const t = this.t;
-    if (this.over || t.over) return { ok: false };
-    t.events = [];
-    if (!fn()) return { ok: false };
-    this.log.push(entry);
-    this.advance();
     const events = t.events.slice();
     if (t.over) this.tableOver(events);
     this.events = events;
     return { ok: true, events };
   }
 
+  step() {
+    if (!this.needsStep()) return { ok: false };
+    const t = this.t;
+    this.begin();
+    this.steps++;
+    if (this.pending) {
+      this.pending = false;
+      const L = t.last;
+      if (L) {
+        for (let k = 1; k < t.n; k++) {
+          const p = (L.p + k) % t.n;
+          if (this.isHuman(p) || !t.mayCall(p)) continue;
+          if (aiWantsCall(t, p, this.skill, this.rng, p === t.turn)) { t.call(p); break; }
+        }
+      }
+    } else {
+      const p = t.turn;
+      const a = aiPlay(t, p, this.skill, this.rng);
+      if (a.pass) t.pass(p);
+      else if (t.play(p, a.cards, a.rank) && t.last?.p === p) this.pending = true;
+    }
+    return this.end();
+  }
+
   play(cards, rank = null) {
     if (!Array.isArray(cards) || !this.myTurn()) return { ok: false };
-    const lead = this.t.leading;
-    return this.act(() => {
-      const p = this.t.turn;
-      if (!this.t.play(p, cards, lead ? rank : null)) return false;
-      if (this.t.last?.p === p) this.pending = true;
-      return true;
-    }, lead ? ['p', cards.slice(), rank] : ['p', cards.slice()]);
+    const t = this.t, p = t.turn, lead = t.leading;
+    this.begin();
+    if (!t.play(p, cards, lead ? rank : null)) return { ok: false };
+    if (t.last?.p === p) this.pending = true;
+    this.log.push(lead ? ['p', cards.slice(), rank] : ['p', cards.slice()]);
+    return this.end();
   }
 
   pass() {
     if (!this.myTurn()) return { ok: false };
-    return this.act(() => this.t.pass(this.t.turn), ['x']);
+    this.begin();
+    if (!this.t.pass(this.t.turn)) return { ok: false };
+    this.log.push(['x']);
+    return this.end();
   }
 
-  /** Shout BLUFF: on your turn, or (seat) during the call window after someone else's play. */
+  /** Shout BLUFF on the latest play – any person who may, at any moment. */
   call(seat) {
-    if (this.window) {
-      const s = seat ?? this.window.seats[0];
-      if (!this.window.seats.includes(s)) return { ok: false };
-      return this.act(() => { this.window = null; return this.t.call(s); }, this.callEntry(s));
-    }
-    if (!this.canCall()) return { ok: false };
-    return this.act(() => this.t.call(this.t.turn), ['b']);
+    const s = seat ?? this.callers()[0];
+    if (!this.canCall(s)) return { ok: false };
+    this.begin();
+    this.pending = false;
+    this.t.call(s);
+    this.log.push(this.callEntry(s));
+    return this.end();
   }
-  callEntry(s) { return ['b', s]; }
+  callEntry(s) { return ['b', s, this.steps]; }
 
-  /** Nobody in the window calls: play moves on. */
-  letGo() {
-    if (!this.window) return { ok: false };
-    return this.act(() => { this.window = null; return true; }, ['n']);
-  }
-
-  /** Replays one logged action (null = unknown action). */
+  /** Replays one logged action, running the bot steps that came before it (null = unknown action). */
   apply(a) {
-    if (a[0] === 'p') return Array.isArray(a[1]) && a[1].length <= 4 && this.play(a[1], a.length > 2 ? a[2] : null).ok;
-    if (a[0] === 'x') return this.pass().ok;
-    if (a[0] === 'b') return this.call(a.length > 1 ? a[1] : undefined).ok;
-    if (a[0] === 'n') return this.letGo().ok;
+    let guard = 0;
+    if (a[0] === 'b') {
+      const at = a[a.length - 1];
+      if (!Number.isInteger(at) || at < this.steps) return false;
+      while (this.steps < at && this.needsStep() && guard++ < 100000) this.step();
+      if (this.steps !== at) return false;
+      return this.call(a.length > 2 ? a[1] : undefined).ok;
+    }
+    if (a[0] === 'p' || a[0] === 'x') {
+      while (this.needsStep() && guard++ < 100000) this.step();
+      if (a[0] === 'x') return this.pass().ok;
+      return Array.isArray(a[1]) && a[1].length <= 4 && this.play(a[1], a.length > 2 ? a[2] : null).ok;
+    }
     if (a[0] === 'q') { this.resign(); return true; }
     return null;
   }
+
+  /** Run the bots to the end of the game (replays). */
+  finishBots() {
+    let guard = 0;
+    while (this.needsStep() && guard++ < 100000) this.step();
+  }
 }
 
-/** Plays the human side like a bot would (tests and demos). */
+/** Plays the people's side like a bot would (tests and demos). Decides once per play whether to call. */
 export function autoStep(sim, rng, skill = 0.6) {
   const t = sim.table;
-  if (sim.window) {
-    const s = sim.window.seats.find((p) => aiWantsCall(t, p, skill, rng, false));
-    return s !== undefined ? sim.call(s) : sim.letGo();
+  if (t.last && sim._looked !== t.last) {
+    sim._looked = t.last;
+    const s = sim.callers().find((p) => aiWantsCall(t, p, skill, rng, p === t.turn));
+    if (s !== undefined) return sim.call(s);
   }
+  if (sim.needsStep()) return sim.step();
   if (!sim.myTurn()) return { ok: false };
-  const p = t.turn;
-  if (t.mayCall(p) && aiWantsCall(t, p, skill, rng, true)) return sim.call();
-  const a = aiPlay(t, p, skill, rng);
+  const a = aiPlay(t, t.turn, skill, rng);
   return a.pass ? sim.pass() : sim.play(a.cards, a.rank);
 }
 
@@ -425,6 +442,7 @@ class BluffLeague extends BluffRunner {
     super();
     this.rng = new Rng(seed);
     this.log = [];
+    this.steps = 0;
     this.points = 0;
     this.match = 0;
     this.wins = 0;
@@ -448,15 +466,14 @@ class BluffLeague extends BluffRunner {
     return t.out.includes(0) || t.out.filter((p) => p !== 0).length >= 2;
   }
 
-  callEntry() { return ['b']; }
+  callEntry() { return ['b', this.steps]; }
 
   newMatch() {
     this.match++;
-    this.setupTable((this.match - 1) % 4, 4);
+    this.setupTable((this.match - 1) % 4, 4, DEFAULT_RULES);
     const deal = this.t.events[0];
     deal.table = this.match;
     deal.skill = this.skill;
-    if (this.t.over) this.tableOver(this.t.events);
   }
 
   tableOver(events) {
@@ -502,7 +519,7 @@ export const PARTY_ICONS = [['🧑', 205], ['👩', 330], ['🧔', 30], ['👧',
  * players: [{ human: true, name } | { human: false }]
  */
 export class BluffParty extends BluffRunner {
-  constructor({ seed, players, skill = 0.6, first = 0 }) {
+  constructor({ seed, players, skill = 0.6, first = 0, rules = DEFAULT_RULES }) {
     super();
     this.rng = new Rng(seed);
     this.party = true;
@@ -514,11 +531,12 @@ export class BluffParty extends BluffRunner {
       return { name: b.name, icon: b.icon, hue: b.hue, human: false };
     });
     this.log = [];
+    this.steps = 0;
     this.match = 1;
     this.wins = 0;
     this.over = false;
     this.overReason = '';
-    this.setupTable(first, this.players.length);
+    this.setupTable(first, this.players.length, rules);
     this.events = this.t.events.slice();
     if (this.t.over) this.tableOver(this.events);
   }
@@ -554,6 +572,7 @@ function replay(seed, log) {
     if (ok === null) return { ok: false, reason: 'unknown action', sim };
     if (!ok) return { ok: false, reason: 'illegal action', sim };
   }
+  sim.finishBots();
   return { ok: true, sim };
 }
 
