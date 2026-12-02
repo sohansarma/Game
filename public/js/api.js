@@ -442,6 +442,33 @@ function combine(host, guest, me, extra = []) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Online Bluff. The server deals and keeps every hand secret, so this needs
+// the Tidepop server (not the shared artifact store, where everything is
+// readable by everyone). Each seat gets a private key and polls with it.
+export const bluff = {
+  async available() {
+    if (inArtifact()) return false;
+    return checkServer();
+  },
+  async create(code, { size, bots, fours, skill }) {
+    const p = await ensureRegistered();
+    return req('/bluff', { method: 'POST', body: JSON.stringify({ action: 'create', code, size, bots, fours, skill, playerId: p.playerId, token: p.token }) });
+  },
+  async join(code) {
+    const p = await ensureRegistered();
+    return req('/bluff', { method: 'POST', body: JSON.stringify({ action: 'join', code, playerId: p.playerId, token: p.token }) });
+  },
+  /** action: start | leave | play | pass | call */
+  async act(code, key, action, extra = {}) {
+    const p = await ensureRegistered();
+    return req('/bluff', { method: 'POST', body: JSON.stringify({ action, code, key, ...extra, playerId: p.playerId, token: p.token }) });
+  },
+  get(code, key, since = 0) {
+    return req('/bluff?' + new URLSearchParams({ code, key, since }).toString());
+  },
+};
+
 export const matches = {
   async available() {
     if (await sharedDb()) return true;

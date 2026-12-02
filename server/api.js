@@ -9,6 +9,7 @@ import { getLevel, MAX_LEVEL } from '../public/js/levels.js';
 import { BOARDS, acceptableKeys, dayKey, weekKey, dailyConfig, deepConfig, blocksSeed, ENGINE_VERSION } from '../public/js/modes.js';
 import { cleanName, nameProblem } from '../public/js/storage.js';
 import { createAccounts, MAX_SAVE_BYTES } from './accounts.js';
+import { createBluffOnline } from './bluff.js';
 import { verifyArcade, gameForBoard } from '../public/js/arcade/index.js';
 import * as L from '../public/js/league.js';
 import { sanitize as ugcSanitize, replay as ugcReplay } from '../public/js/maker/engine.js';
@@ -82,6 +83,7 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
   const limit = rateLimiter(rate);
   const fail = (status, error) => Object.assign(new Error(error), { status });
   const accounts = createAccounts({ store, now, fail, players: db.players });
+  const bluff = createBluffOnline({ db, store, fail, now: () => now().getTime() });
 
   function auth(body) {
     const p = typeof body.playerId === 'string' && db.players[body.playerId];
@@ -554,6 +556,10 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
         if (!m) throw fail(404, 'No match with that code');
         return send(res, 200, matchView(m, url.searchParams.get('playerId')), origin);
       }
+      if (req.method === 'GET' && url.pathname === '/api/bluff') {
+        // each seat polls with its private seat key: only its own hand comes back
+        return send(res, 200, bluff.get(url.searchParams.get('code'), url.searchParams.get('key'), url.searchParams.get('since')), origin);
+      }
       if (req.method !== 'POST') throw fail(404, 'not found');
       if (!limit(ip)) throw fail(429, 'slow down a little');
       if (url.pathname === '/api/league/claim') {
@@ -613,6 +619,10 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
         }
         case '/api/match':
           return send(res, 200, handleMatch(body), origin);
+        case '/api/bluff': {
+          const p = auth(body);
+          return send(res, 200, bluff.handle({ ...body, name: p.name }), origin);
+        }
         case '/api/ugc':
           return send(res, 200, handleUgc(body), origin);
         case '/api/scores':
