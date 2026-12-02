@@ -260,6 +260,13 @@ export default class BluffView {
     this.bind();
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
+    // BLUFF lives on the table, under the pile – away from your cards and the Play / Pass buttons
+    this.callEl = document.createElement('div');
+    this.callEl.className = 'bluff-callchip';
+    this.callEl.hidden = true;
+    canvas.parentElement?.appendChild(this.callEl);
+    this.callKey = '';
+    this.callArmed = 0;
     this.enqueue(this.sim.table.events.slice());
   }
 
@@ -270,6 +277,8 @@ export default class BluffView {
     this.unbind?.();
     clearTimeout(this.timer);
     clearTimeout(this.stepTimer);
+    clearTimeout(this.freshTimer);
+    this.callEl?.remove();
   }
 
   pl(p) { return this.sim.players[p]; }
@@ -306,6 +315,7 @@ export default class BluffView {
     this.feltImg = feltTexture(256, 256);
     this.feltPat = null;
     this.woodImg = woodTexture('walnut', 512, 512);
+    if (this.callEl && !this.callEl.hidden) this.renderCallChip();
   }
 
   face(c) {
@@ -320,19 +330,68 @@ export default class BluffView {
     return { x: s.x + Math.cos(s.a) * this.R * 2.1, y: s.y + Math.sin(s.a) * this.R * 2.1 };
   }
 
+  /**
+   * Your hand as it sits on screen. A small hand is one gentle fan. When one fan
+   * would squeeze the corner labels out of sight (after picking up a big pile),
+   * the hand splits into two rows – three for a huge hand, with slightly smaller
+   * cards – always between two ranks, low ranks behind, high ranks in front, with
+   * a little gap between ranks so each set reads at a glance.
+   * Returns cards in draw order (back row first) plus `.top` (highest card edge).
+   */
   handLayout() {
-    const n = this.d.hand.length;
-    const W = this.W, cw = this.cw;
-    const avail = W - cw - 16;
-    const step = n > 1 ? Math.min(cw * 0.6, avail / (n - 1)) : 0;
-    const total = step * (n - 1);
-    const x0 = W / 2 - total / 2;
-    const base = this.seats[0].y;
-    return this.d.hand.map((c, i) => {
-      const t = n > 1 ? i / (n - 1) - 0.5 : 0;
-      const sel = this.selected.has(c);
-      return { c, x: x0 + i * step, y: base + t * t * this.ch * 0.18 - (sel ? this.ch * 0.2 : 0), rot: t * 0.22 };
+    const hand = this.d.hand, n = hand.length, W = this.W;
+    const out = [];
+    out.top = this.seats[0].y - this.ch / 2;
+    if (!n) return out;
+    const pad = 10;
+    const readable = this.cw * 0.34; // enough to show the rank + suit in the corner
+    const span = (sc) => Math.min(W - this.cw * sc - 2 * pad, this.cw * 9); // a hand never reaches past the felt
+    const stepFor = (count, sc) => (count > 1 ? span(sc) / (count - 1) : Infinity);
+    let rows = 1, sc = 1;
+    if (stepFor(n, 1) < readable) {
+      rows = 2;
+      if (stepFor(Math.ceil(n / 2), 1) < readable) { rows = 3; sc = 0.86; }
+    }
+    // split into rows between ranks, as close to even as possible
+    const lines = [];
+    if (rows === 1) lines.push(hand);
+    else {
+      const cuts = [];
+      for (let i = 1; i < n; i++) if (rankOf(hand[i]) !== rankOf(hand[i - 1])) cuts.push(i);
+      let from = 0;
+      for (let r = 1; r < rows; r++) {
+        const ideal = Math.round((n * r) / rows);
+        let best = null;
+        for (const c of cuts) if (c > from && (best === null || Math.abs(c - ideal) < Math.abs(best - ideal))) best = c;
+        if (best === null) best = Math.min(n - 1, Math.max(from + 1, ideal));
+        lines.push(hand.slice(from, best));
+        from = best;
+      }
+      lines.push(hand.slice(from));
+    }
+    const cw = this.cw * sc, ch = this.ch * sc;
+    const rowGap = ch * 0.46; // how much of the back row peeks out
+    const base = this.seats[0].y + (rows > 1 ? ch * 0.04 : 0);
+    lines.forEach((line, r) => {
+      const m = line.length;
+      const avail = span(sc);
+      const breaks = line.reduce((a, c, i) => a + (i && rankOf(c) !== rankOf(line[i - 1]) ? 1 : 0), 0);
+      let gap = cw * 0.16;
+      let step = m > 1 ? Math.min(cw * 0.58, (avail - gap * breaks) / (m - 1)) : 0;
+      if (m > 1 && step < cw * 0.4) { gap = 0; step = Math.min(cw * 0.58, avail / (m - 1)); }
+      const total = step * Math.max(0, m - 1) + gap * breaks;
+      let x = W / 2 - total / 2;
+      const y0 = base - (lines.length - 1 - r) * rowGap;
+      line.forEach((c, i) => {
+        if (i && rankOf(c) !== rankOf(line[i - 1])) x += gap;
+        const t = total ? (x - W / 2) / Math.max(total, W * 0.5) : 0;
+        const sel = this.selected.has(c);
+        out.push({ c, s: sc, x, y: y0 + t * t * ch * (rows > 1 ? 0.2 : 0.7) - (sel ? ch * (rows > 1 ? 0.24 : 0.2) : 0), rot: t * (rows > 1 ? 0.18 : 0.44) });
+        x += step;
+      });
     });
+    out.top = base - (lines.length - 1) * rowGap - ch / 2;
+    return out;
   }
 
   pileSpot(c, i) {
@@ -353,13 +412,13 @@ export default class BluffView {
         const k = cards[i];
         const dx = x - k.x, dy = y - k.y;
         const lx = dx * Math.cos(-k.rot) - dy * Math.sin(-k.rot), ly = dx * Math.sin(-k.rot) + dy * Math.cos(-k.rot);
-        if (Math.abs(lx) <= this.cw / 2 && Math.abs(ly) <= this.ch / 2) { this.toggle(k.c); return; }
+        if (Math.abs(lx) <= (this.cw * k.s) / 2 && Math.abs(ly) <= (this.ch * k.s) / 2) { this.toggle(k.c); return; }
       }
     };
     const key = (e) => {
       if (document.querySelector('.modal.open')) return;
       if (e.key === 'Enter') this.controls.querySelector('[data-play]:not([disabled])')?.click();
-      else if (e.key === 'b' || e.key === 'B') this.controls.querySelector('[data-call]')?.click();
+      else if (e.key === 'b' || e.key === 'B') this.callEl.querySelector('[data-call]')?.click();
       else if (e.key === 'p' || e.key === 'P') this.controls.querySelector('[data-pass]')?.click();
     };
     cv.addEventListener('pointerdown', down);
@@ -393,20 +452,11 @@ export default class BluffView {
   renderControls() {
     const s = this.sim, t = s.table;
     if (this.destroyed) return;
-    // BLUFF stays on the table for as long as the latest play can be called – any time, not just on your turn
-    const callers = this.busy ? [] : s.callers();
-    const L = t.last;
-    const callBtns = !callers.length || !L ? '' : !this.multi
-      ? `<button class="btn sm red bluff-call" data-call="${callers[0]}">🚨 BLUFF! <span class="small">${this.pl(L.p).icon} ${claimText(L.n, t.rank)}?</span></button>`
-      : `<span class="bluff-callrow"><span class="small">Doubt ${this.pl(L.p).icon} ${claimText(L.n, t.rank).toLowerCase()}?</span>${callers.map((p) => `<button class="btn sm red" data-call="${p}">🚨 ${this.pl(p).icon} ${esc(this.pl(p).name)}</button>`).join('')}</span>`;
-    const wire = () => {
-      for (const b of this.controls.querySelectorAll('[data-call]')) b.onclick = () => this.doCall(Number(b.dataset.call));
-    };
+    this.renderCallChip();
     if (this.cover && !this.busy && s.myTurn()) {
       const who = this.pl(t.turn);
-      this.controls.innerHTML = `<div class="bluff-ctl"><span class="bluff-status">🙈 Everyone else, look away!</span><button class="btn sm green" data-reveal>👀 I'm ${who.icon} ${esc(who.name)} – show my cards</button>${callers.some((p) => p !== t.turn) ? callBtns : ''}</div>`;
+      this.controls.innerHTML = `<div class="bluff-ctl"><span class="bluff-status">🙈 Everyone else, look away!</span><button class="btn sm green" data-reveal>👀 I'm ${who.icon} ${esc(who.name)} – show my cards</button></div>`;
       this.controls.querySelector('[data-reveal]').onclick = () => this.uncover();
-      wire();
       return;
     }
     if (!this.canAct()) {
@@ -414,14 +464,12 @@ export default class BluffView {
       let status = who ? `${who.icon} ${esc(who.name)} is thinking…` : s.over ? '' : '🃏 Watch the table…';
       if (!who && !s.over && !this.busy && this.d.places[this.me] && !this.multi) status = `${MEDAL[this.d.places[this.me]]} You're out – ${PLACE[this.d.places[this.me]]} place!`;
       const passedNote = !this.multi && t.passed.has(this.me) && !t.leading ? '<span class="small bluff-hint">You passed – you sit out this round, but you can still call BLUFF</span>' : '';
-      this.controls.innerHTML = `<div class="bluff-ctl"><span class="bluff-status">${status}</span>${callBtns}${passedNote}</div>`;
-      wire();
+      this.controls.innerHTML = `<div class="bluff-ctl"><span class="bluff-status">${status}</span>${passedNote}</div>`;
       return;
     }
     const sel = [...this.selected];
     const n = sel.length;
     let html = '<div class="bluff-ctl">';
-    html += callBtns;
     if (t.leading) {
       const claim = this.claim;
       html += `<div class="bluff-ranks" role="group" aria-label="Rank to claim">${RANKS.map((r, i) => `<button class="rk ${i === claim ? 'on' : ''}" data-rank="${i}" aria-pressed="${i === claim}">${r}</button>`).join('')}</div>`;
@@ -439,12 +487,48 @@ export default class BluffView {
     for (const b of this.controls.querySelectorAll('[data-rank]')) b.onclick = () => { this.claim = Number(b.dataset.rank); this.claimTouched = true; sfx.tap(); this.renderControls(); };
     this.controls.querySelector('[data-play]')?.addEventListener('click', () => this.doPlay());
     this.controls.querySelector('[data-pass]')?.addEventListener('click', () => this.doAct(() => this.sim.pass()));
-    wire();
+  }
+
+  /**
+   * The BLUFF chip under the pile: shown whenever the latest play can be called.
+   * Calm by default; it glows once when new cards land, and ignores taps for a
+   * moment after it appears so a tap meant for something else can't trigger it.
+   */
+  renderCallChip() {
+    const el = this.callEl;
+    if (!el) return;
+    const s = this.sim, t = s.table, L = t.last;
+    const callers = this.busy || !L ? [] : s.callers();
+    if (!callers.length) { el.hidden = true; el.innerHTML = ''; this.callKey = ''; return; }
+    const key = `${L.p}:${L.cards.join(',')}:${callers.join(',')}`;
+    if (key !== this.callKey || el.hidden) {
+      const fresh = !this.callKey.startsWith(`${L.p}:${L.cards.join(',')}:`);
+      this.callKey = key;
+      this.callArmed = performance.now() + 550;
+      const claim = `${this.pl(L.p).icon} ${claimText(L.n, t.rank).toLowerCase()}`;
+      el.innerHTML = !this.multi
+        ? `<button class="bc-btn" data-call="${callers[0]}" aria-label="Call bluff on ${esc(this.name(L.p))}: ${claimText(L.n, t.rank)}"><span class="bc-main">🚨 Call bluff</span><span class="bc-sub">${claim}?</span></button>`
+        : `<span class="bc-q">Doubt ${claim}?</span>${callers.map((p) => `<button class="bc-btn bc-who" data-call="${p}">🚨 ${this.pl(p).icon} ${esc(this.pl(p).name)}</button>`).join('')}`;
+      for (const b of el.querySelectorAll('[data-call]')) b.onclick = () => this.doCall(Number(b.dataset.call));
+      el.hidden = false;
+      if (fresh && !this.reduced) {
+        el.classList.remove('fresh');
+        void el.offsetWidth;
+        el.classList.add('fresh');
+        clearTimeout(this.freshTimer);
+        this.freshTimer = setTimeout(() => el.classList.remove('fresh'), 1300);
+      }
+    }
+    el.style.left = `${this.W / 2}px`;
+    // under the pile, but always clear of the "You · N cards" tag above your hand
+    const h = el.offsetHeight || 46;
+    el.style.top = `${Math.max(this.pileC.y + this.ch * 0.3, Math.min(this.pileC.y + this.ch * 0.74, this.labelY() - 14 - h))}px`;
   }
 
   /** Someone shouts BLUFF – allowed whenever the latest play can still be called. */
   doCall(seat) {
     if (this.busy || this.destroyed) return;
+    if (performance.now() < this.callArmed) return; // just appeared: don't let a stray tap call it
     const r = this.sim.call(seat);
     if (!r.ok) { sfx.bad(); return; }
     clearTimeout(this.stepTimer);
@@ -505,6 +589,7 @@ export default class BluffView {
   async drain() {
     this.busy = true;
     this.renderControls();
+    this.renderCallChip();
     while (this.queue.length && !this.destroyed) {
       const e = this.queue.shift();
       try { await this.show(e); } catch { /* keep the table going */ }
@@ -757,7 +842,7 @@ export default class BluffView {
     ctx.fillStyle = 'rgba(4,10,6,0.72)';
     ctx.fillRect(0, 0, W, H);
     const pulse = this.reduced ? 0 : Math.sin(now / 380) * 4;
-    const cx = W / 2, cy = H * 0.42;
+    const cx = W / 2, cy = Math.max(110, H * 0.27); // high enough to leave room for the BLUFF chip under the pile
     ctx.font = `${Math.round(clamp(W * 0.16, 44, 72))}px system-ui, 'Apple Color Emoji', sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('📱', cx, cy - 70 + pulse);
@@ -803,7 +888,7 @@ export default class BluffView {
     ctx.fillStyle = 'rgba(255,224,150,0.18)';
     ctx.font = `700 ${Math.round(clamp(W * 0.035, 11, 16))}px Georgia, serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(`🃏 BLUFF · TABLE ${this.d.table}`, W / 2, this.pileC.y + Math.min(fh * 0.2, this.ch * 1.05) + 14);
+    if (!this.callEl || this.callEl.hidden) ctx.fillText(`🃏 BLUFF · TABLE ${this.d.table}`, W / 2, this.pileC.y + Math.min(fh * 0.2, this.ch * 1.05) + 14);
     ctx.restore();
     // rail highlight
     ctx.strokeStyle = 'rgba(255,220,170,0.18)'; ctx.lineWidth = 1;
@@ -847,7 +932,7 @@ export default class BluffView {
     ctx.font = `700 ${Math.round(clamp(R * 0.48, 10, 14))}px system-ui, sans-serif`;
     const tw = ctx.measureText(label).width + 12;
     const ny = s.y + R + 12;
-    const nx = top ? s.x - R - tw / 2 - 30 : s.x;
+    const nx = top ? s.x + R + 16 + tw / 2 : s.x;
     const plateY = top ? s.y : ny;
     rr(ctx, nx - tw / 2, plateY - 9, tw, 18, 9);
     ctx.fillStyle = 'rgba(10,20,12,0.75)'; ctx.fill();
@@ -896,16 +981,19 @@ export default class BluffView {
     if (d.rank !== null && !this.reveal && d.pile.length) {
       const text = `${RANK_PLURAL[d.rank]}`;
       const sub = `${d.pile.length} card${d.pile.length === 1 ? '' : 's'} · ${d.claims} claimed`;
-      const y = this.pileC.y - this.ch * 0.95;
       ctx.font = `700 ${Math.round(clamp(W * 0.042, 13, 18))}px Georgia, serif`;
       const tw = Math.max(ctx.measureText(text).width, 90) + 34;
-      rr(ctx, W / 2 - tw / 2, y - 16, tw, 34, 17);
+      // above the pile, unless that would touch the top player's cards (wide, short screens): then beside it
+      const topFan = this.seats[2].y + this.R * 2.1 + this.sh * 0.75;
+      let x = W / 2, y = this.pileC.y - this.ch * 0.95;
+      if (y - 17 < topFan) { x = this.pileC.x - this.cw * 1.15 - tw / 2; y = this.pileC.y; }
+      rr(ctx, x - tw / 2, y - 16, tw, 34, 17);
       ctx.fillStyle = 'rgba(8,18,10,0.78)'; ctx.fill();
       ctx.strokeStyle = 'rgba(255,214,120,0.6)'; ctx.lineWidth = 1.2; ctx.stroke();
       ctx.fillStyle = '#ffe3a3'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(text, W / 2, y - 3);
+      ctx.fillText(text, x, y - 3);
       ctx.font = '600 10px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,240,210,0.75)';
-      ctx.fillText(sub, W / 2, y + 10);
+      ctx.fillText(sub, x, y + 10);
     } else if (!this.busy && this.sim.myTurn()) {
       ctx.font = `700 ${Math.round(clamp(W * 0.042, 13, 18))}px Georgia, serif`;
       ctx.fillStyle = 'rgba(255,232,170,0.85)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -918,9 +1006,12 @@ export default class BluffView {
     if (d.quads.length) {
       ctx.font = '600 11px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
       ctx.fillStyle = 'rgba(255,240,210,0.75)';
-      ctx.fillText(`Discarded: ${d.quads.map((r) => RANKS[r]).join(' · ')}`, this.W - 24, this.seats[0].y - this.ch * 0.5 - 22);
+      ctx.fillText(`Discarded: ${d.quads.map((r) => RANKS[r]).join(' · ')}`, this.W - 24, this.labelY());
     }
   }
+
+  /** Where "You · N cards" sits: just above the top row of your hand (clear of lifted cards). */
+  labelY(cards = this.handLayout()) { return cards.top - this.ch * 0.2 - 12; }
 
   drawHand(ctx, now) {
     const cards = this.handLayout();
@@ -928,10 +1019,10 @@ export default class BluffView {
     const t = this.sim.table;
     for (const k of cards) {
       const match = t.rank !== null && rankOf(k.c) === t.rank && mine;
-      this.drawCard(ctx, k.c, k.x, k.y, k.rot, { faceUp: !this.cover && !this.hidden, glow: this.selected.has(k.c) });
+      this.drawCard(ctx, k.c, k.x, k.y, k.rot, { faceUp: !this.cover && !this.hidden, glow: this.selected.has(k.c), scale: k.s });
       if (match && !this.selected.has(k.c)) {
         ctx.save(); ctx.translate(k.x, k.y); ctx.rotate(k.rot);
-        ctx.fillStyle = '#ffd65e'; ctx.beginPath(); ctx.arc(0, -this.ch / 2 - 5, 3, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffd65e'; ctx.beginPath(); ctx.arc(-this.cw * k.s * 0.3, -this.ch * k.s / 2 - 4, 3, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
     }
@@ -943,7 +1034,7 @@ export default class BluffView {
     const place = this.d.places[this.me];
     const label = place && !this.d.hand.length ? `${MEDAL[place]} ${who} · out, ${PLACE[place]}` : `${active ? '▶ ' : ''}${who} · ${this.d.hand.length} card${this.d.hand.length === 1 ? '' : 's'}${this.d.passed.has(this.me) ? ' · passed' : ''}`;
     const tw = ctx.measureText(label).width + 16;
-    const y = s.y - this.ch * 0.5 - 22;
+    const y = this.labelY(cards);
     rr(ctx, s.x - tw / 2, y - 10, tw, 20, 10);
     ctx.fillStyle = active ? 'rgba(255,214,94,0.92)' : 'rgba(10,20,12,0.75)'; ctx.fill();
     ctx.fillStyle = active ? '#3a2a00' : '#fff3d6';
@@ -991,8 +1082,8 @@ export default class BluffView {
       const s = this.seat(b.p), sl = this.slot(b.p);
       const R = this.R;
       let x, y, tail;
-      if (sl === 0) { x = this.W / 2; y = s.y - this.ch * 0.5 - 58; tail = 'down'; }
-      else if (sl === 2) { x = s.x + R + 8; y = s.y + R * 0.2; tail = 'left'; }
+      if (sl === 0) { x = this.W / 2; y = this.labelY() - 36; tail = 'down'; }
+      else if (sl === 2) { x = s.x - R - 8; y = s.y + R * 0.2; tail = 'right'; }
       else if (sl === 1) { x = s.x + R * 0.2; y = s.y - R - 26; tail = 'down'; }
       else { x = s.x - R * 0.2; y = s.y - R - 26; tail = 'down'; }
       ctx.save();
@@ -1001,7 +1092,7 @@ export default class BluffView {
       ctx.font = `800 ${fs}px system-ui, sans-serif`;
       const tw = ctx.measureText(b.text).width + (b.big ? 26 : 18);
       const th = b.big ? 38 : 26;
-      let bx = tail === 'left' ? x : x - tw / 2;
+      let bx = tail === 'left' ? x : tail === 'right' ? x - tw : x - tw / 2;
       bx = clamp(bx, 6, this.W - tw - 6);
       const by = y - th / 2;
       ctx.translate(bx + tw / 2, y);
@@ -1014,6 +1105,7 @@ export default class BluffView {
       ctx.shadowColor = 'transparent';
       ctx.beginPath();
       if (tail === 'left') { ctx.moveTo(bx + 4, y - 5); ctx.lineTo(bx - 8, y + 2); ctx.lineTo(bx + 6, y + 6); }
+      else if (tail === 'right') { ctx.moveTo(bx + tw - 4, y - 5); ctx.lineTo(bx + tw + 8, y + 2); ctx.lineTo(bx + tw - 6, y + 6); }
       else { const tx = clamp(x, bx + 14, bx + tw - 14); ctx.moveTo(tx - 7, by + th - 1); ctx.lineTo(tx, by + th + 9); ctx.lineTo(tx + 7, by + th - 1); }
       ctx.fill();
       ctx.fillStyle = b.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1064,6 +1156,6 @@ export function hud(sim) {
 
 export const HOW = `<div class="tip">🃏 <b>Tap 1–4 cards</b> and play them <b>face down</b>, claiming they're all the round's rank. When you lead, you pick the rank – and your cards don't have to match. That's the bluff! 🤫</div>
 <div class="tip">🔁 Round the table, each player adds cards claiming the same rank, or <b>passes</b>. Once you pass you sit out the rest of that round. When everyone else has passed, the pile is set aside unseen and the last player to put cards down leads a new round.</div>
-<div class="tip">🚨 <b>BLUFF!</b> Anyone can call it – on their turn or not, even after passing – any time after a play, until the next cards go down on top of it. Only that last play is turned over: a liar picks up the whole pile, but if it was true, the caller does. Whoever was proved right leads next.</div>
+<div class="tip">🚨 <b>BLUFF!</b> Tap <b>Call bluff</b> under the pile. Anyone can call it – on their turn or not, even after passing – any time after a play, until the next cards go down on top of it. Only that last play is turned over: a liar picks up the whole pile, but if it was true, the caller does. Whoever was proved right leads next.</div>
 <div class="tip">🏆 Empty your hand and survive any call on that last play, and you're out: 🥇, then 🥈, 🥉… The last player still holding cards loses. <b>League:</b> finish 1st or 2nd to reach a table of sharper bots; 3rd or 4th ends the run. Bonus points for every liar you catch and every lie you get away with.</div>
 <div class="tip">👥 <b>Pass & play:</b> 2–4 people (plus bots if you like) share one phone. A <b>“pass the phone”</b> screen hides the cards between turns, and everyone's BLUFF button stays on screen. Optional house rule: holding all four of a rank, you discard them.</div>`;
