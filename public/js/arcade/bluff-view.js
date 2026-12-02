@@ -267,7 +267,16 @@ export default class BluffView {
     canvas.parentElement?.appendChild(this.callEl);
     this.callKey = '';
     this.callArmed = 0;
+    // online, rejoining a game in progress: catch up on what happened quickly
+    if (sim.online && (sim.table.events?.length || 0) > 12) { this.speed = 0.03; this.catchingUp = true; }
     this.enqueue(this.sim.table.events.slice());
+  }
+
+  /** Online: something changed without new events (a seat handed to a bot, whose turn…). */
+  refresh() {
+    if (this.destroyed || this.busy) return;
+    if (this.sim.online) this.thinking = !this.sim.over && this.sim.table.turn !== this.me ? this.sim.table.turn : null;
+    this.renderControls();
   }
 
   destroy() {
@@ -279,6 +288,7 @@ export default class BluffView {
     clearTimeout(this.stepTimer);
     clearTimeout(this.freshTimer);
     this.callEl?.remove();
+    this.sim.stop?.(); // online: stop polling
   }
 
   pl(p) { return this.sim.players[p]; }
@@ -601,7 +611,10 @@ export default class BluffView {
     this.hooks.onChange?.(this.sim);
     if (this.sim.over) { this.hooks.onOver?.(this.sim); return; }
     this.d.turn = this.sim.table.turn;
+    if (this.catchingUp) { this.catchingUp = false; this.speed = this.reduced ? 0.55 : 1; }
     if (this.sim.needsStep()) { this.scheduleStep(); return; }
+    // online: everyone else plays on their own phone – show whose move we're waiting for
+    if (this.sim.online) this.thinking = !this.sim.over && this.sim.table.turn !== this.me ? this.sim.table.turn : null;
     // pass & play: a person's turn – turn the table to them and hide the cards until they're ready
     if (this.sim.myTurn() && (this.sim.table.turn !== this.me || (this.multi && this.hidden))) {
       this.me = this.sim.table.turn;
@@ -1158,4 +1171,5 @@ export const HOW = `<div class="tip">🃏 <b>Tap 1–4 cards</b> and play them <
 <div class="tip">🔁 Round the table, each player adds cards claiming the same rank, or <b>passes</b>. Once you pass you sit out the rest of that round. When everyone else has passed, the pile is set aside unseen and the last player to put cards down leads a new round.</div>
 <div class="tip">🚨 <b>BLUFF!</b> Tap <b>Call bluff</b> under the pile. Anyone can call it – on their turn or not, even after passing – any time after a play, until the next cards go down on top of it. Only that last play is turned over: a liar picks up the whole pile, but if it was true, the caller does. Whoever was proved right leads next.</div>
 <div class="tip">🏆 Empty your hand and survive any call on that last play, and you're out: 🥇, then 🥈, 🥉… The last player still holding cards loses. <b>League:</b> finish 1st or 2nd to reach a table of sharper bots; 3rd or 4th ends the run. Bonus points for every liar you catch and every lie you get away with.</div>
-<div class="tip">👥 <b>Pass & play:</b> 2–4 people (plus bots if you like) share one phone. A <b>“pass the phone”</b> screen hides the cards between turns, and everyone's BLUFF button stays on screen. Optional house rule: holding all four of a rank, you discard them.</div>`;
+<div class="tip">👥 <b>Pass & play:</b> 2–4 people (plus bots if you like) share one phone. A <b>“pass the phone”</b> screen hides the cards between turns, and everyone's BLUFF button stays on screen. Optional house rule: holding all four of a rank, you discard them.</div>
+<div class="tip">🌐 <b>Online:</b> create a table, share the 5-letter code, and friends join on their own phones (bots can fill empty seats). The server deals and keeps every hand secret – you only ever see your own cards. The first BLUFF to reach the table counts. Leave, or go quiet on your turn for a while, and a bot takes your seat so the game goes on.</div>`;

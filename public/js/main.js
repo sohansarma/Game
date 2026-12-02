@@ -1533,6 +1533,7 @@ async function pauseMenu() {
       { label: '▶ Resume', value: 'resume', cls: 'green' },
       ...(run?.kind === 'level' || run?.kind === 'deep' || run?.practice || run?.kind === 'blocks' || run?.kind === 'arcade' || run?.kind === 'bluffParty' ? [{ label: run?.kind === 'bluffParty' ? '🔀 New deal' : '↻ Restart', value: 'restart', cls: 'blue' }] : []),
       ...(run?.kind === 'arcade' && (run.id === 'ludo' || run.id === 'bluff') ? [{ label: '🏳️ Leave table (save score)', value: 'leave', cls: 'blue' }] : []),
+      ...(run?.kind === 'bluffOnline' ? [{ label: '🚪 Leave the table (a bot takes your seat)', value: 'leave', cls: 'blue' }] : []),
       { label: '❓ How to play', value: 'help', cls: 'ghost' },
       { label: run?.kind === 'daily' && !run.practice ? '🏠 Home (progress saved)' : '🏠 Quit to home', value: 'quit', cls: 'ghost' },
     ],
@@ -1546,11 +1547,12 @@ async function pauseMenu() {
     else if (run.kind === 'arcade') playArcade(run.id, { daily: run.daily });
     else if (run.kind === 'bluffParty') bluffParty(run.conf);
   } else if (r === 'leave') view?.hooks.onQuit?.();
-  else if (r === 'help') { if (run?.kind === 'arcade' || run?.kind === 'bluffParty') await arcadeHow(run.id); else await howToPlay(); pauseMenu(); }
+  else if (r === 'help') { if (run?.kind === 'arcade' || run?.kind === 'bluffParty' || run?.kind === 'bluffOnline') await arcadeHow(run.id); else await howToPlay(); pauseMenu(); }
   else if (r === 'quit') {
     if (run?.kind === 'level') showMap(run.n);
     else if (run?.kind === 'blocks' || run?.kind === 'arcade') showHub();
     else if (run?.kind === 'bluffParty') arcadeMenu('bluff');
+    else if (run?.kind === 'bluffOnline') arcadeMenu('bluff'); // the seat stays yours: come back from Bluff → Play online
     else goHome();
   }
 }
@@ -2231,7 +2233,7 @@ async function arcadeMenu(id) {
       { label: g.board ? '▶ Play the ladder' : id === 'bluff' ? '▶ Play the league · vs 3 bots (offline)' : '▶ Play', value: 'play', cls: 'green' },
       ...(id === 'ludo' ? [{ label: '👥 Pass & play · 2–4 players (offline)', value: 'party', cls: 'blue' }, { label: '🤖 Quick game vs computer', value: 'cpu', cls: 'blue' }] : []),
       ...(id === 'chess' ? [{ label: `🧩 Daily puzzle${load().chessPuzzles?.days?.[dayKey()] ? ' ✓' : ''}`, value: 'pz-daily', cls: 'green' }, { label: '🧩 Practice puzzles', value: 'pz-more', cls: 'blue' }, { label: '🤖 Play a sea-creature bot', value: 'cpu', cls: 'blue' }, { label: '👥 Pass & play · 2 players (offline)', value: 'party', cls: 'blue' }] : []),
-      ...(id === 'bluff' ? [{ label: '👥 Pass & play · 2–4 players (offline)', value: 'party', cls: 'blue' }] : []),
+      ...(id === 'bluff' ? [{ label: '🌐 Play online with friends', value: 'online', cls: 'blue' }, { label: '👥 Pass & play · 2–4 players (offline)', value: 'party', cls: 'blue' }] : []),
       ...(id === 'cube' ? [{ label: `📅 Daily Scramble – fewest moves${load().cubeDaily?.[dayKey()] ? ' ✓' : ''}`, value: 'dscr', cls: 'blue' }, { label: '⏱️ Free solve · 3×3 (timer, no limit)', value: 'free3', cls: 'blue' }, { label: '⏱️ Free solve · 2×2', value: 'free2', cls: 'blue' }] : []),
       ...(g.board ? [{ label: '👥 Play a friend', value: 'friend', cls: 'blue' }] : []),
       { label: `📅 Daily challenge${today === undefined ? ' (new!)' : ''}`, value: 'daily', cls: 'blue' },
@@ -2244,6 +2246,7 @@ async function arcadeMenu(id) {
   else if (r === 'lb') showLeaderboard(id + 'Daily');
   else if (r === 'how') { await arcadeHow(id); arcadeMenu(id); }
   else if (r === 'friend') versusMenu(id);
+  else if (r === 'online') bluffOnlineMenu();
   else if (r === 'cpu') (id === 'chess' ? chessSetup() : ludoVsComputer());
   else if (r === 'party') (id === 'chess' ? chessParty() : id === 'bluff' ? bluffParty() : ludoParty());
   else if (r === 'free3' || r === 'free2') playCubeFree(r === 'free3' ? 3 : 2);
@@ -2647,6 +2650,275 @@ async function endBluffParty(run) {
   else showHub();
 }
 
+// ---------------------------------------------------------------- bluff online (2–4 friends, each on their own phone)
+const BLUFF_TABLE_TTL = 20 * 3600000;
+
+function bluffTables() {
+  const all = load().bluffOnline || {};
+  return Object.entries(all).filter(([, t]) => Date.now() - (t.at || 0) < BLUFF_TABLE_TTL).sort((a, b) => b[1].at - a[1].at);
+}
+function rememberBluffTable(code, key) {
+  update((d) => {
+    d.bluffOnline = Object.fromEntries(Object.entries(d.bluffOnline || {}).filter(([, t]) => Date.now() - (t.at || 0) < BLUFF_TABLE_TTL));
+    d.bluffOnline[code] = { key, at: Date.now() };
+  });
+}
+function forgetBluffTable(code) { update((d) => { if (d.bluffOnline) delete d.bluffOnline[code]; }); }
+
+async function bluffOnlineMenu() {
+  if (!(await api.bluff.available())) {
+    await modal(`<h2>🌐 Online Bluff</h2><p>Online Bluff needs the Tidepop game server – the server deals the cards and keeps everyone's hand secret.</p><p class="small muted">${api.inArtifact() ? 'This copy of the game runs without a server.' : 'You seem to be offline right now.'} You can still play against the bots, or pass one phone around.</p>`, { buttons: [{ label: 'OK', value: true }] });
+    return arcadeMenu('bluff');
+  }
+  const open = bluffTables()[0];
+  const r = await modal(`<h2>🌐 Bluff with friends</h2>
+    <p class="muted small">Everyone plays on their own phone. The server deals and keeps every hand secret – you only ever see your own cards. Anyone can shout BLUFF the moment they doubt a play.</p>`, {
+    buttons: [
+      ...(open ? [{ label: `↩️ Back to table ${open[0]}`, value: 'back', cls: 'green' }] : []),
+      { label: '➕ Create a table', value: 'create', cls: open ? 'blue' : 'green' },
+      { label: '🔑 Join with a code', value: 'join', cls: 'blue' },
+      { label: 'Back', value: null, cls: 'ghost' },
+    ],
+  });
+  if (r === 'create') return bluffCreate();
+  if (r === 'join') return bluffJoin();
+  if (r === 'back') return bluffOpen(open[0], open[1].key);
+  return arcadeMenu('bluff');
+}
+
+async function bluffCreate() {
+  const saved = load().bluffOnlineOpts || {};
+  let size = saved.size || 4, bots = saved.bots ?? true, fours = !!saved.fours, skill = saved.skill ?? 0.6;
+  const r = await modal(`<h2>➕ New Bluff table</h2>
+    <h3>Seats at the table</h3>
+    <div class="seg" id="bo-size">${[2, 3, 4].map((n) => `<button class="seg-btn ${n === size ? 'on' : ''}" data-n="${n}">${n} seats</button>`).join('')}</div>
+    <label class="rule"><input type="checkbox" id="bo-bots" ${bots ? 'checked' : ''}><span><b>🤖 Fill empty seats with bots</b><span class="small muted">Otherwise the table is just the people who joined</span></span></label>
+    <div class="seg bluff-skill" id="bo-skill">${BLUFF_SKILLS.map(([l, v]) => `<button class="seg-btn ${v === skill ? 'on' : ''}" data-s="${v}">${l} bots</button>`).join('')}</div>
+    <label class="rule"><input type="checkbox" id="bo-fours" ${fours ? 'checked' : ''}><span><b>🂡 Four of a kind is discarded</b><span class="small muted">House rule – off in the standard rules</span></span></label>`, {
+    buttons: [{ label: '▶ Create the table', value: 'go', cls: 'green' }, { label: 'Back', value: null, cls: 'ghost' }],
+    onOpen: (sheet) => {
+      for (const b of $$('#bo-size .seg-btn', sheet)) b.onclick = () => { size = Number(b.dataset.n); $$('#bo-size .seg-btn', sheet).forEach((x) => x.classList.toggle('on', x === b)); sfx.tap(); };
+      for (const b of $$('#bo-skill .seg-btn', sheet)) b.onclick = () => { skill = Number(b.dataset.s); $$('#bo-skill .seg-btn', sheet).forEach((x) => x.classList.toggle('on', x === b)); sfx.tap(); };
+      $('#bo-bots', sheet).onchange = (e) => { bots = e.target.checked; $('#bo-skill', sheet).style.opacity = bots ? 1 : 0.45; };
+      $('#bo-skill', sheet).style.opacity = bots ? 1 : 0.45;
+      $('#bo-fours', sheet).onchange = (e) => { fours = e.target.checked; };
+    },
+  });
+  if (r !== 'go') return bluffOnlineMenu();
+  update((d) => { d.bluffOnlineOpts = { size, bots, fours, skill }; });
+  const code = newCode();
+  try {
+    const s = await api.bluff.create(code, { size, bots, fours, skill });
+    rememberBluffTable(code, s.key);
+    return bluffLobby(code, s.key, s);
+  } catch (e) {
+    toast(e.message || "Couldn't create the table");
+    return bluffOnlineMenu();
+  }
+}
+
+async function bluffJoin(prefill = '') {
+  let code = prefill;
+  if (!code) {
+    const r = await modal(`<h2>🔑 Join a Bluff table</h2><p class="muted small">Ask your friend for their 5-letter code.</p>
+      <input id="bj-code" maxlength="5" autocomplete="off" autocapitalize="characters" placeholder="ABCDE" style="text-align:center;font-size:1.6rem;letter-spacing:6px;width:100%;text-transform:uppercase">`, {
+      buttons: [{ label: 'Join', value: 'go', cls: 'green' }, { label: 'Cancel', value: null, cls: 'ghost' }],
+      row: true,
+      onOpen: (sheet) => { const i = $('#bj-code', sheet); i.oninput = () => { code = i.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); i.value = code; }; setTimeout(() => i.focus(), 50); },
+    });
+    if (r !== 'go') return bluffOnlineMenu();
+    if (!validCode(code)) { toast('Codes are 5 letters/numbers, like K7PQX'); return bluffJoin(); }
+  }
+  try {
+    const s = await api.bluff.join(code);
+    rememberBluffTable(code, s.key);
+    return s.started ? playBluffOnline(code, s.key) : bluffLobby(code, s.key, s);
+  } catch (e) {
+    toast(e.message || "Couldn't join that table");
+    return prefill ? showHub() : bluffJoin();
+  }
+}
+
+async function bluffOpen(code, key) {
+  try {
+    const s = await api.bluff.get(code, key);
+    if (!s.started) return bluffLobby(code, key, s);
+    return playBluffOnline(code, key, s);
+  } catch {
+    forgetBluffTable(code);
+    toast('That table has closed');
+    return bluffOnlineMenu();
+  }
+}
+
+/** Waiting room: the code to share, who's here, and (for the host) the Deal button. */
+async function bluffLobby(code, key, first) {
+  let state = first, stop = false, timer = null;
+  const seatsHtml = (s) => {
+    const rows = [];
+    for (let i = 0; i < s.size; i++) {
+      const p = s.seats[i];
+      rows.push(p ? `<div class="party-result ${p.you ? 'first' : ''}"><span class="medal">${['♠️', '♥️', '♦️', '♣️'][i]}</span><span class="grow"><b>${esc(p.name)}</b>${i === 0 ? ' <span class="small muted">· host</span>' : ''}${p.you ? ' <span class="small muted">· you</span>' : ''}</span></div>`
+        : `<div class="party-result" style="opacity:.55"><span class="medal">${['♠️', '♥️', '♦️', '♣️'][i]}</span><span class="grow small muted">${s.bots ? '🤖 a bot will sit here' : 'waiting for a friend…'}</span></div>`);
+    }
+    return rows.join('');
+  };
+  const people = (s) => s.seats.filter((x) => !x.bot).length;
+  const hint = (s) => (s.host ? (people(s) < 2 ? 'Share the code – you need at least one friend at the table.' : `Ready! ${people(s)} people${s.bots && s.size > people(s) ? ` + ${s.size - people(s)} bot${s.size - people(s) === 1 ? '' : 's'}` : ''}. Deal when everyone's here.`) : `Waiting for ${esc(s.seats[0]?.name || 'the host')} to deal…`);
+  const r = await modal(`<h2>🃏 Bluff table</h2>
+    <p class="small muted center">Table code</p>
+    <div class="center" style="font:800 2.2rem ui-monospace,Menlo,monospace;letter-spacing:8px;margin:2px 0 6px">${code}</div>
+    <div class="party-results" id="bl-seats">${seatsHtml(first)}</div>
+    <p class="small muted center" id="bl-hint">${hint(first)}</p>`, {
+    dismissable: false,
+    buttons: [
+      ...(first.host ? [{ label: '🃏 Deal the cards', value: 'deal', cls: 'green' }] : []),
+      { label: '📤 Share the code', value: 'share', cls: 'blue' },
+      { label: first.host ? 'Close the table' : 'Leave', value: 'leave', cls: 'ghost' },
+    ],
+    onOpen: (sheet) => {
+      const deal = $$('.modal.open .btn', document).find((b) => /Deal the cards/.test(b.textContent));
+      const paint = () => {
+        $('#bl-seats', sheet).innerHTML = seatsHtml(state);
+        $('#bl-hint', sheet).innerHTML = hint(state);
+        if (deal) deal.disabled = people(state) < 2;
+      };
+      paint();
+      const poll = async () => {
+        if (stop) return;
+        try {
+          state = await api.bluff.get(code, key);
+          if (state.started) { stop = true; closeModal('started'); return; }
+          paint();
+        } catch (e) {
+          if (e.status === 404 || e.status === 403) { stop = true; closeModal('closed'); return; }
+        }
+        if (!stop) timer = setTimeout(poll, 1500);
+      };
+      timer = setTimeout(poll, 1500);
+    },
+  });
+  stop = true;
+  clearTimeout(timer);
+  if (r === 'started') return playBluffOnline(code, key);
+  if (r === 'closed') { forgetBluffTable(code); toast('The host closed the table'); return bluffOnlineMenu(); }
+  if (r === 'share') {
+    await shareText(`🃏 Play Bluff with me on Tidepop! Open Bluff → Play online → Join with code ${code}\n${location.origin}${location.pathname}?ref=bluff`);
+    return bluffLobby(code, key, state);
+  }
+  if (r === 'deal') {
+    try {
+      await api.bluff.act(code, key, 'start');
+      return playBluffOnline(code, key);
+    } catch (e) {
+      toast(e.message || "Couldn't deal");
+      return bluffLobby(code, key, state);
+    }
+  }
+  // leave
+  api.bluff.act(code, key, 'leave').catch(() => {});
+  forgetBluffTable(code);
+  return bluffOnlineMenu();
+}
+
+async function playBluffOnline(code, key, s0) {
+  let s = s0;
+  try { s = await api.bluff.get(code, key, 0); } catch { if (!s) { toast('That table has closed'); return bluffOnlineMenu(); } }
+  leaveGame();
+  try { history.pushState({ g: 1 }, ''); } catch { /* sandboxed */ }
+  const mod = await VIEWS.bluff();
+  const { OnlineBluff } = await import('./arcade/bluff-online.js');
+  rememberBluffTable(code, key);
+  const run = { kind: 'bluffOnline', id: 'bluff', code, key, round: s.round };
+  const sim = new OnlineBluff({
+    code, key, state: s,
+    onEvents: (evs) => { if (currentRun === run && view) view.enqueue(evs); },
+    onState: () => { if (currentRun === run) view?.refresh(); },
+    onError: (msg) => toast(msg),
+  });
+  run.sim = sim;
+  currentRun = run;
+  setBackground(ARCADE_BY_ID.bluff.color);
+  const el = showScreen('arcade', `
+    <div class="hud">
+      <button class="icon-btn" id="ar-pause" aria-label="Pause">⏸</button>
+      <div class="box grow arcade-hud" id="ar-hud"></div>
+    </div>
+    <div class="board-wrap"><canvas id="ar-canvas" aria-label="Bluff card table"></canvas></div>
+    <div id="ar-controls" class="arcade-controls"></div>
+    <div class="mode-label">🌐 Table ${code} · ${sim.players.map((p) => esc(p.name)).join(' · ')}</div>`);
+  applyTable(el, 'bluff');
+  view = new mod.default({
+    canvas: $('#ar-canvas', el),
+    controls: $('#ar-controls', el),
+    sim,
+    reducedMotion: load().settings.reducedMotion,
+    hooks: { onOver: () => endBluffOnline(run), onQuit: () => leaveBluffOnline(run) },
+  });
+  $('#ar-pause', el).onclick = () => { sfx.tap(); pauseMenu(); };
+  sim.start();
+}
+
+async function leaveBluffOnline(run) {
+  const ok = await modal('<h2>Leave the table?</h2><p>A bot will take your seat so your friends can play on.</p>', { buttons: [{ label: 'Leave', value: true, cls: 'green' }, { label: 'Stay', value: false, cls: 'ghost' }], row: true });
+  if (!ok) return;
+  run.sim.quit();
+  forgetBluffTable(run.code);
+  arcadeMenu('bluff');
+}
+
+async function endBluffOnline(run) {
+  if (run.ended || currentRun !== run || !run.sim.result) return;
+  run.ended = true;
+  const { sim } = run;
+  sim.stop();
+  const res = sim.result;
+  const P = sim.players;
+  res.order[0] === sim.me ? sfx.win() : sfx.lose();
+  const medals = ['🥇', '🥈', '🥉', '4️⃣'];
+  const rows = res.order.map((p, i) => `<div class="party-result ${p === sim.me ? 'first' : ''}"><span class="medal">${medals[i]}</span><span class="grow"><b>${P[p].icon} ${esc(P[p].name)}</b>${p === sim.me ? ' <span class="small muted">· you</span>' : ''}<span class="small muted"> ${res.counts[p] ? `${res.counts[p]} card${res.counts[p] === 1 ? '' : 's'} left` : 'went out'} · 🕵️ ${res.caught[p]} caught · 🤫 ${res.escaped[p]} got away</span></span></div>`).join('');
+  const host = sim.state.host;
+  const r = await modal(`<h2>🃏 ${P[res.order[0]].icon} ${esc(P[res.order[0]].name)} wins!</h2><div class="party-results">${rows}</div>${host ? '' : '<p class="small muted center">The host can deal again for everyone.</p>'}`, {
+    dismissable: false,
+    buttons: [
+      ...(host ? [{ label: '🔀 Deal again', value: 'again', cls: 'green' }] : [{ label: '⏳ Wait for the next deal', value: 'wait', cls: 'green' }]),
+      { label: '🚪 Leave the table', value: 'leave', cls: 'ghost' },
+    ],
+  });
+  if (r === 'again') {
+    try { await api.bluff.act(run.code, run.key, 'start'); return playBluffOnline(run.code, run.key); } catch (e) { toast(e.message || "Couldn't deal"); return bluffOnlineMenu(); }
+  }
+  if (r === 'wait') return bluffWaitNextDeal(run);
+  api.bluff.act(run.code, run.key, 'leave').catch(() => {});
+  forgetBluffTable(run.code);
+  return arcadeMenu('bluff');
+}
+
+async function bluffWaitNextDeal(run) {
+  let stop = false, timer = null;
+  const r = await modal(`<h2>⏳ Next deal</h2><p class="center">Waiting for the host to deal again…</p>`, {
+    dismissable: false,
+    buttons: [{ label: '🚪 Leave the table', value: 'leave', cls: 'ghost' }],
+    onOpen: () => {
+      const poll = async () => {
+        if (stop) return;
+        try {
+          const s = await api.bluff.get(run.code, run.key);
+          if (s.started && s.round > run.round && !s.over) { stop = true; closeModal('dealt'); return; }
+        } catch (e) { if (e.status === 404 || e.status === 403) { stop = true; closeModal('closed'); return; } }
+        timer = setTimeout(poll, 1500);
+      };
+      timer = setTimeout(poll, 1500);
+    },
+  });
+  stop = true;
+  clearTimeout(timer);
+  if (r === 'dealt') return playBluffOnline(run.code, run.key);
+  if (r === 'leave') api.bluff.act(run.code, run.key, 'leave').catch(() => {});
+  forgetBluffTable(run.code);
+  return arcadeMenu('bluff');
+}
+
 // ---------------------------------------------------------------- ludo pass & play (offline, 2-4 players)
 const PARTY_PRESETS = {
   2: ['human', null, 'human', null],
@@ -2773,7 +3045,11 @@ async function joinOnline() {
   if (r !== 'go') return showHub();
   if (!validCode(code)) { toast('Codes are 5 letters/numbers, like K7PQX'); return joinOnline(); }
   try {
-    const m = await api.matches.join(code);
+    let m;
+    try { m = await api.matches.join(code); } catch (e) {
+      if (e.status !== 404 || !(await api.bluff.available())) throw e;
+      return bluffJoin(code); // a Bluff table code
+    }
     update((d) => { d.versus = { ...(d.versus || {}), [code]: { game: m.game, role: m.me || 'guest', at: Date.now() } }; });
     if (m.game === 'ludo') {
       const r2 = m.opts.rules || {};
