@@ -2261,6 +2261,39 @@ function applyTable(el, id) {
   el.classList.toggle('ludo-clean', id === 'ludo');
   el.classList.toggle('bluff-clean', id === 'bluff');
   el.style.backgroundImage = on ? tableBackgroundCSS() : '';
+  if (id === 'bluff') addBluffViewButton(el);
+}
+
+// Bluff's table look: Normal (flat) → 3D (the table leans away) → 3D glasses (red-cyan anaglyph)
+const BLUFF_VIEWS = { flat: ['2D', 'Normal table'], '3d': ['3D', '3D table'], glasses: ['🥽', '3D glasses (red-cyan)'] };
+function addBluffViewButton(el) {
+  const hud = $('.hud', el);
+  if (!hud || $('#bluff-view', hud)) return;
+  const b = document.createElement('button');
+  b.className = 'icon-btn bluff-view-btn';
+  b.id = 'bluff-view';
+  const paint = () => {
+    const m = BLUFF_VIEWS[load().settings.bluffView] ? load().settings.bluffView : 'flat';
+    b.textContent = BLUFF_VIEWS[m][0];
+    b.setAttribute('aria-label', `Table view: ${BLUFF_VIEWS[m][1]} – tap to change`);
+  };
+  paint();
+  b.onclick = async () => {
+    sfx.tap();
+    const order = Object.keys(BLUFF_VIEWS);
+    const cur = BLUFF_VIEWS[load().settings.bluffView] ? load().settings.bluffView : 'flat';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    if (next === 'glasses' && !load().bluffGlassesSeen) {
+      const ok = await modal(`<h2>🥽 3D glasses mode</h2><p>Put on <b>red-cyan 3D glasses</b> – the cardboard kind – with the <b>red lens on your left eye</b>.</p><p class="small muted">The felt sits behind the screen, the players and pile at the screen, and your cards and the action float out toward you. Without glasses it looks doubled – tap the button again to go back to the normal table.</p>`, { buttons: [{ label: '🥽 Turn it on', value: true, cls: 'green' }, { label: 'Not now', value: false, cls: 'ghost' }], row: true });
+      update((d) => { d.bluffGlassesSeen = true; });
+      if (!ok) { update((d) => { d.settings.bluffView = 'flat'; }); view?.setMode?.('flat'); paint(); return; }
+    }
+    update((d) => { d.settings.bluffView = next; });
+    view?.setMode?.(next);
+    paint();
+    toast(next === 'glasses' ? `🥽 ${BLUFF_VIEWS[next][1]}` : BLUFF_VIEWS[next][1]);
+  };
+  $('#ar-pause', hud)?.after(b);
 }
 
 // ------------------------------------------------------------------ play a friend (chess / ludo)
