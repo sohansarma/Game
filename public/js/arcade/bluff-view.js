@@ -11,6 +11,12 @@ const MEDAL = ['', '🥇', '🥈', '🥉', '4️⃣'];
 const SLOTS = { 2: [0, 2], 3: [0, 1, 3], 4: [0, 1, 2, 3] };
 import { woodTexture, softShadow } from './table.js';
 import { sfx, haptic } from '../audio.js';
+import { load } from '../storage.js';
+
+/** Table looks: flat (normal), a tilted 3D table, or red-cyan anaglyph for 3D glasses. */
+export const VIEW_MODES = ['flat', '3d', 'glasses'];
+const TILT = 24 * Math.PI / 180; // how far the 3D table leans away from you
+const PERSP = 1.8; // eye distance, in screen heights
 
 const RED = '#c0182b', INK = '#15151d';
 const isRed = (c) => suitOf(c) === 1 || suitOf(c) === 2;
@@ -255,6 +261,8 @@ export default class BluffView {
     this.me = sim.players[t0]?.human ? t0 : humans.find((i) => i >= t0) ?? humans[0];
     this.cover = this.multi;
     this.hidden = false; // pass & play: the last person's cards are turned down once they've acted
+    this.layers = {};
+    this.mode = VIEW_MODES.includes(load().settings?.bluffView) ? load().settings.bluffView : 'flat';
     this.resize();
     if (typeof ResizeObserver !== 'undefined') { this.sizeObs = new ResizeObserver(() => { if (!this.destroyed) this.resize(); }); this.sizeObs.observe(this.canvas); }
     this.bind();
@@ -308,6 +316,10 @@ export default class BluffView {
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
     const W = this.W, H = this.H;
+    // In 3D the table is laid out on a taller sheet (TH) that leans back so its far edge meets the top
+    // of the screen; flat and glasses modes use the screen itself (TH = H).
+    this.TH = this.mode === '3d' ? Math.ceil((H * PERSP) / (PERSP * Math.cos(TILT) - Math.sin(TILT))) : H;
+    this.handY = H - Math.min(W / 6.6, H / 5.6) * 1.4 * 0.55 - 6; // your hand, in screen space
     this.cw = clamp(Math.min(W / 6.6, H / 5.6), 40, 104);
     this.ch = this.cw * 1.4;
     this.sw = this.cw * 0.5; this.sh = this.ch * 0.5; // small (opponent) cards
@@ -315,12 +327,15 @@ export default class BluffView {
     // vertical layout: the pile (with its rank tag above and the BLUFF chip below) sits in the
     // middle of the space between the top player's cards and your hand, so a tall phone
     // doesn't leave a band of empty felt above your cards
-    const handY = H - this.ch * 0.55 - 6;
+    this.handY = H - this.ch * 0.55 - 6;
+    const TH = this.TH;
+    const handY = TH - this.ch * 0.55 - 6;
     const topBottom = this.R + 12 + this.R * 2.1 + this.sh * 0.75;
     const handTop = handY - this.ch * 0.5 - this.ch * 0.2 - 22 - this.ch * 0.23; // label + room for a second row
     const above = this.ch * 0.95 + 17, below = this.ch * 0.74 + 52;
-    const mid = topBottom + (handTop - topBottom - above - below) / 2 + above;
-    this.pileC = { x: W / 2, y: clamp(mid, H * 0.38, Math.max(H * 0.38, H * 0.56)) };
+    // a leaning table keeps its near half big: sit the pile a little closer to you in 3D
+    const mid = topBottom + (handTop - topBottom - above - below) * (this.mode === '3d' ? 0.68 : 0.5) + above;
+    this.pileC = { x: W / 2, y: clamp(mid, TH * 0.38, Math.max(TH * 0.38, TH * 0.56)) };
     const side = Math.max(this.R + 10, W * 0.11);
     const sideY = this.pileC.y - this.ch * 0.45;
     this.seats = [
@@ -334,7 +349,44 @@ export default class BluffView {
     this.feltImg = feltTexture(256, 256);
     this.feltPat = null;
     this.woodImg = woodTexture('walnut', 512, 512);
+    this.layers = {};
+    // the pile keeps its look, re-laid on the new table
+    if (this.d?.pile) this.d.pile = this.d.pile.map((k, i) => ({ ...k, ...this.pileSpot(k.c, i) }));
     if (this.callEl && !this.callEl.hidden) this.renderCallChip();
+  }
+
+  /** Switch the table look (flat / 3d / glasses) on the fly. */
+  setMode(mode) {
+    if (!VIEW_MODES.includes(mode) || mode === this.mode) return;
+    this.mode = mode;
+    this.resize();
+  }
+
+  /** Table space → screen space: where a point on the (possibly tilted) table appears, and how big. */
+  project(x, y) {
+    if (this.mode !== '3d') return { x, y, k: 1 };
+    const pz = this.H * PERSP, dy = y - this.TH, f = pz / (pz - dy * Math.sin(TILT));
+    return { x: this.W / 2 + (x - this.W / 2) * f, y: this.H + dy * Math.cos(TILT) * f, k: f };
+  }
+  /** A seat as seen on screen (your own seat is your hand, which is never tilted). */
+  screenSeat(p) {
+    if (this.isMe(p)) return { x: this.W / 2, y: this.handY, k: 1 };
+    const q = this.project(this.seat(p).x, this.seat(p).y);
+    return { ...q, y: Math.max(q.y, this.R + 14) }; // the far player stays fully on screen
+  }
+
+  /** An offscreen drawing layer at device resolution (cached until the next resize). */
+  layer(name, w = this.W, h = this.H) {
+    let L = this.layers[name];
+    const pw = Math.max(1, Math.round(w * this.dpr)), ph = Math.max(1, Math.round(h * this.dpr));
+    if (!L || L.width !== pw || L.height !== ph) { L = document.createElement('canvas'); L.width = pw; L.height = ph; this.layers[name] = L; }
+    const c = L.getContext('2d');
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = 1;
+    c.clearRect(0, 0, pw, ph);
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    return L;
   }
 
   face(c) {
@@ -360,7 +412,7 @@ export default class BluffView {
   handLayout() {
     const hand = this.d.hand, n = hand.length, W = this.W;
     const out = [];
-    out.top = this.seats[0].y - this.ch / 2;
+    out.top = this.handY - this.ch / 2;
     if (!n) return out;
     const pad = 10;
     const readable = this.cw * 0.34; // enough to show the rank + suit in the corner
@@ -390,7 +442,7 @@ export default class BluffView {
     }
     const cw = this.cw * sc, ch = this.ch * sc;
     const rowGap = ch * 0.46; // how much of the back row peeks out
-    const base = this.seats[0].y + (rows > 1 ? ch * 0.04 : 0);
+    const base = this.handY + (rows > 1 ? ch * 0.04 : 0);
     lines.forEach((line, r) => {
       const m = line.length;
       const avail = span(sc);
@@ -405,7 +457,7 @@ export default class BluffView {
         if (i && rankOf(c) !== rankOf(line[i - 1])) x += gap;
         const t = total ? (x - W / 2) / Math.max(total, W * 0.5) : 0;
         const sel = this.selected.has(c);
-        out.push({ c, s: sc, x, y: y0 + t * t * ch * (rows > 1 ? 0.2 : 0.7) - (sel ? ch * (rows > 1 ? 0.24 : 0.2) : 0), rot: t * (rows > 1 ? 0.18 : 0.44) });
+        out.push({ c, s: sc, screen: true, x, y: y0 + t * t * ch * (rows > 1 ? 0.2 : 0.7) - (sel ? ch * (rows > 1 ? 0.24 : 0.2) : 0), rot: t * (rows > 1 ? 0.18 : 0.44) });
         x += step;
       });
     });
@@ -539,9 +591,10 @@ export default class BluffView {
       }
     }
     el.style.left = `${this.W / 2}px`;
-    // under the pile, but always clear of the "You · N cards" tag above your hand
+    // under the pile (where it shows on screen), but always clear of the "You · N cards" tag above your hand
     const h = el.offsetHeight || 46;
-    el.style.top = `${Math.max(this.pileC.y + this.ch * 0.3, Math.min(this.pileC.y + this.ch * 0.74, this.labelY() - 14 - h))}px`;
+    const pc = this.project(this.pileC.x, this.pileC.y), below = this.project(this.pileC.x, this.pileC.y + this.ch * 0.74).y;
+    el.style.top = `${Math.max(pc.y + this.ch * 0.3 * pc.k, Math.min(below, this.labelY() - 14 - h))}px`;
   }
 
   /** Someone shouts BLUFF – allowed whenever the latest play can still be called. */
@@ -659,7 +712,9 @@ export default class BluffView {
 
   fly(cards, from, to, { dur = 380, faceUp = false, stagger = 0, small = false } = {}) {
     const now = performance.now();
-    const items = cards.map((c, i) => ({ c, from: typeof from === 'function' ? from(c, i) : from, to: typeof to === 'function' ? to(c, i) : to, t0: now + i * stagger * this.speed, dur: dur * this.speed, faceUp, small }));
+    // table points are projected onto the screen (3D); hand points are already on screen
+    const sp = (pt) => (pt.screen ? { ...pt, k: 1 } : { ...this.project(pt.x, pt.y), rot: pt.rot });
+    const items = cards.map((c, i) => ({ c, from: sp(typeof from === 'function' ? from(c, i) : from), to: sp(typeof to === 'function' ? to(c, i) : to), t0: now + i * stagger * this.speed, dur: dur * this.speed, faceUp, small }));
     this.flying.push(...items);
     return this.wait(dur + stagger * cards.length + 20).then(() => { this.flying = this.flying.filter((f) => !items.includes(f)); });
   }
@@ -686,7 +741,7 @@ export default class BluffView {
         const stag = this.reduced ? 8 : 22;
         const all = order.map((p, i) => ({ p, i }));
         let k = 0;
-        await this.fly(all.map((x) => x.i), this.pileC, (i) => { const p = all[i].p; return p === me ? { x: this.W / 2 + (k++ % 13 - 6) * this.cw * 0.3, y: this.seats[0].y } : this.fanPos(p); }, { dur: 260, stagger: stag, small: true });
+        await this.fly(all.map((x) => x.i), this.pileC, (i) => { const p = all[i].p; return p === me ? { x: this.W / 2 + (k++ % 13 - 6) * this.cw * 0.3, y: this.handY, screen: true } : this.fanPos(p); }, { dur: 260, stagger: stag, small: true });
         d.counts = counts.slice();
         d.hand = e.hands[me].slice().sort((a, b) => rankOf(a) - rankOf(b) || suitOf(a) - suitOf(b));
         d.turn = e.first;
@@ -712,7 +767,7 @@ export default class BluffView {
         let from = this.fanPos(e.p);
         if (e.p === me) {
           const pos = new Map(this.handLayout().map((k) => [k.c, k]));
-          from = (c) => pos.get(c) || this.seats[0];
+          from = (c) => pos.get(c) || { x: this.W / 2, y: this.handY, screen: true };
           d.hand = d.hand.filter((c) => !e.cards.includes(c));
           this.selected.clear();
         }
@@ -765,7 +820,7 @@ export default class BluffView {
         const cards = d.pile.slice();
         d.pile = [];
         sfx.swap();
-        const to = e.loser === me ? { x: this.W / 2, y: this.seats[0].y } : this.fanPos(e.loser);
+        const to = e.loser === me ? { x: this.W / 2, y: this.handY, screen: true } : this.fanPos(e.loser);
         await this.fly(cards.map((x) => x.c), (c, i) => cards[i], to, { dur: 450, stagger: 12 });
         d.counts[e.loser] += e.taken.length;
         if (e.loser === me) d.hand = [...d.hand, ...e.taken].sort((a, b) => rankOf(a) - rankOf(b) || suitOf(a) - suitOf(b));
@@ -808,7 +863,9 @@ export default class BluffView {
   // ---------------------------------------------------------------- drawing
   loop() {
     if (this.destroyed) return;
-    this.draw(performance.now());
+    const now = performance.now();
+    // the glasses look composites several layers: 30 fps is plenty and kinder to the battery
+    if (this.mode !== 'glasses' || now - (this.lastDraw || 0) > 30) { this.lastDraw = now; this.draw(now); }
     this.raf = requestAnimationFrame(this.loop);
   }
 
@@ -831,31 +888,120 @@ export default class BluffView {
   }
 
   draw(now) {
-    const ctx = this.ctx, W = this.W, H = this.H, d = this.d;
+    if (this.mode === 'glasses') return this.drawGlasses(now);
+    const ctx = this.ctx, W = this.W, H = this.H;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     let sx = 0;
     if (this.shake && now - this.shake < 300 && !this.reduced) sx = Math.sin((now - this.shake) / 18) * 4 * (1 - (now - this.shake) / 300);
     ctx.save();
     ctx.translate(sx, 0);
-    this.drawTable(ctx, W, H);
-    for (let p = 0; p < this.n; p++) if (p !== this.me) this.drawOpponent(ctx, p, now);
+    if (this.mode === '3d') {
+      // the table, its card fans and the pile, drawn flat on a tall sheet, then leaned back in perspective
+      const T = this.layer('table', W, this.TH);
+      const t = T.getContext('2d');
+      this.drawTable(t, W, this.TH);
+      for (let p = 0; p < this.n; p++) if (p !== this.me) this.drawFan(t, p);
+      this.drawPile(t, now);
+      this.blitTilted(ctx, T);
+      // the players sit upright around the table
+      for (let p = 0; p < this.n; p++) if (p !== this.me) this.drawAvatar(ctx, p, now, this.screenSeat(p));
+    } else {
+      this.drawBack(ctx);
+      this.drawMid(ctx, now);
+    }
+    this.drawFront(ctx, now);
+    ctx.restore();
+  }
+
+  drawBack(ctx) { this.drawTable(ctx, this.W, this.H); }
+  drawMid(ctx, now) {
+    for (let p = 0; p < this.n; p++) if (p !== this.me) { this.drawFan(ctx, p); this.drawAvatar(ctx, p, now, this.seat(p)); }
     this.drawPile(ctx, now);
-    // flying cards
+  }
+  /** Everything above the table: cards in flight, your hand, reveals, speech bubbles. */
+  drawFront(ctx, now) {
+    const d = this.d;
     for (const f of this.flying) {
       const t = clamp((now - f.t0) / f.dur, 0, 1);
-      if (t <= 0) { if (f.from.x !== undefined) this.drawCard(ctx, f.c, f.from.x, f.from.y, f.from.rot || 0, { scale: f.small ? 0.5 : 1 }); continue; }
+      const base = f.small ? 0.55 : 1;
+      if (t <= 0) { this.drawCard(ctx, f.c, f.from.x, f.from.y, f.from.rot || 0, { scale: base * f.from.k }); continue; }
       const k = ease(t);
       const x = f.from.x + (f.to.x - f.from.x) * k, y = f.from.y + (f.to.y - f.from.y) * k - Math.sin(k * Math.PI) * this.ch * 0.25;
       const rot = (f.from.rot || 0) + ((f.to.rot || 0) - (f.from.rot || 0)) * k;
-      this.drawCard(ctx, f.c, x, y, rot, { faceUp: f.faceUp, scale: f.small ? 0.55 : 1 });
+      this.drawCard(ctx, f.c, x, y, rot, { faceUp: f.faceUp, scale: base * (f.from.k + (f.to.k - f.from.k) * k) });
     }
     this.drawHand(ctx, now);
+    if (d.quads.length) {
+      ctx.font = '600 11px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(255,240,210,0.75)';
+      ctx.fillText(`Discarded: ${d.quads.map((r) => RANKS[r]).join(' · ')}`, this.W - 24, this.labelY());
+    }
     this.drawReveal(ctx, now);
     this.drawBubbles(ctx, now);
     this.drawStamps(ctx, now);
     if (this.cover && !this.busy && this.sim.myTurn()) this.drawCover(ctx, now);
-    ctx.restore();
+  }
+
+  /** Copy the flat table sheet onto the screen in thin rows, each narrowed for its distance. */
+  blitTilted(ctx, T) {
+    const W = this.W, H = this.H, TH = this.TH, dpr = this.dpr;
+    const pz = H * PERSP, sin = Math.sin(TILT), cos = Math.cos(TILT);
+    const rowOf = (ys) => { const Y = ys - H; return TH + (Y * pz) / (pz * cos + Y * sin); }; // screen row → sheet row
+    const band = 2;
+    for (let ys = 0; ys < H; ys += band) {
+      const t0 = rowOf(ys), t1 = rowOf(Math.min(H, ys + band));
+      if (t1 <= 0) continue;
+      const a = Math.max(0, t0), f = pz / (pz - ((a + t1) / 2 - TH) * sin);
+      ctx.drawImage(T, 0, a * dpr, W * dpr, Math.max(1, (t1 - a) * dpr), W / 2 - (W / 2) * f, ys, W * f, band + 0.6);
+    }
+  }
+
+  /**
+   * Red-cyan anaglyph for 3D glasses (red lens on the left eye). Three depths: the felt sits behind
+   * the screen, the players and pile at the screen, and your hand and everything moving pops out.
+   * The left-eye (red) image is drawn in grey so colours don't flicker between the eyes.
+   */
+  drawGlasses(now) {
+    const ctx = this.ctx, W = this.W, H = this.H, dpr = this.dpr;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    const back = this.layer('back'), mid = this.layer('mid'), front = this.layer('front');
+    this.drawBack(back.getContext('2d'));
+    this.drawMid(mid.getContext('2d'), now);
+    this.drawFront(front.getContext('2d'), now);
+    for (const [L, depth] of [[back, -2.5], [mid, 1], [front, 4]]) this.anaglyph(ctx, L, depth * dpr);
+  }
+
+  /** Compose one layer as a red-cyan pair. depth > 0 pops out of the screen, < 0 sits behind it. */
+  anaglyph(out, L, depth) {
+    const w = L.width, h = L.height;
+    const make = (name, color, grey) => {
+      const c = (this.layers[name] ||= document.createElement('canvas'));
+      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      const x = c.getContext('2d');
+      x.setTransform(1, 0, 0, 1, 0, 0);
+      x.globalCompositeOperation = 'source-over';
+      x.clearRect(0, 0, w, h);
+      x.drawImage(L, 0, 0);
+      if (grey) { x.globalCompositeOperation = 'saturation'; x.fillStyle = '#808080'; x.fillRect(0, 0, w, h); }
+      x.globalCompositeOperation = 'multiply'; x.fillStyle = color; x.fillRect(0, 0, w, h);
+      x.globalCompositeOperation = 'destination-in'; x.drawImage(L, 0, 0);
+      x.globalCompositeOperation = 'source-over';
+      return c;
+    };
+    const red = make('aRed', '#ff0000', true), cyan = make('aCyan', '#00ffff', false);
+    const pair = (this.layers.aPair ||= document.createElement('canvas'));
+    if (pair.width !== w || pair.height !== h) { pair.width = w; pair.height = h; }
+    const x = pair.getContext('2d');
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    x.globalCompositeOperation = 'source-over';
+    x.clearRect(0, 0, w, h);
+    x.drawImage(red, depth / 2, 0);
+    x.globalCompositeOperation = 'lighter';
+    x.drawImage(cyan, -depth / 2, 0);
+    x.globalCompositeOperation = 'source-over';
+    out.drawImage(pair, 0, 0);
   }
 
   /** Pass & play: hide the cards until the next person has the phone. */
@@ -918,8 +1064,9 @@ export default class BluffView {
     ctx.restore();
   }
 
-  drawOpponent(ctx, p, now) {
-    const s = this.seat(p), R = this.R, d = this.d, top = this.slot(p) === 2;
+  /** An opponent's cards, lying on the table toward the centre. */
+  drawFan(ctx, p) {
+    const s = this.seat(p), d = this.d;
     const n = d.counts[p];
     const f = this.fanPos(p);
     // fan of card backs toward the centre
@@ -934,7 +1081,12 @@ export default class BluffView {
       const y = f.y + Math.sin(dirA + Math.PI / 2) * spread - Math.sin(dirA) * Math.abs(t) * this.sw * 0.25;
       this.drawCard(ctx, -1, x, y, ang, { scale: 0.5 });
     }
-    // avatar
+  }
+
+  /** An opponent sitting at seat position s (on the table, or upright in front of the 3D table). */
+  drawAvatar(ctx, p, now, s) {
+    const R = this.R, d = this.d, top = this.slot(p) === 2;
+    const n = d.counts[p];
     const active = (this.thinking === p) || (!this.busy && this.sim.table.turn === p && !this.sim.over);
     softShadow(ctx, s.x, s.y + R * 0.9, R * 1.1, R * 0.35, 0.4);
     if (active) {
@@ -1033,12 +1185,6 @@ export default class BluffView {
       ctx.fillStyle = 'rgba(255,232,170,0.65)';
       ctx.fillText('pick cards & a rank', W / 2, this.pileC.y + 12);
     }
-    // discarded fours
-    if (d.quads.length) {
-      ctx.font = '600 11px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(255,240,210,0.75)';
-      ctx.fillText(`Discarded: ${d.quads.map((r) => RANKS[r]).join(' · ')}`, this.W - 24, this.labelY());
-    }
   }
 
   /** Where "You · N cards" sits: just above the top row of your hand (clear of lifted cards). */
@@ -1081,7 +1227,7 @@ export default class BluffView {
     const scale = 0.95;
     const gap = this.cw * scale * 1.08;
     const x0 = W / 2 - gap * (n - 1) / 2;
-    const y = this.pileC.y + this.ch * 0.05;
+    const y = this.project(this.pileC.x, this.pileC.y).y + this.ch * 0.05;
     // dark spotlight behind
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
     ctx.fillRect(0, 0, W, this.H);
@@ -1110,7 +1256,7 @@ export default class BluffView {
       const age = now - b.t0;
       const a = Math.min(1, age / 120, (b.ms - age) / 250);
       const pop = Math.min(1, age / 160);
-      const s = this.seat(b.p), sl = this.slot(b.p);
+      const s = this.screenSeat(b.p), sl = this.slot(b.p);
       const R = this.R;
       let x, y, tail;
       if (sl === 0) { x = this.W / 2; y = this.labelY() - 36; tail = 'down'; }
@@ -1153,7 +1299,7 @@ export default class BluffView {
       const a = Math.min(1, (s.ms - age) / 300);
       ctx.save();
       ctx.globalAlpha = a;
-      ctx.translate(this.W / 2, this.pileC.y + (s.sub ? 0 : this.ch * 0.8));
+      ctx.translate(this.W / 2, this.project(this.pileC.x, this.pileC.y).y + (s.sub ? 0 : this.ch * 0.8));
       ctx.rotate(s.rot || 0);
       const sc = this.reduced ? 1 : 1.8 - 0.8 * k;
       ctx.scale(sc, sc);
@@ -1190,4 +1336,5 @@ export const HOW = `<div class="tip">🃏 <b>Tap 1–4 cards</b> and play them <
 <div class="tip">🚨 <b>BLUFF!</b> Tap <b>Call bluff</b> under the pile. Anyone can call it – on their turn or not, even after passing – any time after a play, until the next cards go down on top of it. Only that last play is turned over: a liar picks up the whole pile, but if it was true, the caller does. Whoever was proved right leads next.</div>
 <div class="tip">🏆 Empty your hand and survive any call on that last play, and you're out: 🥇, then 🥈, 🥉… The last player still holding cards loses. <b>League:</b> finish 1st or 2nd to reach a table of sharper bots; 3rd or 4th ends the run. Bonus points for every liar you catch and every lie you get away with.</div>
 <div class="tip">👥 <b>Pass & play:</b> 2–4 people (plus bots if you like) share one phone. A <b>“pass the phone”</b> screen hides the cards between turns, and everyone's BLUFF button stays on screen. Optional house rule: holding all four of a rank, you discard them.</div>
+<div class="tip">🧊 <b>Table view:</b> the button next to ⏸ switches between the normal table, a <b>3D</b> table that leans away from you, and <b>🥽 3D glasses</b> mode for red-cyan glasses (red lens on the left eye).</div>
 <div class="tip">🌐 <b>Online:</b> create a table, share the 5-letter code, and friends join on their own phones (bots can fill empty seats). The server deals and keeps every hand secret – you only ever see your own cards. The first BLUFF to reach the table counts. Leave, or go quiet on your turn for a while, and a bot takes your seat so the game goes on.</div>`;
