@@ -2283,9 +2283,9 @@ function addBluffViewButton(el) {
     const order = Object.keys(BLUFF_VIEWS);
     const cur = BLUFF_VIEWS[load().settings.bluffView] ? load().settings.bluffView : 'flat';
     const next = order[(order.indexOf(cur) + 1) % order.length];
-    if (next === 'glasses' && !load().bluffGlassesSeen) {
-      const ok = await modal(`<h2>🥽 3D glasses mode</h2><p>Put on <b>red-cyan 3D glasses</b> – the cardboard kind – with the <b>red lens on your left eye</b>.</p><p class="small muted">The felt sits behind the screen, the players and pile at the screen, and your cards and the action float out toward you. Without glasses it looks doubled – tap the button again to go back to the normal table.</p>`, { buttons: [{ label: '🥽 Turn it on', value: true, cls: 'green' }, { label: 'Not now', value: false, cls: 'ghost' }], row: true });
-      update((d) => { d.bluffGlassesSeen = true; });
+    if (next === 'glasses' && !load().bluffGlassesSeen2) {
+      const ok = await modal(`<h2>🥽 3D glasses mode</h2><p>This needs <b>red-cyan 3D glasses</b> – one <b style="color:#e53935">red</b> lens and one <b style="color:#26c6da">blue/cyan</b> lens, usually cardboard. Wear them with the <b>red lens on your left eye</b>.</p><p class="small">⚠️ <b>Movie-theatre 3D glasses</b> (both lenses clear or grey) <b>won't work</b> – they need a special cinema screen, so no phone or computer screen can show depth with them.</p><p class="small muted">With red-cyan glasses the pile sits at the screen, the near edge of the table comes toward you and your cards float in front. Without them it looks doubled – tap the button again to go back.</p>`, { buttons: [{ label: '🥽 Turn it on', value: true, cls: 'green' }, { label: 'Not now', value: false, cls: 'ghost' }], row: true });
+      update((d) => { d.bluffGlassesSeen2 = true; });
       if (!ok) { update((d) => { d.settings.bluffView = 'flat'; }); view?.setMode?.('flat'); paint(); return; }
     }
     update((d) => { d.settings.bluffView = next; });
