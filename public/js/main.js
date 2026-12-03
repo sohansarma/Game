@@ -2264,8 +2264,8 @@ function applyTable(el, id) {
   if (id === 'bluff') addBluffViewButton(el);
 }
 
-// Bluff's table look: Normal (flat) → 3D (the table leans away) → 3D glasses (red-cyan anaglyph)
-const BLUFF_VIEWS = { flat: ['2D', 'Normal table'], '3d': ['3D', '3D table'], glasses: ['🥽', '3D glasses (red-cyan)'] };
+// Bluff's table look: Normal (flat) ↔ 3D (a real 3D table)
+const BLUFF_VIEWS = { flat: ['2D', 'Normal table'], '3d': ['3D', '3D table'] };
 function addBluffViewButton(el) {
   const hud = $('.hud', el);
   if (!hud || $('#bluff-view', hud)) return;
@@ -2273,7 +2273,7 @@ function addBluffViewButton(el) {
   b.className = 'icon-btn bluff-view-btn';
   b.id = 'bluff-view';
   const paint = () => {
-    const m = BLUFF_VIEWS[load().settings.bluffView] ? load().settings.bluffView : 'flat';
+    const m = load().settings.bluffView === 'glasses' ? '3d' : BLUFF_VIEWS[load().settings.bluffView] ? load().settings.bluffView : 'flat';
     b.textContent = BLUFF_VIEWS[m][0];
     b.setAttribute('aria-label', `Table view: ${BLUFF_VIEWS[m][1]} – tap to change`);
   };
@@ -2281,13 +2281,8 @@ function addBluffViewButton(el) {
   b.onclick = async () => {
     sfx.tap();
     const order = Object.keys(BLUFF_VIEWS);
-    const cur = BLUFF_VIEWS[load().settings.bluffView] ? load().settings.bluffView : 'flat';
+    const cur = load().settings.bluffView === 'glasses' ? '3d' : BLUFF_VIEWS[load().settings.bluffView] ? load().settings.bluffView : 'flat';
     const next = order[(order.indexOf(cur) + 1) % order.length];
-    if (next === 'glasses' && !load().bluffGlassesSeen2) {
-      const ok = await modal(`<h2>🥽 3D glasses mode</h2><p>This needs <b>red-cyan 3D glasses</b> – one <b style="color:#e53935">red</b> lens and one <b style="color:#26c6da">blue/cyan</b> lens, usually cardboard. Wear them with the <b>red lens on your left eye</b>.</p><p class="small">⚠️ <b>Movie-theatre 3D glasses</b> (both lenses clear or grey) <b>won't work</b> – they need a special cinema screen, so no phone or computer screen can show depth with them.</p><p class="small muted">With red-cyan glasses the pile sits at the screen, the near edge of the table comes toward you and your cards float in front. Without them it looks doubled – tap the button again to go back.</p>`, { buttons: [{ label: '🥽 Turn it on', value: true, cls: 'green' }, { label: 'Not now', value: false, cls: 'ghost' }], row: true });
-      update((d) => { d.bluffGlassesSeen2 = true; });
-      if (!ok) { update((d) => { d.settings.bluffView = 'flat'; }); view?.setMode?.('flat'); paint(); return; }
-    }
     update((d) => { d.settings.bluffView = next; });
     view?.setMode?.(next);
     paint();
@@ -2296,7 +2291,7 @@ function addBluffViewButton(el) {
       await view?.load3d?.();
       if (view?.failed3d) { update((d) => { d.settings.bluffView = 'flat'; }); paint(); toast("This device can't show the 3D table – staying on the normal one"); return; }
     }
-    toast(next === 'glasses' ? `🥽 ${BLUFF_VIEWS[next][1]}` : BLUFF_VIEWS[next][1]);
+    toast(BLUFF_VIEWS[next][1]);
   };
   $('#ar-pause', hud)?.after(b);
 }

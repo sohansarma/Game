@@ -13,9 +13,9 @@ import { woodTexture, softShadow } from './table.js';
 import { sfx, haptic } from '../audio.js';
 import { load } from '../storage.js';
 
-/** Table looks: flat (normal), a tilted 3D table, or red-cyan anaglyph for 3D glasses. */
-export const VIEW_MODES = ['flat', '3d', 'glasses'];
-// 3D and glasses views draw the table with WebGL (bluff-3d.js, loaded only when picked)
+/** Table looks: flat (normal) or a real 3D table. */
+export const VIEW_MODES = ['flat', '3d'];
+// the 3D view draws the table with WebGL (bluff-3d.js, loaded only when picked)
 
 const RED = '#c0182b', INK = '#15151d';
 const isRed = (c) => suitOf(c) === 1 || suitOf(c) === 2;
@@ -260,8 +260,7 @@ export default class BluffView {
     this.me = sim.players[t0]?.human ? t0 : humans.find((i) => i >= t0) ?? humans[0];
     this.cover = this.multi;
     this.hidden = false; // pass & play: the last person's cards are turned down once they've acted
-    this.layers = {};
-    this.mode = VIEW_MODES.includes(load().settings?.bluffView) ? load().settings.bluffView : 'flat';
+    this.mode = load().settings?.bluffView === 'glasses' ? '3d' : VIEW_MODES.includes(load().settings?.bluffView) ? load().settings.bluffView : 'flat';
     this.resize();
     if (this.mode !== 'flat') this.load3d();
     if (typeof ResizeObserver !== 'undefined') { this.sizeObs = new ResizeObserver(() => { if (!this.destroyed) this.resize(); }); this.sizeObs.observe(this.canvas); }
@@ -348,14 +347,13 @@ export default class BluffView {
     this.feltImg = feltTexture(256, 256);
     this.feltPat = null;
     this.woodImg = woodTexture('walnut', 512, 512);
-    this.layers = {};
     // the pile keeps its look, re-laid on the new table
     if (this.d?.pile) this.d.pile = this.d.pile.map((k, i) => ({ ...k, ...this.pileSpot(k.c, i) }));
     this.t3?.layout();
     if (this.callEl && !this.callEl.hidden) this.renderCallChip();
   }
 
-  /** Switch the table look (flat / 3d / glasses) on the fly. */
+  /** Switch the table look (flat / 3d) on the fly. */
   setMode(mode) {
     if (!VIEW_MODES.includes(mode)) return;
     this.mode = mode;
@@ -393,20 +391,6 @@ export default class BluffView {
     if (this.isMe(p)) return { x: this.W / 2, y: this.handY, k: 1 };
     if (this.t3 && this.mode !== 'flat') return this.t3.seatOnScreen(p);
     return { ...this.seat(p), k: 1 };
-  }
-
-  /** An offscreen drawing layer at device resolution (cached until the next resize). */
-  layer(name, w = this.W, h = this.H) {
-    let L = this.layers[name];
-    const pw = Math.max(1, Math.round(w * this.dpr)), ph = Math.max(1, Math.round(h * this.dpr));
-    if (!L || L.width !== pw || L.height !== ph) { L = document.createElement('canvas'); L.width = pw; L.height = ph; this.layers[name] = L; }
-    const c = L.getContext('2d');
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.globalCompositeOperation = 'source-over';
-    c.globalAlpha = 1;
-    c.clearRect(0, 0, pw, ph);
-    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    return L;
   }
 
   face(c) {
@@ -886,9 +870,7 @@ export default class BluffView {
   // ---------------------------------------------------------------- drawing
   loop() {
     if (this.destroyed) return;
-    const now = performance.now();
-    // the glasses look composites several layers: 30 fps is plenty and kinder to the battery
-    if (this.mode !== 'glasses' || now - (this.lastDraw || 0) > 30) { this.lastDraw = now; this.draw(now); }
+    this.draw(performance.now());
     this.raf = requestAnimationFrame(this.loop);
   }
 
@@ -913,17 +895,9 @@ export default class BluffView {
   draw(now) {
     const ctx = this.ctx, W = this.W, H = this.H;
     const three = this.t3 && this.mode !== 'flat';
-    if (three) this.t3.render(now, this.mode === 'glasses');
+    if (three) this.t3.render(now);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    if (three && this.mode === 'glasses') {
-      // the hand, bubbles and labels float in front of the stereo table
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      const front = this.layer('front');
-      this.drawFront(front.getContext('2d'), now);
-      this.anaglyph(ctx, front, 10 * this.dpr);
-      return;
-    }
     let sx = 0;
     if (this.shake && now - this.shake < 300 && !this.reduced) sx = Math.sin((now - this.shake) / 18) * 4 * (1 - (now - this.shake) / 300);
     ctx.save();
@@ -960,37 +934,6 @@ export default class BluffView {
     this.drawBubbles(ctx, now);
     this.drawStamps(ctx, now);
     if (this.cover && !this.busy && this.sim.myTurn()) this.drawCover(ctx, now);
-  }
-
-  /** Compose one layer as a red-cyan pair (half-colour). depth > 0 floats in front of the screen. */
-  anaglyph(out, L, depth) {
-    const w = L.width, h = L.height;
-    const make = (name, color, grey) => {
-      const c = (this.layers[name] ||= document.createElement('canvas'));
-      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-      const x = c.getContext('2d');
-      x.setTransform(1, 0, 0, 1, 0, 0);
-      x.globalCompositeOperation = 'source-over';
-      x.clearRect(0, 0, w, h);
-      x.drawImage(L, 0, 0);
-      if (grey) { x.globalCompositeOperation = 'saturation'; x.fillStyle = '#808080'; x.fillRect(0, 0, w, h); }
-      x.globalCompositeOperation = 'multiply'; x.fillStyle = color; x.fillRect(0, 0, w, h);
-      x.globalCompositeOperation = 'destination-in'; x.drawImage(L, 0, 0);
-      x.globalCompositeOperation = 'source-over';
-      return c;
-    };
-    const red = make('aRed', '#ff0000', true), cyan = make('aCyan', '#00ffff', false);
-    const pair = (this.layers.aPair ||= document.createElement('canvas'));
-    if (pair.width !== w || pair.height !== h) { pair.width = w; pair.height = h; }
-    const x = pair.getContext('2d');
-    x.setTransform(1, 0, 0, 1, 0, 0);
-    x.globalCompositeOperation = 'source-over';
-    x.clearRect(0, 0, w, h);
-    x.drawImage(red, depth / 2, 0);
-    x.globalCompositeOperation = 'lighter';
-    x.drawImage(cyan, -depth / 2, 0);
-    x.globalCompositeOperation = 'source-over';
-    out.drawImage(pair, 0, 0);
   }
 
   /** Pass & play: hide the cards until the next person has the phone. */
@@ -1332,5 +1275,5 @@ export const HOW = `<div class="tip">🃏 <b>Tap 1–4 cards</b> and play them <
 <div class="tip">🚨 <b>BLUFF!</b> Tap <b>Call bluff</b> under the pile. Anyone can call it – on their turn or not, even after passing – any time after a play, until the next cards go down on top of it. Only that last play is turned over: a liar picks up the whole pile, but if it was true, the caller does. Whoever was proved right leads next.</div>
 <div class="tip">🏆 Empty your hand and survive any call on that last play, and you're out: 🥇, then 🥈, 🥉… The last player still holding cards loses. <b>League:</b> finish 1st or 2nd to reach a table of sharper bots; 3rd or 4th ends the run. Bonus points for every liar you catch and every lie you get away with.</div>
 <div class="tip">👥 <b>Pass & play:</b> 2–4 people (plus bots if you like) share one phone. A <b>“pass the phone”</b> screen hides the cards between turns, and everyone's BLUFF button stays on screen. Optional house rule: holding all four of a rank, you discard them.</div>
-<div class="tip">🧊 <b>Table view:</b> the button next to ⏸ switches between the normal table, a <b>3D</b> table that leans away from you, and <b>🥽 3D glasses</b> mode for <b>red-cyan</b> glasses (red lens on the left eye – movie-theatre 3D glasses don't work on phone screens).</div>
+<div class="tip">🧊 <b>Table view:</b> the button next to ⏸ switches between the normal table and a <b>3D</b> table – real perspective, with the other players holding up their cards.</div>
 <div class="tip">🌐 <b>Online:</b> create a table, share the 5-letter code, and friends join on their own phones (bots can fill empty seats). The server deals and keeps every hand secret – you only ever see your own cards. The first BLUFF to reach the table counts. Leave, or go quiet on your turn for a while, and a bot takes your seat so the game goes on.</div>`;

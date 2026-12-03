@@ -1,4 +1,4 @@
-// A real 3D Bluff table (WebGL via three.js), used by the "3D" and "3D glasses" table views.
+// A real 3D Bluff table (WebGL via three.js), used by the "3D" table view.
 //
 // The table view (bluff-view.js) still owns the game: its layout, the cards on the
 // pile, who holds how many, and the animations. This module only *shows* that
@@ -7,13 +7,9 @@
 // standing at their seats – seen from your chair. Your hand, the buttons and speech
 // bubbles stay crisp on the 2D layer above, so tapping is unchanged.
 //
-// In "glasses" mode the scene is rendered twice, from your left and right eye, and
-// combined for red-cyan glasses (Dubois method) – every object gets its own depth.
-//
 // Table space (the 2D layout, W×H px) maps to the world with 1 unit = the table's width.
 
 import * as THREE from '../vendor/three.module.min.js';
-import { AnaglyphEffect } from '../vendor/AnaglyphEffect.js';
 
 const CARD_T = 0.0035; // card thickness (world units)
 const ELEV = 52 * Math.PI / 180; // how steeply you look down at the table
@@ -39,7 +35,6 @@ export class Table3D {
     this.renderer.setClearColor(0x000000, 0);
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.02, 20);
-    this.effect = new AnaglyphEffect(this.renderer);
     this.textures = new WeakMap(); // canvas → texture
     this.faceMats = new Map();
     this.sprites = new Map(); // avatar sprites by seat
@@ -103,7 +98,6 @@ export class Table3D {
     const W = v.W, H = v.H, s = this.s;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(W, H, false);
-    this.effect.setSize(W, H);
     this.canvas.style.width = '100%'; this.canvas.style.height = '100%';
     this.camera.aspect = W / H;
     this.camera.updateProjectionMatrix();
@@ -161,8 +155,6 @@ export class Table3D {
     for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
     this.place(hi);
     this.dist = hi;
-    this.camera.focus = this.camera.position.distanceTo(this.target); // the pile sits at screen depth for glasses
-    this.effect.stereo.eyeSep = this.dist * 0.075; // a gentle but clear stereo depth
     // lamp above and slightly in front of the table
     this.lamp.position.set(-0.25, 1.6, 0.55);
     this.lamp.target.position.set(0, 0, 0);
@@ -250,7 +242,7 @@ export class Table3D {
   }
 
   // ---------------------------------------------------------------- every frame
-  render(now, glasses) {
+  render(now) {
     const v = this.view, d = v.d, s = this.s;
     // the pile: a real little stack
     d.pile.forEach((k, i) => {
@@ -302,8 +294,7 @@ export class Table3D {
     }
     this.hideFrom('fly', q);
     // draw
-    if (glasses) this.effect.render(this.scene, this.camera);
-    else this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.camera);
   }
 
   /** Where a flying card starts/ends: on the table (lying flat) or in your hand (facing you). */
