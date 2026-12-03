@@ -697,6 +697,7 @@ button.rv-row { color: inherit; border: 0; text-align: left; font: inherit; curs
 .bluff-clean .mode-label { display: none; }
 .bluff-clean.screen { padding-bottom: max(6px, calc(var(--safe-bottom) - 8px)); }
 .bluff-clean .arcade-controls { margin-bottom: 0; }
+.board-wrap canvas.bluff-3d { pointer-events: none; }
 .bluff-view-btn { font: 800 .95rem system-ui, sans-serif; color: #ffe3a3; }
 .bluff-status { font-weight: 700; color: rgba(255,240,215,0.85); }
 .bluff-hint { flex-basis: 100%; text-align: center; color: rgba(255,240,215,0.75); }

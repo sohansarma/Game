@@ -2291,6 +2291,11 @@ function addBluffViewButton(el) {
     update((d) => { d.settings.bluffView = next; });
     view?.setMode?.(next);
     paint();
+    if (next !== 'flat') {
+      // the 3D table loads on first use; if this device can't draw it, say so and stay flat
+      await view?.load3d?.();
+      if (view?.failed3d) { update((d) => { d.settings.bluffView = 'flat'; }); paint(); toast("This device can't show the 3D table – staying on the normal one"); return; }
+    }
     toast(next === 'glasses' ? `🥽 ${BLUFF_VIEWS[next][1]}` : BLUFF_VIEWS[next][1]);
   };
   $('#ar-pause', hud)?.after(b);
