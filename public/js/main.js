@@ -2259,6 +2259,7 @@ function applyTable(el, id) {
   const on = id === 'chess' || id === 'ludo' || id === 'bluff';
   el.classList.toggle('table-mode', on);
   el.classList.toggle('ludo-clean', id === 'ludo');
+  el.classList.toggle('bluff-clean', id === 'bluff');
   el.style.backgroundImage = on ? tableBackgroundCSS() : '';
 }
 

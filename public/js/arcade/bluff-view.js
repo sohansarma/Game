@@ -199,7 +199,7 @@ function paintBack(w, h) {
   ctx.fillStyle = '#0c2550';
   ctx.beginPath(); ctx.ellipse(w / 2, h / 2, w * 0.24, w * 0.24, 0, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = 'rgba(255,214,120,0.85)'; ctx.stroke();
-  ctx.font = `${Math.round(w * 0.26)}px system-ui, 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif`;
+  ctx.font = `${Math.round(w * 0.26)}px system-ui, 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif`; ctx.fillStyle = '#000'; // solid fill: iPhone Safari paints emoji through the current fill
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText('🐚', w / 2, h / 2 + w * 0.01);
   ctx.restore();
@@ -312,13 +312,22 @@ export default class BluffView {
     this.ch = this.cw * 1.4;
     this.sw = this.cw * 0.5; this.sh = this.ch * 0.5; // small (opponent) cards
     this.R = clamp(Math.min(W, H) * 0.06, 20, 32);
-    this.pileC = { x: W / 2, y: H * 0.42 };
+    // vertical layout: the pile (with its rank tag above and the BLUFF chip below) sits in the
+    // middle of the space between the top player's cards and your hand, so a tall phone
+    // doesn't leave a band of empty felt above your cards
+    const handY = H - this.ch * 0.55 - 6;
+    const topBottom = this.R + 12 + this.R * 2.1 + this.sh * 0.75;
+    const handTop = handY - this.ch * 0.5 - this.ch * 0.2 - 22 - this.ch * 0.23; // label + room for a second row
+    const above = this.ch * 0.95 + 17, below = this.ch * 0.74 + 52;
+    const mid = topBottom + (handTop - topBottom - above - below) / 2 + above;
+    this.pileC = { x: W / 2, y: clamp(mid, H * 0.38, Math.max(H * 0.38, H * 0.56)) };
     const side = Math.max(this.R + 10, W * 0.11);
+    const sideY = this.pileC.y - this.ch * 0.45;
     this.seats = [
-      { x: W / 2, y: H - this.ch * 0.55 - 6, a: -Math.PI / 2 },
-      { x: side, y: H * 0.36, a: 0 },
+      { x: W / 2, y: handY, a: -Math.PI / 2 },
+      { x: side, y: sideY, a: 0 },
       { x: W / 2, y: this.R + 12, a: Math.PI / 2 },
-      { x: W - side, y: H * 0.36, a: Math.PI },
+      { x: W - side, y: sideY, a: Math.PI },
     ];
     this.faces.clear();
     this.backImg = paintBack(Math.round(this.cw * dpr), Math.round(this.ch * dpr));
@@ -491,7 +500,7 @@ export default class BluffView {
       html += '<button class="btn sm ghost" data-pass>✋ Pass</button>';
     }
     const have = t.rank !== null ? t.hands[this.me].filter((c) => rankOf(c) === t.rank).length : 0;
-    html += `<span class="small bluff-hint" data-hint>${t.leading ? 'You lead: claim any rank – the truth is optional 😉' : have ? `You hold ${have} real ${have === 1 ? 'one' : 'ones'}` : `No ${RANK_PLURAL[t.rank]} in your hand…`}</span>`;
+    if (!t.leading) html += `<span class="small bluff-hint" data-hint>${have ? `You hold ${have} real ${have === 1 ? 'one' : 'ones'}` : `No ${RANK_PLURAL[t.rank]} in your hand…`}</span>`;
     html += '</div>';
     this.controls.innerHTML = html;
     for (const b of this.controls.querySelectorAll('[data-rank]')) b.onclick = () => { this.claim = Number(b.dataset.rank); this.claimTouched = true; sfx.tap(); this.renderControls(); };
@@ -856,7 +865,7 @@ export default class BluffView {
     ctx.fillRect(0, 0, W, H);
     const pulse = this.reduced ? 0 : Math.sin(now / 380) * 4;
     const cx = W / 2, cy = Math.max(110, H * 0.27); // high enough to leave room for the BLUFF chip under the pile
-    ctx.font = `${Math.round(clamp(W * 0.16, 44, 72))}px system-ui, 'Apple Color Emoji', sans-serif`;
+    ctx.font = `${Math.round(clamp(W * 0.16, 44, 72))}px system-ui, 'Apple Color Emoji', sans-serif`; ctx.fillStyle = '#000'; // solid fill: iPhone Safari paints emoji through the current fill
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('📱', cx, cy - 70 + pulse);
     ctx.fillStyle = '#ffe3a3';
@@ -937,7 +946,7 @@ export default class BluffView {
     g.addColorStop(0, `hsl(${this.pl(p).hue},70%,72%)`); g.addColorStop(1, `hsl(${this.pl(p).hue},60%,38%)`);
     ctx.beginPath(); ctx.arc(s.x, s.y, R, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
     ctx.lineWidth = 2.5; ctx.strokeStyle = active ? '#ffd65e' : 'rgba(255,240,210,0.7)'; ctx.stroke();
-    ctx.font = `${Math.round(R * 1.15)}px system-ui, 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif`;
+    ctx.font = `${Math.round(R * 1.15)}px system-ui, 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif`; ctx.fillStyle = '#000'; // solid fill: iPhone Safari paints emoji through the current fill
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(this.pl(p).icon, s.x, s.y + R * 0.06);
     // name plate + count
@@ -963,7 +972,7 @@ export default class BluffView {
     // card count badge (a medal once they're out)
     const bx = s.x + R * 0.78, by = s.y - R * 0.78;
     if (d.places[p] && !n) {
-      ctx.font = `${Math.round(R * 0.8)}px system-ui, 'Apple Color Emoji', sans-serif`;
+      ctx.font = `${Math.round(R * 0.8)}px system-ui, 'Apple Color Emoji', sans-serif`; ctx.fillStyle = '#000'; // solid fill: iPhone Safari paints emoji through the current fill
       ctx.fillText(MEDAL[d.places[p]], bx, by + 1);
       if (this.crown?.p === p) this.drawCrown(ctx, s.x, s.y - R - 6, now);
       return;
@@ -986,7 +995,7 @@ export default class BluffView {
     const k = clamp((now - this.crown.t0) / 400, 0, 1);
     ctx.save();
     ctx.globalAlpha = k;
-    ctx.font = `${Math.round(this.R * 1.1)}px system-ui, 'Apple Color Emoji', sans-serif`;
+    ctx.font = `${Math.round(this.R * 1.1)}px system-ui, 'Apple Color Emoji', sans-serif`; ctx.fillStyle = '#000'; // solid fill: iPhone Safari paints emoji through the current fill
     ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
     ctx.fillText('👑', x, y - (1 - k) * 20);
     ctx.restore();
@@ -1022,7 +1031,7 @@ export default class BluffView {
       ctx.fillText('Your lead', W / 2, this.pileC.y - 10);
       ctx.font = `600 ${Math.round(clamp(W * 0.032, 11, 14))}px system-ui, sans-serif`;
       ctx.fillStyle = 'rgba(255,232,170,0.65)';
-      ctx.fillText('pick cards, then claim a rank', W / 2, this.pileC.y + 12);
+      ctx.fillText('pick cards & a rank', W / 2, this.pileC.y + 12);
     }
     // discarded fours
     if (d.quads.length) {
@@ -1084,7 +1093,7 @@ export default class BluffView {
       this.drawCard(ctx, c, x0 + i * gap, y, 0, { faceUp: up, scale, flipX: Math.max(0.02, flipX) });
       if (up && r.rank !== undefined) {
         ctx.save();
-        ctx.font = `${Math.round(this.cw * 0.4)}px system-ui, 'Apple Color Emoji', sans-serif`;
+        ctx.font = `${Math.round(this.cw * 0.4)}px system-ui, 'Apple Color Emoji', sans-serif`; ctx.fillStyle = '#000'; // solid fill: iPhone Safari paints emoji through the current fill
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(bad ? '❌' : '✅', x0 + i * gap + this.cw * 0.32, y + this.ch * 0.38);
         ctx.restore();
