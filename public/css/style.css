@@ -49,6 +49,10 @@ body {
 #app { position: relative; z-index: 1; height: 100%; max-width: 560px; margin: 0 auto; }
 /* iPhone (above all when installed to the Home Screen): 100% can stop short of the real screen; fill the visible viewport */
 @supports (height: 100dvh) { html, body, #app { height: 100dvh; } }
+/* Installed iPhone app: iOS can report a viewport ~a status bar shorter than the screen and paint the page
+   background below it. main.js measures the real screen into --app-h and sets .fit-screen. */
+html.fit-screen, html.fit-screen body, html.fit-screen #app { height: var(--app-h); }
+html.fit-screen #bg { bottom: auto; height: var(--app-h); }
 .screen {
   position: absolute; inset: 0; display: none; flex-direction: column;
   padding: calc(10px + var(--safe-top)) 14px calc(10px + var(--safe-bottom));
@@ -697,6 +701,8 @@ button.rv-row { color: inherit; border: 0; text-align: left; font: inherit; curs
 .bluff-clean .mode-label { display: none; }
 .bluff-clean.screen { padding-bottom: max(6px, calc(var(--safe-bottom) - 8px)); }
 .bluff-clean .arcade-controls { margin-bottom: 0; }
+/* the pause and 2D/3D buttons float over the table's top edge: start the table just below them */
+.bluff-clean .board-wrap { margin-top: 46px; }
 .board-wrap canvas.bluff-3d { pointer-events: none; }
 .bluff-view-btn { font: 800 .95rem system-ui, sans-serif; color: #ffe3a3; }
 .bluff-status { font-weight: 700; color: rgba(255,240,215,0.85); }

@@ -42,6 +42,24 @@ const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() +
 const randSeed = () => (crypto.getRandomValues ? crypto.getRandomValues(new Uint32Array(1))[0] : Math.floor(Math.random() * 2 ** 32)) >>> 0;
 
 // ------------------------------------------------------------------ boot
+/**
+ * Installed iPhone app (Home Screen): iOS can report a viewport about a status bar shorter than the
+ * real screen, leaving a band of page background under the game. Size the app to the screen itself.
+ */
+function fitScreen() {
+  const root = document.documentElement;
+  const standalone = navigator.standalone === true || (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches);
+  if (!standalone || !screen?.height) { root.classList.remove('fit-screen'); return; }
+  const portrait = innerHeight >= innerWidth;
+  const full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+  const gap = full - innerHeight;
+  if (gap > 4 && gap < 160) { root.style.setProperty('--app-h', `${full}px`); root.classList.add('fit-screen'); }
+  else root.classList.remove('fit-screen');
+}
+fitScreen();
+addEventListener('resize', fitScreen);
+addEventListener('orientationchange', () => setTimeout(fitScreen, 300));
+
 async function boot() {
   const s = load();
   applySettings();
