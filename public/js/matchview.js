@@ -4,7 +4,7 @@
 import { SPECIAL } from './engine.js';
 import { sprite, PALETTE } from './creatures.js';
 import { sfx, haptic } from './audio.js';
-import { say, praiseFor } from './voice.js';
+import { say, cheer, praiseFor } from './voice.js';
 
 const ease = {
   outCubic: (t) => 1 - Math.pow(1 - t, 3),
@@ -98,6 +98,12 @@ export class MatchView {
     return new Promise((r) => setTimeout(r, this.ff ? 0 : ms * this.speed));
   }
 
+  /** Remember the best line to say when this move settles (higher prio wins). */
+  callout(text, prio) {
+    if (this.ff) return;
+    if (!this.moveLine || prio >= this.moveLine.prio) this.moveLine = { text, prio };
+  }
+
   /** Jump every running/coming animation to its end (the engine already knows the result). */
   fastForward() {
     this.ff = true;
@@ -108,6 +114,8 @@ export class MatchView {
   async play(steps) {
     this.busy = true;
     this.praised = 0;
+    this.moveLine = null;
+    this.pearlCalled = false;
     this.clearHint();
     const base = this.speed;
     let endAt = 0;
@@ -133,6 +141,14 @@ export class MatchView {
     this.ff = false;
     this.speed = base;
     this.hooks.onUpdate?.(this.viewScore, null);
+    // one spoken callout per move: the most exciting thing that happened, with a little fanfare
+    const line = this.moveLine;
+    this.moveLine = null;
+    if (line && this.game.state === 'playing') {
+      const tier = line.prio >= 7 ? 3.5 : Math.min(6, line.prio);
+      if (line.prio >= 7) say(line.text, { big: true });
+      else if (cheer(line.text, tier)) sfx.fanfare?.(tier);
+    }
     // five moves left: a friendly heads-up, once
     const g = this.game;
     if (g.state === 'playing' && g.movesLeft === 5 && g.cfg.mode !== 'endless' && !this.warnedMoves && (g.cfg.moves || 0) > 8) {
@@ -192,7 +208,7 @@ export class MatchView {
         return;
       }
       case 'transform': {
-        if (step.gems.length >= 2 && !this.ff) { this.toast('Mega combo!', '#FF9EE0', 1.15); say('Mega combo!'); }
+        if (step.gems.length >= 2 && !this.ff) { this.toast('Mega combo!', '#FF9EE0', 1.15); this.callout('Mega combo!', 5); }
         for (const g of step.gems) {
           const sp = this.sprites.get(g.id);
           if (sp) { sp.special = g.special; sp.color = g.color; sp.flash = 1; }
@@ -205,7 +221,7 @@ export class MatchView {
         // the squid ink creeps onto a neighbouring shell
         const sp = this.sprites.get(step.id);
         this.effects.push({ kind: 'inkspread', r: step.r, c: step.c, fr: step.from[0], fc: step.from[1], t0: performance.now(), dur: 520 });
-        if (!this.warnedInk && !this.ff) { this.warnedInk = true; this.toast('The ink is spreading!', '#C9A7FF', 0.95); say('The ink is spreading!'); }
+        if (!this.warnedInk && !this.ff) { this.warnedInk = true; this.toast('The ink is spreading!', '#C9A7FF', 0.95); this.callout('The ink is spreading!', 9); }
         sfx.bad();
         if (sp) await this.tween(sp, { scale: 0.4, alpha: 0 }, 260);
         this.sprites.delete(step.id);
@@ -217,7 +233,7 @@ export class MatchView {
       }
       case 'prebooster': {
         const names = { line: 'Wave Pair!', bomb: 'Bubble Start!', pearl: 'Pearl Start!' };
-        if (!this.ff) { this.toast(names[step.kind] || 'Booster!', '#FFD45E', 1.1); say(names[step.kind] || 'Booster!'); }
+        if (!this.ff) { this.toast(names[step.kind] || 'Booster!', '#FFD45E', 1.1); this.callout(names[step.kind] || 'Booster!', 7); }
         sfx.special();
         for (const g of step.gems) {
           const sp = this.sprites.get(g.id);
@@ -302,7 +318,7 @@ export class MatchView {
       // a new special piece: an expanding ring and a sparkle where it's born
       this.effects.push({ kind: 'make', r: g.r, c: g.c, t0: performance.now(), dur: 520, color: g.color >= 0 ? PALETTE[g.color].base : '#ffffff' });
       this.burst(g.c + 0.5, g.r + 0.5, '#fff7c0', 10);
-      if (g.special === SPECIAL.RAINBOW) { this.toast('Pearl power!', '#FFFFFF', 1); say('Pearl power!'); }
+      if (g.special === SPECIAL.RAINBOW && !this.pearlCalled) { this.pearlCalled = true; this.toast('Pearl power!', '#FFFFFF', 1); this.callout('Pearl power!', 4); }
     }
     for (const h of hits) {
       if (h.kind === 'jelly') this.viewJelly[h.r][h.c] = h.left;
@@ -330,11 +346,13 @@ export class MatchView {
     }
     // praise for chains and very big clears – shown and spoken
     const level = Math.max(cascade, cleared.length >= 15 ? 5 : cleared.length >= 10 ? 4 : 0);
-    const praise = praiseFor(level);
-    if (praise && !this.ff && level > (this.praised || 0)) {
-      this.praised = level; // once per level of praise within one move
-      this.toast(praise[0], praise[1], 0.8 + Math.min(0.3, (level - 3) * 0.1));
-      say(praise[0], { interrupt: true });
+    const tier = Math.min(level, 6);
+    const praise = tier >= 3 && !this.ff && tier > (this.praised || 0) ? praiseFor(tier) : null;
+    if (praise) {
+      this.praised = tier; // once per level of praise within one move
+      this.toast(praise.text, praise.color, 0.8 + Math.min(0.3, (level - 3) * 0.1));
+      // the voice waits for the chain to finish, then calls the best word once
+      this.callout(praise.text, praise.tier);
     }
     this.viewScore += points;
     if (anims.length) await Promise.all(anims);

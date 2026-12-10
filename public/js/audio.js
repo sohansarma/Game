@@ -299,6 +299,17 @@ export const sfx = {
     for (let i = 0; i < Math.min(n + 1, 5); i++) marimba(pent(root, i * 2), 0.5, { vol: 0.2, when: i * 0.07, pan: -0.5 + i * 0.25 });
     noise(0.3, { vol: 0.1, from: 600, to: 3000, q: 1, verb: 0.3 });
   },
+  /** A quick rising flourish under a spoken cheer – bigger chains climb higher and shine more. */
+  fanfare(tier = 3) {
+    if (!ok()) return;
+    const lift = Math.max(0, Math.round(tier) - 3); // 0..3
+    const steps = [0, 2, 4, 7, 9].slice(0, 3 + Math.min(2, lift));
+    steps.forEach((st, i) => marimba(pent(523.25 * (1 + lift * 0.12), st), 0.32, { vol: 0.2, when: i * 0.06 }));
+    const top = steps.length * 0.06;
+    bell(pent(1046.5, 2 + lift), 0.9, { vol: 0.12 + lift * 0.03, ratio: 2.76, index: 2, when: top });
+    if (lift >= 1) noise(0.35, { vol: 0.05 + lift * 0.02, from: 2500, to: 9000, q: 0.8, verb: 0.5, when: top - 0.05 });
+    if (lift >= 2) [523.25, 659.25, 783.99].forEach((f) => tone(f * (lift >= 3 ? 1.5 : 1), 0.9, { type: 'triangle', vol: 0.05, when: top, attack: 0.03, verb: 0.5 }));
+  },
   coin() {
     if (!ok()) return;
     bell(1318.5, 0.35, { vol: 0.14, ratio: 2, index: 1.2 });
