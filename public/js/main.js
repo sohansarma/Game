@@ -1215,11 +1215,32 @@ async function maybeDailyReward() {
   }
 }
 
+/** New achievements slide in as a banner, one after another, with a fanfare and a spoken "Achievement unlocked!". */
+const achQueue = [];
 function announceAchievements() {
-  for (const a of checkAchievements()) {
-    toast(`🏆 ${a.name} unlocked! +${a.reward} 🐚`);
-    sfx.coin();
-  }
+  const fresh = checkAchievements();
+  if (!fresh.length) return;
+  achQueue.push(...fresh);
+  if (achQueue.length === fresh.length) showNextAchievement();
+}
+function showNextAchievement() {
+  const a = achQueue[0];
+  if (!a) return;
+  const el = document.createElement('div');
+  el.className = 'ach-banner';
+  el.setAttribute('role', 'status');
+  el.innerHTML = `<span class="ach-icon">${a.icon}</span><span class="ach-text"><span class="ach-kicker">Achievement unlocked!</span><b>${esc(a.name)}</b><span class="ach-desc">${esc(a.desc)}</span></span><span class="ach-reward">+${a.reward} 🐚</span>`;
+  document.body.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('in'));
+  sfx.star(2); setTimeout(() => sfx.coin(), 250);
+  haptic(25);
+  say(`Achievement unlocked! ${a.name}`, { big: true });
+  const done = () => {
+    el.classList.remove('in');
+    setTimeout(() => { el.remove(); achQueue.shift(); showNextAchievement(); }, 350);
+  };
+  const t = setTimeout(done, 3200);
+  el.onclick = () => { clearTimeout(t); done(); };
 }
 
 // ------------------------------------------------------------------ home
@@ -1585,6 +1606,10 @@ function recordMatchStats(game) {
     d.stats.specials += game.stats.specialsMade;
     d.stats.rainbows += game.stats.rainbowsMade;
     d.stats.bestCascade = Math.max(d.stats.bestCascade, game.stats.maxCascade);
+    d.stats.specialCombos = (d.stats.specialCombos || 0) + (game.stats.combos || 0);
+    d.stats.shellsCleared = (d.stats.shellsCleared || 0) + (game.stats.cleared || 0);
+    d.stats.kelpCut = (d.stats.kelpCut || 0) + (game.stats.kelpCut || 0);
+    if (game.state === 'won' && (game.stats.finaleMoves || 0) >= 10) d.stats.bigFinishes = (d.stats.bigFinishes || 0) + 1;
   });
 }
 
@@ -1679,6 +1704,7 @@ function saveLevelWin(run) {
   const streakGift = streak === 3 ? { hammer: 1 } : streak === 5 ? { hammer: 1, moves: 1 } : streak % 10 === 0 ? { hammer: 1, shuffle: 1, moves: 1 } : null;
   update((d) => {
     d.winStreak = streak;
+    d.stats.bestWinStreak = Math.max(d.stats.bestWinStreak || 0, streak);
     if (streakGift) for (const [k, v] of Object.entries(streakGift)) d.boosters[k] += v;
     d.levels[n] = { stars: Math.max(prevStars, stars), best: Math.max(prev?.best || 0, game.score) };
     d.shells += shells;

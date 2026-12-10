@@ -60,7 +60,7 @@ export class Game {
     this.state = 'playing'; // playing | won | lost
     this.collected = new Array(6).fill(0);
     this.log = []; // action log for replay verification
-    this.stats = { specialsMade: 0, maxCascade: 0, combos: 0, rainbowsMade: 0, bonusMovesEarned: 0 };
+    this.stats = { specialsMade: 0, maxCascade: 0, combos: 0, rainbowsMade: 0, bonusMovesEarned: 0, cleared: 0, kelpCut: 0, finaleMoves: 0 };
 
     const R = this.rows, C = this.cols;
     this.hole = grid(R, C, false);
@@ -699,11 +699,13 @@ export class Game {
       if (!g || protectedIds.has(g.id)) continue;
       if (this.lock[r][c] > 0) {
         this.lock[r][c]--;
+        this.stats.kelpCut++;
         points += POINTS.kelp;
         hits.push({ kind: 'kelp', r, c, left: this.lock[r][c] });
         continue;
       }
       cleared.push({ id: g.id, r, c, color: g.color, special: g.special });
+      this.stats.cleared++;
       if (g.color >= 0) this.collected[g.color]++;
       this.gems[r][c] = null;
       points += POINTS.gem * mult;
@@ -926,6 +928,7 @@ export class Game {
   // Leftover moves turn into line gems that all fire ("Grand Finale").
   finale(steps) {
     const n = Math.min(this.movesLeft, 20);
+    this.stats.finaleMoves = this.movesLeft;
     if (n > 0) {
       const transformed = [];
       for (let i = 0; i < n; i++) {
