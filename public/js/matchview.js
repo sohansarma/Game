@@ -4,6 +4,7 @@
 import { SPECIAL } from './engine.js';
 import { sprite, PALETTE } from './creatures.js';
 import { sfx, haptic } from './audio.js';
+import { say, praiseFor } from './voice.js';
 
 const ease = {
   outCubic: (t) => 1 - Math.pow(1 - t, 3),
@@ -33,6 +34,10 @@ export class MatchView {
     this.viewCrate = game.crate.map((r) => r.slice());
     this.viewScore = game.score;
     this.shake = 0;
+    this.grab = null; // the shell under your finger: { id, dx, dy } (dx/dy in cells, follows the finger)
+    this.top = new Set(); // shells drawn above the rest (the one you're swapping)
+    this.confetti = [];
+    this.warnedMoves = false;
     this.destroyed = false;
     for (const g of game.snapshot()) this.addSprite(g, g.r);
     this.resize(); // re-measure whenever the layout changes (controls rendering, rotation), not just on window resize
@@ -100,6 +105,7 @@ export class MatchView {
   // ---------- step playback ----------
   async play(steps) {
     this.busy = true;
+    this.praised = 0;
     this.clearHint();
     const base = this.speed;
     let endAt = 0;
@@ -123,6 +129,13 @@ export class MatchView {
     this.ff = false;
     this.speed = base;
     this.hooks.onUpdate?.(this.viewScore, null);
+    // five moves left: a friendly heads-up, once
+    const g = this.game;
+    if (g.state === 'playing' && g.movesLeft === 5 && g.cfg.mode !== 'endless' && !this.warnedMoves && (g.cfg.moves || 0) > 8) {
+      this.warnedMoves = true;
+      this.toast('5 moves left!', '#FFB86B', 0.9);
+      say('Five moves left!');
+    }
     this.hooks.onSettled?.();
     this.resetHintTimer();
     if (this.queued) { const [a, b] = this.queued; this.queued = null; this.trySwap(a, b); }
@@ -133,23 +146,36 @@ export class MatchView {
       case 'swap': {
         const ga = this.spriteAt(step.a), gb = this.spriteAt(step.b);
         if (!ga || !gb) return;
+        // the shell you dragged stays on top and lifted while it slides, starting from under your finger
+        this.top = new Set([ga.id]);
+        if (this.lastDrag?.id === ga.id) { ga.x += this.lastDrag.dx; ga.y += this.lastDrag.dy; }
+        this.lastDrag = null;
+        ga.lift = 1;
         sfx.swap();
         await Promise.all([
-          this.tween(ga, { x: step.b[1], y: step.b[0] }, 160),
-          this.tween(gb, { x: step.a[1], y: step.a[0] }, 160),
+          this.tween(ga, { x: step.b[1], y: step.b[0] }, 170),
+          this.tween(gb, { x: step.a[1], y: step.a[0] }, 170),
         ]);
         if (!step.ok) {
           sfx.bad();
           haptic(30);
           await Promise.all([
-            this.tween(ga, { x: step.a[1], y: step.a[0] }, 160),
-            this.tween(gb, { x: step.b[1], y: step.b[0] }, 160),
+            this.tween(ga, { x: step.a[1], y: step.a[0] }, 170, ease.outBack),
+            this.tween(gb, { x: step.b[1], y: step.b[0] }, 170, ease.outBack),
           ]);
+          // a little "no" wobble
+          if (!this.reduced) {
+            const ax = step.a[1], horiz = step.a[0] === step.b[0];
+            for (const d of [0.09, -0.07, 0.04, 0]) await this.tween(ga, horiz ? { x: ax + d } : { y: step.a[0] + d }, 45);
+          }
           this.hooks.onInvalid?.();
         }
+        ga.lift = 0;
+        this.top = new Set();
         return;
       }
       case 'transform': {
+        if (step.gems.length >= 2 && !this.ff) { this.toast('Mega combo!', '#FF9EE0', 1.15); say('Mega combo!'); }
         for (const g of step.gems) {
           const sp = this.sprites.get(g.id);
           if (sp) { sp.special = g.special; sp.color = g.color; sp.flash = 1; }
@@ -182,6 +208,8 @@ export class MatchView {
         return;
       case 'finale': {
         this.toast('Tidal Finale!', '#FFD45E', 1.4);
+        say('Tidal finale!', { big: true });
+        this.celebrate();
         sfx.win();
         for (const g of step.gems) {
           const sp = this.sprites.get(g.id);
@@ -226,6 +254,10 @@ export class MatchView {
     for (const g of upgraded) {
       const sp = this.sprites.get(g.id);
       if (sp) { sp.special = g.special; sp.color = g.color; sp.flash = 1; }
+      // a new special piece: an expanding ring and a sparkle where it's born
+      this.effects.push({ kind: 'make', r: g.r, c: g.c, t0: performance.now(), dur: 520, color: g.color >= 0 ? PALETTE[g.color].base : '#ffffff' });
+      this.burst(g.c + 0.5, g.r + 0.5, '#fff7c0', 10);
+      if (g.special === SPECIAL.RAINBOW) { this.toast('Pearl power!', '#FFFFFF', 1); say('Pearl power!'); }
     }
     for (const h of hits) {
       if (h.kind === 'jelly') this.viewJelly[h.r][h.c] = h.left;
@@ -240,9 +272,14 @@ export class MatchView {
       const label = cascade > 1 ? `+${points}  x${cascade}` : `+${points}`;
       this.popups.push({ x: sx / cleared.length + 0.5, y: sy / cleared.length + 0.5, text: label, t0: performance.now(), color: cascade > 2 ? '#FFD45E' : '#fff' });
     }
-    if (cascade === 3) this.toast('Sweet!', '#7CFFB2', 0.8);
-    else if (cascade === 4) this.toast('Splashing!', '#7FD4FF', 0.9);
-    else if (cascade >= 5) this.toast('Tidal!!', '#FFD45E', 1);
+    // praise for chains and very big clears – shown and spoken
+    const level = Math.max(cascade, cleared.length >= 15 ? 5 : cleared.length >= 10 ? 4 : 0);
+    const praise = praiseFor(level);
+    if (praise && !this.ff && level > (this.praised || 0)) {
+      this.praised = level; // once per level of praise within one move
+      this.toast(praise[0], praise[1], 0.8 + Math.min(0.3, (level - 3) * 0.1));
+      say(praise[0]);
+    }
     this.viewScore += points;
     if (anims.length) await Promise.all(anims);
     else await this.wait(120);
@@ -292,6 +329,15 @@ export class MatchView {
     }
   }
 
+  /** Confetti raining over the board (level won). */
+  celebrate() {
+    if (this.reduced) return;
+    const cols = ['#FFD45E', '#7FD4FF', '#FF9EE0', '#7CFFB2', '#FFFFFF', '#FF8A65'];
+    for (let i = 0; i < 90; i++) {
+      this.confetti.push({ x: Math.random() * this.game.cols, y: -Math.random() * 3, vx: (Math.random() - 0.5) * 1.2, vy: 2 + Math.random() * 3, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 10, w: 0.12 + Math.random() * 0.1, h: 0.06 + Math.random() * 0.05, color: cols[i % cols.length], life: 1 });
+    }
+  }
+
   toast(text, color = '#fff', scale = 1) {
     const now = performance.now();
     const live = this.popups.filter((p) => p.big && now - p.t0 < (p.dur || 1100) * 0.7).length;
@@ -337,6 +383,8 @@ export class MatchView {
       }
       try { cv.setPointerCapture?.(e.pointerId); } catch { /* synthetic or lost pointer */ }
       down = { cell, x: e.clientX, y: e.clientY, moved: false };
+      const gem = this.game.gems[cell[0]]?.[cell[1]];
+      if (!this.busy && this.mode === 'swap' && gem) this.grab = { id: gem.id, dx: 0, dy: 0 };
       this.clearHint();
       this.resetHintTimer();
     };
@@ -344,14 +392,24 @@ export class MatchView {
       if (!down || down.moved || this.mode !== 'swap') return;
       const dx = e.clientX - down.x, dy = e.clientY - down.y;
       const th = this.cell * 0.35;
+      // the shell follows your finger along the direction you're pulling, up to a third of a cell
+      if (this.grab) {
+        const lim = 0.32, horiz = Math.abs(dx) >= Math.abs(dy);
+        this.grab.dx = horiz ? Math.max(-lim, Math.min(lim, dx / this.cell)) : 0;
+        this.grab.dy = horiz ? 0 : Math.max(-lim, Math.min(lim, dy / this.cell));
+      }
       if (Math.abs(dx) < th && Math.abs(dy) < th) return;
       down.moved = true;
       const [r, c] = down.cell;
       const to = Math.abs(dx) > Math.abs(dy) ? [r, c + Math.sign(dx)] : [r + Math.sign(dy), c];
       this.selected = null;
+      if (this.grab) this.lastDrag = { ...this.grab };
+      this.grab = null;
+      haptic(8);
       this.trySwap(down.cell, to);
     };
     const onUp = () => {
+      this.grab = null;
       if (!down) return;
       const d = down;
       down = null;
@@ -378,7 +436,7 @@ export class MatchView {
     cv.addEventListener('pointerdown', onDown);
     cv.addEventListener('pointermove', onMove);
     cv.addEventListener('pointerup', onUp);
-    cv.addEventListener('pointercancel', () => (down = null));
+    cv.addEventListener('pointercancel', () => { down = null; this.grab = null; });
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
     this.unbind = () => {
@@ -455,6 +513,8 @@ export class MatchView {
       p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 9 * dt; p.life -= dt * 1.6;
     }
     this.particles = this.particles.filter((p) => p.life > 0);
+    for (const q of this.confetti) { q.x += q.vx * dt; q.y += q.vy * dt; q.rot += q.vr * dt; q.vx *= 0.99; if (q.y > this.game.rows + 1) q.life = 0; }
+    this.confetti = this.confetti.filter((q) => q.life > 0);
     this.effects = this.effects.filter((e) => now - e.t0 < e.dur);
     this.popups = this.popups.filter((p) => now - p.t0 < (p.dur || 900));
     if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.06);
@@ -516,10 +576,14 @@ export class MatchView {
     ctx.beginPath();
     ctx.rect(0, 0, g.cols * C, g.rows * C);
     ctx.clip();
-    for (const sp of this.sprites.values()) {
-      if (sp.alpha <= 0.01) continue;
+    const drawSprite = (sp, onTop) => {
+      if (sp.alpha <= 0.01) return;
       let scale = sp.scale;
       let yoff = 0;
+      let gx = 0, gy = 0;
+      const grabbed = this.grab && this.grab.id === sp.id;
+      if (grabbed) { gx = this.grab.dx * C; gy = this.grab.dy * C; }
+      if (onTop) scale *= 1.12; // picked up
       if (hintIds && hintIds.has(sp.id)) {
         const t = (now - this.hintT0) / 1000;
         scale *= 1 + 0.08 * Math.sin(t * 8);
@@ -528,7 +592,12 @@ export class MatchView {
       if (sp.special === SPECIAL.RAINBOW && !this.reduced) scale *= 1 + 0.04 * Math.sin(now / 200);
       const img = sprite(sp.color, sp.special, S);
       const size = C * 0.9 * scale;
-      const cx = sp.x * C + C / 2, cy = sp.y * C + C / 2 + yoff;
+      const cx = sp.x * C + C / 2 + gx, cy = sp.y * C + C / 2 + yoff + gy;
+      if (onTop) { // a soft shadow under the lifted shell
+        ctx.globalAlpha = 0.28 * sp.alpha;
+        ctx.fillStyle = '#001022';
+        ctx.beginPath(); ctx.ellipse(cx + C * 0.04, cy + size * 0.42, size * 0.38, size * 0.12, 0, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.globalAlpha = sp.alpha;
       ctx.drawImage(img, cx - size / 2, cy - size / 2, size, size);
       if (sp.flash > 0) {
@@ -538,7 +607,10 @@ export class MatchView {
         ctx.arc(cx, cy, Math.max(0.5, size * 0.45), 0, Math.PI * 2);
         ctx.fill();
       }
-    }
+    };
+    const lifted = (sp) => this.top.has(sp.id) || (this.grab && this.grab.id === sp.id);
+    for (const sp of this.sprites.values()) if (!lifted(sp)) drawSprite(sp, false);
+    for (const sp of this.sprites.values()) if (lifted(sp)) drawSprite(sp, true);
     ctx.globalAlpha = 1;
     ctx.restore();
 
@@ -579,6 +651,14 @@ export class MatchView {
         ctx.font = `${C * 0.8}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#000';
         ctx.save(); ctx.translate(qx, qy); ctx.rotate(k * Math.PI * 2); ctx.fillText('⭐', 0, 0); ctx.restore();
+      } else if (e.kind === 'make') {
+        const rad = C * (0.3 + t * 0.9);
+        ctx.strokeStyle = e.color;
+        ctx.lineWidth = 5 * (1 - t) + 1;
+        ctx.beginPath(); ctx.arc(e.c * C + C / 2, e.r * C + C / 2, rad, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2 * (1 - t);
+        ctx.beginPath(); ctx.arc(e.c * C + C / 2, e.r * C + C / 2, rad * 0.75, 0, Math.PI * 2); ctx.stroke();
       } else if (e.kind === 'rainbow') {
         ctx.strokeStyle = `hsl(${(now / 3) % 360},90%,75%)`;
         ctx.lineWidth = 3;
@@ -622,6 +702,15 @@ export class MatchView {
     }
     ctx.globalAlpha = 1;
 
+    // confetti
+    for (const q of this.confetti) {
+      ctx.save();
+      ctx.translate(q.x * C, q.y * C);
+      ctx.rotate(q.rot);
+      ctx.fillStyle = q.color;
+      ctx.fillRect(-q.w * C / 2, -q.h * C / 2, q.w * C, q.h * C);
+      ctx.restore();
+    }
     // popups
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

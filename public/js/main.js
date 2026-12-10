@@ -15,6 +15,7 @@ import { MatchView } from './matchview.js';
 import { BlocksView } from './blocksview.js';
 import { iconURL, PALETTE, clearSpriteCache } from './creatures.js';
 import { sfx, unlockAudio, configureAudio, haptic, purr } from './audio.js';
+import { configureVoice, say } from './voice.js';
 import { tideNumber, shareText as tideShareText, moveSquare, tideKey, hardSeed, TideSim } from './arcade/tide.js';
 import { SLOTS as POOL_SLOTS, ITEMS as POOL_ITEMS, ITEM as POOL_ITEM, comfortOf, comfortBonus, found as poolFound, newlyFound, drawPool, POLISH, MAX_STARS, itemComfort } from './pool.js';
 import { startCloud, syncNow, cloudAccount, cloudStatus, onCloudChange, signUp, logIn, logOut, recoverAccount, changePassword, deleteAccount, setClaudeSync } from './cloud.js';
@@ -146,6 +147,7 @@ function applySettings() {
   } catch { /* no matchMedia */ }
   const s = load();
   configureAudio(s.settings);
+  configureVoice(s.settings);
   document.body.classList.toggle('reduced-motion', !!s.settings.reducedMotion);
   configureCozy(s.settings);
 }
@@ -1695,6 +1697,7 @@ async function endLevel(run) {
     const s = load();
     const haveMoves = s.boosters.moves > 0;
     const affordable = haveMoves || s.shells >= 50;
+    say('Out of moves!', { big: true, pitch: 1.05 });
     const r = await modal(`<h2>Out of moves!</h2>
       <p class="muted">${prog.every((g) => (g.current || 0) >= (g.target || 1) * 0.8) ? 'So close! Still needed:' : 'Still needed:'}</p>
       <div class="goal-list">${prog.map((g) => goalHtml(g)).join('')}</div>`, {
@@ -1725,6 +1728,7 @@ async function endLevel(run) {
   announceAchievements();
   const next = Math.min(n + 1, MAX_LEVEL);
   const worldEnd = n % 10 === 0;
+  say(stars === 3 ? (worldEnd ? 'World complete! Three stars!' : 'Three stars! Shell-ebration!') : worldEnd ? 'World complete!' : 'Level complete!', { big: true });
   const p = modal(`<h2>${worldEnd ? '👑 World complete!' : 'Level complete!'}</h2>
     <div class="big-stars" role="img" aria-label="${stars} of 3 stars">${[0, 1, 2].map((i) => `<span class="${i < stars ? 'star-on' : 'star-off'}" aria-hidden="true">★</span>`).join('')}</div>
     <div class="big-score">${fmt(game.score)}</div>
@@ -4299,7 +4303,7 @@ function showSettings() {
       <div class="name-settings">${nameFieldHtml(s.name)}<button class="btn sm" id="s-save-name">Save name</button></div>
       ${isKid() ? '<p class="small muted">Players under 13 get a random friendly name – tap 🎲 to pick another.</p>' : ''}
       <h3 style="margin-top:18px">Sound & feel</h3>
-      ${sw('sfx', '🔊 Sound effects')}${sw('music', '🎵 Music')}${sw('haptics', '📳 Vibration')}
+      ${sw('sfx', '🔊 Sound effects')}${sw('voice', '🗣️ Voice callouts')}${sw('music', '🎵 Music')}${sw('haptics', '📳 Vibration')}
       ${sw('reducedMotion', '🧘 Reduced motion', 'Calmer animations, no screen shake')}
       <h3 style="margin-top:18px">🌙 Cozy mode</h3>
       <p class="small muted">A calm night ambience for the whole game: soundscape, warm lamp light, a slow lullaby instead of the day music, and a sleep timer.</p>
