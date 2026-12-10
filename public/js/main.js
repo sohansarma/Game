@@ -24,7 +24,7 @@ import * as api from './api.js';
 import * as live from './liveops.js';
 import { DIVISIONS, PROMOTE, DEMOTE } from './league.js';
 import { ACHIEVEMENTS, checkAchievements } from './achievements.js';
-import { $, $$, esc, fmt, showScreen, currentScreen, modal, closeModal, isModalOpen, toast, starsHtml, setBackground } from './ui.js';
+import { $, $$, esc, fmt, showScreen, currentScreen, modal, closeModal, isModalOpen, toast, starsHtml, setBackground, setThemeColor } from './ui.js';
 
 let view = null; // active MatchView/BlocksView
 let reloadPending = false;
@@ -55,8 +55,12 @@ const randSeed = () => (crypto.getRandomValues ? crypto.getRandomValues(new Uint
  */
 function fitScreen() {
   const root = document.documentElement;
+  // iPhone/iPad only: there the installed app's page stops short of the real screen.
+  // Android already sizes the page to the space between its status and navigation
+  // bars – stretching it to the full screen pushed the bottom buttons off the screen.
+  const ios = navigator.standalone === true || /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const standalone = navigator.standalone === true || (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches);
-  if (!standalone || !screen?.height) { root.classList.remove('fit-screen'); return; }
+  if (!ios || !standalone || !screen?.height) { root.classList.remove('fit-screen'); return; }
   const portrait = innerHeight >= innerWidth;
   const full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
   const gap = full - innerHeight;
@@ -2362,12 +2366,15 @@ async function arcadeMenu(id) {
 }
 
 /** Chess, Ludo & Bluff are played on a real-looking wooden table instead of the arcade frame. */
+const TABLE_THEME = '#24170f';
 function applyTable(el, id) {
   const on = id === 'chess' || id === 'ludo' || id === 'bluff';
   el.classList.toggle('table-mode', on);
   el.classList.toggle('ludo-clean', id === 'ludo');
   el.classList.toggle('bluff-clean', id === 'bluff');
   el.style.backgroundImage = on ? tableBackgroundCSS() : '';
+  // Android tints its status and navigation bars with the theme colour: match the wooden table
+  setThemeColor(on ? TABLE_THEME : undefined);
   if (id === 'bluff') addBluffViewButton(el);
 }
 

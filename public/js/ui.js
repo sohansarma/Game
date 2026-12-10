@@ -17,6 +17,12 @@ let current = null;
 const app = () => $('#app');
 
 /** Show a screen; creates the <section> if needed and renders html into it. */
+const DEFAULT_THEME = '#1565c0';
+/** The colour Android paints its status and navigation bars (and the browser bar) with. */
+export function setThemeColor(c = DEFAULT_THEME) {
+  for (const m of document.querySelectorAll('meta[name="theme-color"]')) if (m.content !== c) m.content = c;
+}
+
 export function showScreen(id, html) {
   let el = $('#screen-' + id);
   if (!el) {
@@ -33,6 +39,8 @@ export function showScreen(id, html) {
   const changed = current !== id;
   if (html !== undefined) el.innerHTML = html;
   for (const s of $$('.screen')) s.classList.toggle('active', s === el);
+  // card and board-game tables are dark wood; everything else uses the app's blue
+  setThemeColor(el.classList.contains('table-mode') ? '#24170f' : undefined);
   current = id;
   if (changed && !document.querySelector('.modal.open')) {
     // move focus into the new screen: back to the control you came from, else its heading
