@@ -31,7 +31,7 @@ const round = (x, to) => Math.max(to, Math.round(x / to) * to);
 function configFor(recipe, t, seed) {
   return {
     mode: 'level', rows: recipe.rows, cols: recipe.cols, colors: recipe.colors,
-    holes: recipe.holes, jelly: recipe.jelly, crates: recipe.crates, seed,
+    holes: recipe.holes, jelly: recipe.jelly, crates: recipe.crates, locks: recipe.locks, seed,
     ...(tideOf(recipe.n) ? { tideEvery: tideOf(recipe.n) } : {}),
     moves: t.moves, stars: [0, 0, 0],
     objectives: recipe.goals.map((g) =>

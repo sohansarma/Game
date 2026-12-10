@@ -32,6 +32,7 @@ export class MatchView {
     this.mode = 'swap'; // or 'hammer'
     this.viewJelly = game.jelly.map((r) => r.slice());
     this.viewCrate = game.crate.map((r) => r.slice());
+    this.viewLock = game.lock.map((r) => r.slice());
     this.viewScore = game.score;
     this.shake = 0;
     this.grab = null; // the shell under your finger: { id, dx, dy } (dx/dy in cells, follows the finger)
@@ -124,6 +125,7 @@ export class MatchView {
     this.resync(this.game.snapshot());
     this.viewJelly = this.game.jelly.map((r) => r.slice());
     this.viewCrate = this.game.crate.map((r) => r.slice());
+    this.viewLock = this.game.lock.map((r) => r.slice());
     this.viewScore = this.game.score;
     this.busy = false;
     this.ff = false;
@@ -172,6 +174,19 @@ export class MatchView {
         }
         ga.lift = 0;
         this.top = new Set();
+        return;
+      }
+      case 'locked': {
+        const sp = this.spriteAt(step.at);
+        sfx.bad();
+        haptic(20);
+        if (sp && !this.reduced) {
+          const [r, c] = step.at, horiz = step.a[0] === step.b[0];
+          const dir = (step.at === step.a ? 1 : -1) * (horiz ? Math.sign(step.b[1] - step.a[1]) : Math.sign(step.b[0] - step.a[0]));
+          for (const d of [0.14, -0.06, 0.04, 0]) await this.tween(sp, horiz ? { x: c + d * dir } : { y: r + d * dir }, 55);
+        }
+        this.lastDrag = null;
+        this.hooks.onInvalid?.();
         return;
       }
       case 'transform': {
@@ -261,7 +276,13 @@ export class MatchView {
     }
     for (const h of hits) {
       if (h.kind === 'jelly') this.viewJelly[h.r][h.c] = h.left;
-      else {
+      else if (h.kind === 'kelp') {
+        this.viewLock[h.r][h.c] = h.left;
+        this.burst(h.c + 0.5, h.r + 0.5, '#4caf50', 10);
+        this.burst(h.c + 0.5, h.r + 0.5, '#a5d6a7', 6);
+        this.effects.push({ kind: 'snip', r: h.r, c: h.c, t0: performance.now(), dur: 420 });
+        sfx.tap();
+      } else {
         this.viewCrate[h.r][h.c] = h.left;
         this.burst(h.c + 0.5, h.r + 0.5, '#c58b4c', 8);
       }
@@ -614,6 +635,10 @@ export class MatchView {
     ctx.globalAlpha = 1;
     ctx.restore();
 
+    // kelp wrapped around held shells
+    for (let r = 0; r < g.rows; r++)
+      for (let c = 0; c < g.cols; c++) if (this.viewLock[r]?.[c] > 0) drawKelp(ctx, c * C, r * C, C, now, this.reduced);
+
     // crates (drawn over empty cells)
     for (let r = 0; r < g.rows; r++)
       for (let c = 0; c < g.cols; c++) {
@@ -651,6 +676,18 @@ export class MatchView {
         ctx.font = `${C * 0.8}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#000';
         ctx.save(); ctx.translate(qx, qy); ctx.rotate(k * Math.PI * 2); ctx.fillText('⭐', 0, 0); ctx.restore();
+      } else if (e.kind === 'snip') {
+        // the kelp springs apart
+        const x0 = e.c * C + C / 2, y0 = e.r * C + C / 2, spread = C * (0.2 + t * 0.6);
+        ctx.strokeStyle = '#3f9a45';
+        ctx.lineWidth = C * 0.09 * (1 - t) + 1;
+        ctx.lineCap = 'round';
+        for (const s2 of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(x0 + s2 * spread * 0.3, y0 - C * 0.35);
+          ctx.quadraticCurveTo(x0 + s2 * spread, y0, x0 + s2 * spread * 0.4, y0 + C * 0.38);
+          ctx.stroke();
+        }
       } else if (e.kind === 'make') {
         const rad = C * (0.3 + t * 0.9);
         ctx.strokeStyle = e.color;
@@ -730,6 +767,41 @@ export class MatchView {
     }
     ctx.globalAlpha = 1;
   }
+}
+
+/** Kelp wrapped around a held shell: two crossing fronds, a knot and a few leaves. */
+function drawKelp(ctx, x, y, C, now, still) {
+  const sway = still ? 0 : Math.sin(now / 700 + x * 0.05) * C * 0.02;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(20,70,25,0.55)';
+  ctx.lineWidth = C * 0.13;
+  const fronds = () => {
+    ctx.beginPath();
+    ctx.moveTo(x + C * 0.12, y + C * 0.18);
+    ctx.bezierCurveTo(x + C * 0.45 + sway, y + C * 0.35, x + C * 0.55 - sway, y + C * 0.6, x + C * 0.88, y + C * 0.84);
+    ctx.moveTo(x + C * 0.88, y + C * 0.16);
+    ctx.bezierCurveTo(x + C * 0.55 + sway, y + C * 0.4, x + C * 0.45 - sway, y + C * 0.62, x + C * 0.12, y + C * 0.86);
+    ctx.stroke();
+  };
+  fronds(); // dark under-stroke
+  ctx.strokeStyle = '#5fb848';
+  ctx.lineWidth = C * 0.075;
+  fronds();
+  ctx.strokeStyle = 'rgba(200,255,170,0.55)';
+  ctx.lineWidth = C * 0.022;
+  fronds(); // highlight
+  // knot in the middle
+  ctx.fillStyle = '#3f8f35';
+  ctx.beginPath(); ctx.ellipse(x + C / 2, y + C / 2, C * 0.11, C * 0.08, 0.6, 0, Math.PI * 2); ctx.fill();
+  // a few leaves
+  ctx.fillStyle = '#76c95a';
+  for (const [lx, ly, a] of [[0.2, 0.22, -0.8], [0.8, 0.2, 0.8], [0.22, 0.8, 0.9], [0.78, 0.82, -0.9]]) {
+    ctx.save(); ctx.translate(x + C * lx + sway, y + C * ly); ctx.rotate(a);
+    ctx.beginPath(); ctx.ellipse(0, 0, C * 0.08, C * 0.035, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
 }
 
 function drawCrate(ctx, x, y, C, hp) {

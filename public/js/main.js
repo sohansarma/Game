@@ -1327,6 +1327,7 @@ function goalHtml(o, big) {
     case 'collect': return `<div class="goal ${o.done ? 'done' : ''}"><img alt="${PALETTE[o.color].name}" src="${iconURL(o.color, 64)}">${o.done ? '✓' : val(o.current || 0, o.count)}</div>`;
     case 'jelly': return `<div class="goal ${o.done ? 'done' : ''}"><span class="gi" aria-label="Algae">🌿</span>${o.done ? '✓' : big ? 'Clean all' : o.left}</div>`;
     case 'crate': return `<div class="goal ${o.done ? 'done' : ''}"><span class="gi" aria-label="Crates">📦</span>${o.done ? '✓' : big ? 'Break all' : o.left}</div>`;
+    case 'kelp': return `<div class="goal ${o.done ? 'done' : ''}"><span class="gi" aria-label="Kelp">🪢</span>${o.done ? '✓' : big ? 'Free all' : o.left}</div>`;
     case 'score': return `<div class="goal ${o.done ? 'done' : ''}"><span class="gi" aria-label="Score">🎯</span>${fmt(o.target)}</div>`;
     default: return '';
   }
@@ -1343,6 +1344,7 @@ function levelTips(n) {
     9: 'Tip: swap two special pieces together for a giant combo!',
     11: 'New goal: <b>break the barnacle crates</b> 📦 by matching next to them or blasting them.',
     16: 'Some crates are tough: they show how many hits they need.',
+    18: 'New goal: <b>free the shells caught in kelp</b> 🪢. A kelp-wrapped shell can\'t be moved – make a match with it (or blast it with a special) to cut it free.',
   };
   return tips[n] ? `<div class="tip">💡 ${tips[n]}</div>` : '';
 }
