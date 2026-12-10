@@ -9,6 +9,8 @@
 //   { type: 'transform', gems }                  – gems turned into specials
 //   { type: 'shuffle', gems }                    – board reshuffled
 //   { type: 'locked', a, b }                     – tried to move a shell held by kelp
+//   { type: 'ink', r, c, id, from }              – the ink cloud spread onto a shell
+//   { type: 'prebooster', kind, gems }           – a pre-game booster placed specials
 // After each step `board` holds a snapshot of all gems so the renderer can
 // always resync to the truth.
 
@@ -22,6 +24,7 @@ export const POINTS = Object.freeze({
   jelly: 100,
   crate: 100,
   kelp: 120,
+  ink: 140,
   makeLine: 120,
   makeBomb: 200,
   makeRainbow: 300,
@@ -37,13 +40,15 @@ export class Game {
    *   rows, cols, colors, moves, seed,
    *   mode: 'level' | 'daily' | 'endless',
    *   objectives: [{type:'score',target} | {type:'collect',color,count} |
-   *                {type:'jelly'} | {type:'crate'} | {type:'kelp'}],
+   *                {type:'jelly'} | {type:'crate'} | {type:'kelp'} | {type:'ink'}],
    *   stars: [s1, s2, s3]            – score thresholds
    *   holes:  [[r,c],...]            – cells that are not part of the board
    *   jelly:  [[r,c,layers],...]
    *   crates: [[r,c,hp],...]
    *   locks:  [[r,c],...]            – kelp: the shell there can't be moved; a match or a
    *                                    special through it cuts the kelp (the shell stays)
+   *   ink:    [[r,c],...]            – ink cloud: blocks like a crate; if no ink is cleared
+   *                                    during a move, it spreads onto a neighbouring shell
    *   bonusMoves: bool               – endless: specials/cascades award moves
    * }
    */
@@ -60,22 +65,26 @@ export class Game {
     this.state = 'playing'; // playing | won | lost
     this.collected = new Array(6).fill(0);
     this.log = []; // action log for replay verification
-    this.stats = { specialsMade: 0, maxCascade: 0, combos: 0, rainbowsMade: 0, bonusMovesEarned: 0, cleared: 0, kelpCut: 0, finaleMoves: 0 };
+    this.stats = { specialsMade: 0, maxCascade: 0, combos: 0, rainbowsMade: 0, bonusMovesEarned: 0, cleared: 0, kelpCut: 0, finaleMoves: 0, inkCleared: 0, inkSpread: 0 };
+    this.preBoosters = [];
 
     const R = this.rows, C = this.cols;
     this.hole = grid(R, C, false);
     this.crate = grid(R, C, 0);
     this.jelly = grid(R, C, 0);
     this.lock = grid(R, C, 0);
+    this.ink = grid(R, C, 0);
     this.gems = grid(R, C, null);
     for (const [r, c] of cfg.holes || []) this.hole[r][c] = true;
     for (const [r, c, hp] of cfg.crates || []) if (!this.hole[r][c]) this.crate[r][c] = hp || 1;
     for (const [r, c, l] of cfg.jelly || []) if (!this.hole[r][c]) this.jelly[r][c] = l || 1;
+    for (const [r, c] of cfg.ink || []) if (!this.hole[r][c] && !this.crate[r][c]) { this.crate[r][c] = 1; this.ink[r][c] = 1; }
     for (const [r, c] of cfg.locks || []) if (!this.hole[r][c] && !this.crate[r][c]) this.lock[r][c] = 1;
 
     this.jellyTotal = this.countJelly();
     this.crateTotal = this.countCrates();
     this.lockTotal = this.countLocks();
+    this.inkTotal = this.countInk();
     this.fillInitial();
   }
 
@@ -112,7 +121,12 @@ export class Game {
   }
   countCrates() {
     let n = 0;
-    for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) n += this.crate[r][c];
+    for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) if (!this.ink[r][c]) n += this.crate[r][c];
+    return n;
+  }
+  countInk() {
+    let n = 0;
+    for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) n += this.ink[r][c];
     return n;
   }
 
@@ -130,7 +144,7 @@ export class Game {
     const out = [];
     for (let r = 0; r < this.rows; r++)
       for (let c = 0; c < this.cols; c++)
-        out.push({ r, c, hole: this.hole[r][c], crate: this.crate[r][c], jelly: this.jelly[r][c], lock: this.lock[r][c] });
+        out.push({ r, c, hole: this.hole[r][c], crate: this.crate[r][c], jelly: this.jelly[r][c], lock: this.lock[r][c], ink: this.ink[r][c] });
     return out;
   }
 
@@ -331,6 +345,8 @@ export class Game {
     g.crate = this.crate.map((r) => r.slice());
     g.jelly = this.jelly.map((r) => r.slice());
     g.lock = this.lock.map((r) => r.slice());
+    g.ink = this.ink.map((r) => r.slice());
+    g.preBoosters = this.preBoosters.slice();
     g.gems = this.gems.map((row) => row.map((x) => (x ? { ...x } : null)));
     g.collected = this.collected.slice();
     g.log = [];
@@ -347,8 +363,9 @@ export class Game {
     const wantJelly = objs.some((o) => o.type === 'jelly');
     const wantCrate = objs.some((o) => o.type === 'crate');
     const wantKelp = objs.some((o) => o.type === 'kelp');
+    const wantInk = objs.some((o) => o.type === 'ink');
     const collectColors = objs.filter((o) => o.type === 'collect' && this.collected[o.color] < o.count).map((o) => o.color);
-    const j0 = this.countJelly(), c0 = this.countCrates(), k0 = this.countLocks();
+    const j0 = this.countJelly(), c0 = this.countCrates(), k0 = this.countLocks(), i0 = this.countInk();
     let best = moves[0], bestVal = -Infinity;
     for (const m of moves) {
       const sim = this.clone();
@@ -360,6 +377,7 @@ export class Game {
       if (wantJelly) v += (j0 - sim.countJelly()) * 6;
       if (wantCrate) v += (c0 - sim.countCrates()) * 6;
       if (wantKelp) v += (k0 - sim.countLocks()) * 6;
+      if (wantInk) v += (i0 - sim.countInk()) * 7;
       for (const col of collectColors) v += Math.min(sim.collected[col] - this.collected[col], 40) * 2;
       // keep specials on board for later unless goals benefit now
       if (v > bestVal) { bestVal = v; best = m; }
@@ -415,8 +433,10 @@ export class Game {
     if (sa === SPECIAL.RAINBOW || sb === SPECIAL.RAINBOW || (sa && sb)) {
       initial = this.comboActivation(b, ga, a, gb, steps);
     }
+    this.inkHit = false;
     this.resolve(steps, initial, [b, a]);
     this.tideSweep(steps);
+    this.spreadInk(steps);
     this.afterMove(steps);
     return { ok: true, steps };
   }
@@ -466,6 +486,71 @@ export class Game {
     this.movesLeft += n;
     this.state = 'playing';
     return true;
+  }
+
+  /**
+   * Ink cloud: if a move cleared no ink, the cloud creeps onto one neighbouring
+   * plain shell (never a special, a held shell or a goal that's already done).
+   */
+  spreadInk(steps) {
+    if (this.state !== 'playing' || this.inkHit) return;
+    if (this.hasNonScoreObjective() && this.objectivesComplete()) return;
+    const plain = [], any = [];
+    const seen = new Set();
+    for (let r = 0; r < this.rows; r++)
+      for (let c = 0; c < this.cols; c++) {
+        if (!this.ink[r][c]) continue;
+        for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const rr = r + dr, cc = c + dc, k = key(rr, cc);
+          if (seen.has(k) || !this.isOpen(rr, cc) || this.lock[rr][cc]) continue;
+          const g = this.gems[rr][cc];
+          if (!g) continue;
+          seen.add(k);
+          (g.special === SPECIAL.NONE ? plain : any).push([rr, cc, r, c]);
+        }
+      }
+    const opts = plain.length ? plain : any;
+    if (!opts.length) return;
+    const [r, c, fr, fc] = opts[this.rng.int(opts.length)];
+    const g = this.gems[r][c];
+    this.gems[r][c] = null;
+    this.crate[r][c] = 1;
+    this.ink[r][c] = 1;
+    this.stats.inkSpread++;
+    steps.push({ type: 'ink', r, c, id: g.id, from: [fr, fc], board: this.snapshot() });
+  }
+
+  /**
+   * Pre-game booster, chosen on the level card before the first move:
+   *   'line'  – two line shells, 'bomb' – one bubble bomb, 'pearl' – one pearl.
+   * Each kind once per level; placed on plain shells chosen by the seeded rng.
+   */
+  preBooster(kind) {
+    const steps = [];
+    const n = { line: 2, bomb: 1, pearl: 1 }[kind];
+    if (!n || this.state !== 'playing' || this.movesMade > 0 || this.preBoosters.includes(kind)) return { ok: false, steps };
+    if (this.log.some((a) => a[0] !== 'p')) return { ok: false, steps };
+    const cand = [];
+    for (let r = 0; r < this.rows; r++)
+      for (let c = 0; c < this.cols; c++) {
+        const g = this.gems[r][c];
+        if (g && g.special === SPECIAL.NONE && !this.lock[r][c]) cand.push([r, c]);
+      }
+    if (cand.length < n) return { ok: false, steps };
+    this.log.push(['p', kind]);
+    this.preBoosters.push(kind);
+    const gems = [];
+    for (let i = 0; i < n; i++) {
+      const j = this.rng.int(cand.length);
+      const [r, c] = cand.splice(j, 1)[0];
+      const g = this.gems[r][c];
+      if (kind === 'line') g.special = this.rng.int(2) ? SPECIAL.LINE_H : SPECIAL.LINE_V;
+      else if (kind === 'bomb') g.special = SPECIAL.BOMB;
+      else { g.special = SPECIAL.RAINBOW; g.color = RAINBOW_COLOR; }
+      gems.push({ id: g.id, r, c, color: g.color, special: g.special });
+    }
+    steps.push({ type: 'prebooster', kind, gems, board: this.snapshot() });
+    return { ok: true, steps };
   }
 
   /** A starfish's target: a goal tile (algae, crate, kelp), else a gem of the most common colour. */
@@ -691,6 +776,14 @@ export class Game {
     for (const [, [r, c]] of toClear) {
       if (this.crate[r][c] > 0) {
         this.crate[r][c]--;
+        if (this.ink[r][c]) {
+          this.ink[r][c] = 0;
+          this.inkHit = true;
+          this.stats.inkCleared++;
+          points += POINTS.ink;
+          hits.push({ kind: 'ink', r, c, left: 0 });
+          continue;
+        }
         points += POINTS.crate;
         hits.push({ kind: 'crate', r, c, left: this.crate[r][c] });
         continue;
@@ -878,6 +971,11 @@ export class Game {
           const left = this.countLocks();
           return { ...o, current: this.lockTotal - left, target: this.lockTotal, left, done: left === 0 };
         }
+        case 'ink': {
+          // ink can grow, so the goal is "none left" rather than a fixed count
+          const left = this.countInk();
+          return { ...o, current: Math.max(0, this.inkTotal - left), target: this.inkTotal, left, done: left === 0 };
+        }
         default: return { ...o, done: true };
       }
     });
@@ -985,6 +1083,10 @@ export function replay(cfg, log, { maxBoosters = Infinity } = {}) {
       case 'x':
         if (++boosters > maxBoosters) return { ok: false, reason: 'too many boosters', game };
         if (!game.shuffleBooster().ok) return { ok: false, reason: 'invalid shuffle', game };
+        break;
+      case 'p':
+        if (++boosters > maxBoosters) return { ok: false, reason: 'too many boosters', game };
+        if (!game.preBooster(a[1]).ok) return { ok: false, reason: 'invalid pre-game booster', game };
         break;
       case 'm':
         if (++boosters > maxBoosters) return { ok: false, reason: 'too many boosters', game };

@@ -112,6 +112,24 @@ function kelpPattern(kind, n) {
   return cells;
 }
 
+/** Ink cloud: a small starting patch that spreads whenever a move clears none of it. */
+function inkPattern(kind, n) {
+  const m = Math.floor(n / 2);
+  switch (kind) {
+    case 'corner': return [[n - 1, 0], [n - 1, 1], [n - 2, 0], [n - 2, 1]];
+    case 'center': return [[m, m], [m - 1, m], [m + 1, m], [m, m - 1], [m, m + 1]];
+    case 'floor': return [[n - 1, m - 1], [n - 1, m], [n - 1, m + 1], [n - 2, m]];
+    case 'twin': return [[n - 1, 1], [n - 2, 1], [n - 1, n - 2], [n - 2, n - 2]];
+    case 'sides': return [[m, 0], [m + 1, 0], [m, n - 1], [m + 1, n - 1]];
+    default: return [];
+  }
+}
+
+/** Ink levels: 24, 31, 38, 45, 52, 59 (never a boss). */
+export function isInkLevel(n) {
+  return n >= 24 && n <= LEVEL_COUNT && n % 7 === 3 && n % 10 !== 0;
+}
+
 /** Tide levels from 12 on (every third level, never a boss): a wave every 4 moves (so it always shows up). */
 export function tideOf(n) {
   if (n < 9 || n % 10 === 0 || n % 3 !== 0) return 0;
@@ -126,7 +144,7 @@ export function levelRecipe(n) {
   const size = n <= 8 ? 8 : 9;
   // 4 colours only for the first three (tutorial) levels – after that, fewer free cascades so choices matter
   const colors = n <= 3 ? 4 : n <= 24 ? 5 : boss || n > 45 ? 6 : 5;
-  const recipe = { n, world, boss, rows: size, cols: size, colors, holes: [], jelly: [], crates: [], locks: [], goals: [] };
+  const recipe = { n, world, boss, rows: size, cols: size, colors, holes: [], jelly: [], crates: [], locks: [], ink: [], goals: [] };
 
   if (n > 8) recipe.holes = HOLE_PATTERNS[n % HOLE_PATTERNS.length](size);
   else if (n === 2) recipe.holes = HOLE_PATTERNS[1](size);
@@ -143,6 +161,7 @@ export function levelRecipe(n) {
   else {
     const options = [['kelp'], ['collect'], ['jelly'], ['crate'], ['jelly', 'collect'], n >= 30 ? ['kelp', 'collect'] : ['crate', 'collect'], ['crate', 'jelly']];
     kinds = boss ? ['crate', 'jelly'] : options[(n * 5 + world) % options.length];
+    if (isInkLevel(n)) kinds = n >= 45 ? ['ink', 'collect'] : ['ink'];
   }
 
   const crateKinds = ['row', 'top', 'ring', 'pillars', 'corners', 'center'];
@@ -191,6 +210,21 @@ export function levelRecipe(n) {
         return true;
       });
       recipe.goals.push({ type: 'kelp' });
+    } else if (k === 'ink') {
+      const shapes = ['corner', 'floor', 'center', 'twin', 'sides'];
+      // skip a shape the holes would swallow; an ink-only level gets a second patch
+      const pick = (i) => {
+        for (let j = 0; j < shapes.length; j++) {
+          const cells = inkPattern(shapes[(i + j) % shapes.length], size).filter(free);
+          if (cells.length >= 4) return cells;
+        }
+        return [];
+      };
+      const i0 = Math.floor((n - 24) / 7);
+      const cells = pick(i0).concat(kinds.length === 1 ? pick(i0 + 2) : []);
+      const seen = new Set();
+      recipe.ink = cells.filter((p) => { const id = p[0] * 64 + p[1]; if (seen.has(id)) return false; seen.add(id); return true; });
+      recipe.goals.push({ type: 'ink' });
     } else if (k === 'collect') {
       const howMany = n <= 5 ? 1 : n < 30 ? 2 : 3;
       const picks = rng.shuffle([...Array(recipe.colors).keys()]).slice(0, Math.min(howMany, colors));
@@ -224,6 +258,7 @@ export function getLevel(n, seed) {
     jelly: recipe.jelly,
     crates: recipe.crates,
     locks: recipe.locks,
+    ink: recipe.ink,
     // Tide levels: every few moves a wave sweeps the bottom row (and fires any specials in it)
     ...(tideOf(n) ? { tideEvery: tideOf(n) } : {}),
     moves: t.moves,
@@ -267,6 +302,7 @@ function remixLevel(n, seed) {
     jelly: base.jelly.map(flip),
     crates: base.crates.map(flip),
     locks: (base.locks || []).map(flip),
+    ink: (base.ink || []).map(flip),
     moves,
     stars,
     objectives,

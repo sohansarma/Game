@@ -28,6 +28,8 @@ export const ACHIEVEMENTS = [
   { id: 'shells_1000', icon: '🐚', name: 'Shell Sweeper', desc: 'Clear 1,000 creatures in Shell Swap', goal: 1000, reward: 30, get: (s) => s.stats.shellsCleared || 0 },
   { id: 'shells_10000', icon: '🌊', name: 'Tidal Force', desc: 'Clear 10,000 creatures in Shell Swap', goal: 10000, reward: 120, get: (s) => s.stats.shellsCleared || 0 },
   { id: 'kelp_50', icon: '🪢', name: 'Kelp Cutter', desc: 'Free 50 shells from kelp', goal: 50, reward: 40, get: (s) => s.stats.kelpCut || 0 },
+  { id: 'ink_50', icon: '🦑', name: 'Ink Buster', desc: 'Clear 50 squid ink clouds', goal: 50, reward: 40, get: (s) => s.stats.inkCleared || 0 },
+  { id: 'pre_10', icon: '🎒', name: 'Well Prepared', desc: 'Start 10 levels with a pre-game booster', goal: 10, reward: 30, get: (s) => s.stats.preBoostersUsed || 0 },
   { id: 'three_10', icon: '🌠', name: 'Triple Star', desc: 'Get 3 stars on 10 levels', goal: 10, reward: 50, get: (s) => Object.values(s.levels || {}).filter((l) => l?.stars >= 3).length },
   { id: 'three_30', icon: '🏅', name: 'Star Struck', desc: 'Get 3 stars on 30 levels', goal: 30, reward: 150, get: (s) => Object.values(s.levels || {}).filter((l) => l?.stars >= 3).length },
   { id: 'finale_10', icon: '🎇', name: 'Grand Finale', desc: 'Win a level with 10 or more moves to spare', goal: 1, reward: 40, get: (s) => s.stats.bigFinishes || 0 },

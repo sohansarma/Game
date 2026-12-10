@@ -27,25 +27,53 @@ export function configureVoice(s) { settings = s; }
 
 export function voiceOn() { return !!synth() && settings.sfx !== false && settings.voice !== false; }
 
+let speakingSince = 0;
+let unlocked = false;
+
 /**
- * Say a short line. `big` lines (wins, achievements) may interrupt; small ones are skipped
- * if something was said in the last ~0.8 s.
+ * iPhone/iPad only let a page speak once speech has been started from a tap.
+ * Our callouts come later (after animations), so on the first tap we start a
+ * silent utterance to unlock speech for the rest of the session.
  */
-export function say(text, { big = false, pitch = 1.25, rate = 1.08 } = {}) {
+export function unlockVoice() {
+  const s = synth();
+  if (!s || unlocked) return;
+  unlocked = true;
+  try {
+    const u = new SpeechSynthesisUtterance(' ');
+    u.volume = 0;
+    s.speak(u);
+  } catch { /* speech not available */ }
+}
+
+/**
+ * Say a short line.
+ * - `big` lines (wins, achievements) and `interrupt` lines (a bigger praise in the same
+ *   chain) cut off whatever is being said, so "Fin-tastic!" replaces "Awesome!" instead
+ *   of being dropped.
+ * - other lines are skipped if something was said in the last ~0.8 s.
+ */
+export function say(text, { big = false, interrupt = false, pitch = 1.25, rate = 1.08 } = {}) {
   if (!voiceOn()) return;
   const s = synth();
   const now = Date.now();
-  if (!big && (now - lastAt < 800 || s.speaking)) return;
+  // some browsers leave `speaking` stuck on after an interrupted line – don't let that mute us forever
+  const busy = s.speaking && now - speakingSince < 3000;
+  if (!big && !interrupt && (now - lastAt < 800 || busy)) return;
   lastAt = now;
   try {
-    if (big) s.cancel();
+    const cut = (big || interrupt) && (s.speaking || s.pending);
+    if (cut) s.cancel();
     const u = new SpeechSynthesisUtterance(text);
     if (voice ||= pickVoice()) u.voice = voice;
     u.lang = voice?.lang || 'en-US';
     u.pitch = pitch;
     u.rate = rate;
     u.volume = 1;
-    s.speak(u);
+    speakingSince = now;
+    // Safari drops a line spoken in the same instant as cancel(); give it a beat
+    if (cut) setTimeout(() => { try { s.speak(u); } catch { /* ignore */ } }, 60);
+    else s.speak(u);
   } catch { /* speech not available right now */ }
 }
 

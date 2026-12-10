@@ -15,7 +15,7 @@ import { MatchView } from './matchview.js';
 import { BlocksView } from './blocksview.js';
 import { iconURL, PALETTE, clearSpriteCache } from './creatures.js';
 import { sfx, unlockAudio, configureAudio, haptic, purr } from './audio.js';
-import { configureVoice, say } from './voice.js';
+import { configureVoice, say, unlockVoice } from './voice.js';
 import { tideNumber, shareText as tideShareText, moveSquare, tideKey, hardSeed, TideSim } from './arcade/tide.js';
 import { SLOTS as POOL_SLOTS, ITEMS as POOL_ITEMS, ITEM as POOL_ITEM, comfortOf, comfortBonus, found as poolFound, newlyFound, drawPool, POLISH, MAX_STARS, itemComfort } from './pool.js';
 import { startCloud, syncNow, cloudAccount, cloudStatus, onCloudChange, signUp, logIn, logOut, recoverAccount, changePassword, deleteAccount, setClaudeSync } from './cloud.js';
@@ -36,8 +36,14 @@ const SHOP = [
   { id: 'hammer', icon: '🔨', name: 'Hammer', desc: 'Smash any one piece or crate. Free action.', price: 40 },
   { id: 'shuffle', icon: '🔀', name: 'Shuffle', desc: 'Mix up the whole board. Free action.', price: 30 },
   { id: 'moves', icon: '➕', name: '+5 Moves', desc: 'Five more moves when you need them.', price: 50 },
+  { id: 'line', icon: '🌊', name: 'Wave Pair', desc: 'Start a level with two Waves already on the board.', price: 60, pre: true },
+  { id: 'bomb', icon: '🫧', name: 'Bubble Start', desc: 'Start a level with a Bubble Bomb on the board.', price: 80, pre: true },
+  { id: 'pearl', icon: '🦪', name: 'Pearl Start', desc: 'Start a level with a Pearl on the board.', price: 120, pre: true },
 ];
-const BOOSTER_ICON = { hammer: '🔨', shuffle: '🔀', moves: '➕' };
+const BOOSTER_ICON = { hammer: '🔨', shuffle: '🔀', moves: '➕', line: '🌊', bomb: '🫧', pearl: '🦪' };
+const PRE_BOOSTERS = SHOP.filter((x) => x.pre);
+const PRE_BOOSTER_FROM = 7; // after the specials have been taught
+let lastPre = []; // the pre-game boosters picked last time (kept for a retry, if you still own them)
 
 const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const randSeed = () => (crypto.getRandomValues ? crypto.getRandomValues(new Uint32Array(1))[0] : Math.floor(Math.random() * 2 ** 32)) >>> 0;
@@ -65,6 +71,7 @@ async function boot() {
   const s = load();
   applySettings();
   window.addEventListener('pointerdown', unlockAudio, { once: false, passive: true });
+  for (const ev of ['click', 'touchend']) window.addEventListener(ev, unlockVoice, { once: true, passive: true });
   window.addEventListener('keydown', unlockAudio, { once: true });
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
@@ -1349,6 +1356,7 @@ function goalHtml(o, big) {
     case 'jelly': return `<div class="goal ${o.done ? 'done' : ''}"><span class="gi" aria-label="Algae">🌿</span>${o.done ? '✓' : big ? 'Clean all' : o.left}</div>`;
     case 'crate': return `<div class="goal ${o.done ? 'done' : ''}"><span class="gi" aria-label="Crates">📦</span>${o.done ? '✓' : big ? 'Break all' : o.left}</div>`;
     case 'kelp': return `<div class="goal ${o.done ? 'done' : ''}"><span class="gi" aria-label="Kelp">🪢</span>${o.done ? '✓' : big ? 'Free all' : o.left}</div>`;
+    case 'ink': return `<div class="goal ${o.done ? 'done' : ''}"><span class="gi" aria-label="Ink">🦑</span>${o.done ? '✓' : big ? 'Clear all' : o.left}</div>`;
     case 'score': return `<div class="goal ${o.done ? 'done' : ''}"><span class="gi" aria-label="Score">🎯</span>${fmt(o.target)}</div>`;
     default: return '';
   }
@@ -1366,6 +1374,7 @@ function levelTips(n) {
     11: 'New goal: <b>break the barnacle crates</b> 📦 by matching next to them or blasting them.',
     16: 'Some crates are tough: they show how many hits they need.',
     18: 'New goal: <b>free the shells caught in kelp</b> 🪢. A kelp-wrapped shell can\'t be moved – make a match with it (or blast it with a special) to cut it free.',
+    24: 'New goal: <b>clear the squid ink</b> 🦑. Match next to it or blast it. Careful – <b>every move that doesn\'t clear any ink, it spreads</b> onto a neighbouring shell!',
   };
   return tips[n] ? `<div class="tip">💡 ${tips[n]}</div>` : '';
 }
@@ -1385,9 +1394,51 @@ async function startLevel(n) {
     <div class="goal-list">${goals.map((g) => goalHtml(g, true)).join('')}</div>
     <p><b>${cfg.moves}</b> moves</p>
     ${levelTips(n)}
-    ${cfg.tideEvery ? `<div class="tip">🌊 <b>Tide level!</b> Every ${cfg.tideEvery} moves a wave sweeps the bottom row – it clears what's there and fires any specials. Set them up low!</div>` : ''}`, { buttons: [{ label: '▶ Play', value: 'play', cls: 'green' }, { label: 'Back', value: 'back', cls: 'ghost' }], row: true });
+    ${cfg.tideEvery ? `<div class="tip">🌊 <b>Tide level!</b> Every ${cfg.tideEvery} moves a wave sweeps the bottom row – it clears what's there and fires any specials. Set them up low!</div>` : ''}
+    ${n >= PRE_BOOSTER_FROM ? preBoosterPicker() : ''}`, {
+    buttons: [{ label: '▶ Play', value: 'play', cls: 'green' }, { label: 'Back', value: 'back', cls: 'ghost' }], row: true,
+    onOpen: (sheet) => wirePreBoosters(sheet),
+  });
   if (res !== 'play') { if (currentScreen() !== 'map') showMap(n); return; }
-  playMatch({ kind: 'level', n, cfg });
+  // pay for the picked boosters: ones you own first, then shells
+  const pre = n >= PRE_BOOSTER_FROM ? pickedPre.filter((k) => { const it = SHOP.find((x) => x.id === k); return load().boosters[k] > 0 || load().shells >= it.price; }) : [];
+  if (pre.length) update((d) => { for (const k of pre) { if (d.boosters[k] > 0) d.boosters[k]--; else d.shells -= SHOP.find((x) => x.id === k).price; } });
+  lastPre = pre;
+  playMatch({ kind: 'level', n, cfg, pre });
+}
+
+// ------------------------------------------------------------------ pre-game boosters
+let pickedPre = [];
+function preBoosterPicker() {
+  const s = load();
+  // keep last time's picks for a retry, but only ones you still own (never spend shells without a tap)
+  pickedPre = lastPre.filter((k) => s.boosters[k] > 0);
+  return `<div class="pre-boosters"><div class="small muted">Start with a booster</div><div class="pre-row">${PRE_BOOSTERS.map((it) => {
+    const have = s.boosters[it.id] || 0;
+    const on = pickedPre.includes(it.id);
+    return `<button class="pre ${on ? 'on' : ''}" data-pre="${it.id}" aria-pressed="${on}" aria-label="${esc(it.name)}: ${esc(it.desc)}">
+      <span class="pi">${it.icon}</span><span class="pn">${esc(it.name)}</span><span class="pc">${have > 0 ? `×${have}` : `🐚 ${it.price}`}</span></button>`;
+  }).join('')}</div><div class="small muted" id="pre-note">${pickedPre.length ? 'Picked boosters go on the board when you press Play.' : 'Tap one to add it.'}</div></div>`;
+}
+function wirePreBoosters(sheet) {
+  for (const b of $$('[data-pre]', sheet)) {
+    b.onclick = () => {
+      const k = b.dataset.pre;
+      const it = SHOP.find((x) => x.id === k);
+      const s = load();
+      if (!pickedPre.includes(k)) {
+        const cost = pickedPre.filter((x) => s.boosters[x] <= 0).reduce((a, x) => a + SHOP.find((y) => y.id === x).price, 0);
+        if (s.boosters[k] <= 0 && s.shells < cost + it.price) { toast('Not enough shells – win levels to earn more!'); sfx.bad?.(); return; }
+        pickedPre.push(k);
+      } else pickedPre = pickedPre.filter((x) => x !== k);
+      sfx.tap();
+      const on = pickedPre.includes(k);
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+      const spend = pickedPre.filter((x) => s.boosters[x] <= 0).reduce((a, x) => a + SHOP.find((y) => y.id === x).price, 0);
+      $('#pre-note', sheet).textContent = !pickedPre.length ? 'Tap one to add it.' : spend ? `Costs 🐚 ${spend} when you press Play.` : 'Picked boosters go on the board when you press Play.';
+    };
+  }
 }
 
 async function startDaily() {
@@ -1524,6 +1575,10 @@ function playMatch(run) {
   });
   refreshHud();
   if (run.n === 1 && !s.levels[1]) setTimeout(() => view?.showHint(true), 800);
+  if (run.pre?.length) {
+    const steps = run.pre.flatMap((k) => game.preBooster(k).steps);
+    if (steps.length) setTimeout(() => { if (view && run.game === game) view.play(steps); }, 450);
+  }
 
   const setBoosterMode = (mode) => {
     view.mode = mode || 'swap';
@@ -1609,6 +1664,8 @@ function recordMatchStats(game) {
     d.stats.specialCombos = (d.stats.specialCombos || 0) + (game.stats.combos || 0);
     d.stats.shellsCleared = (d.stats.shellsCleared || 0) + (game.stats.cleared || 0);
     d.stats.kelpCut = (d.stats.kelpCut || 0) + (game.stats.kelpCut || 0);
+    d.stats.inkCleared = (d.stats.inkCleared || 0) + (game.stats.inkCleared || 0);
+    d.stats.preBoostersUsed = (d.stats.preBoostersUsed || 0) + (game.preBoosters?.length || 0);
     if (game.state === 'won' && (game.stats.finaleMoves || 0) >= 10) d.stats.bigFinishes = (d.stats.bigFinishes || 0) + 1;
   });
 }
@@ -1699,7 +1756,7 @@ function saveLevelWin(run) {
   const prevStars = prev?.stars || 0;
   const shells = prevStars === 0 ? 10 + stars * 5 : Math.max(0, stars - prevStars) * 5;
   let gift = null;
-  if (prevStars === 0 && n % 5 === 0) gift = ['hammer', 'shuffle', 'moves'][(n / 5) % 3];
+  if (prevStars === 0 && n % 5 === 0) gift = n >= PRE_BOOSTER_FROM ? ['hammer', 'line', 'shuffle', 'bomb', 'moves', 'pearl'][(n / 5) % 6] : ['hammer', 'shuffle', 'moves'][(n / 5) % 3];
   const streak = (load().winStreak || 0) + 1;
   const streakGift = streak === 3 ? { hammer: 1 } : streak === 5 ? { hammer: 1, moves: 1 } : streak % 10 === 0 ? { hammer: 1, shuffle: 1, moves: 1 } : null;
   update((d) => {
@@ -4284,6 +4341,8 @@ function howToPlay() {
     <div class="tip">🌊 <b>Tide levels</b> – every few moves a wave sweeps the bottom row and fires any specials in it.</div>
     <div class="tip"><b>Combos</b> – swap two specials together! Wave+Wave = cross, Wave+Bomb = giant cross, Bomb+Bomb = huge blast, Pearl+special = transform them all, Pearl+Pearl = clear the board!</div>
     <div class="tip"><b>Goals</b> – 🎯 reach a score, collect creatures, 🌿 clean algae (match on top of it), 📦 break crates (match next to them). Leftover moves become a <b>Tidal Finale</b> for bonus points.</div>
+    <div class="tip"><b>Blockers</b> – 🪢 <b>Kelp</b> holds a shell in place: match it (or blast it) to cut it free. 🦑 <b>Squid ink</b> blocks a cell like a crate, and <b>spreads to a neighbour after every move that clears none of it</b> – deal with it early!</div>
+    <div class="tip"><b>Pre-game boosters</b> (from level ${PRE_BOOSTER_FROM}) – pick them on the level card before you press Play: 🌊 <b>Wave Pair</b> (two Waves), 🫧 <b>Bubble Start</b> (a Bubble Bomb) or 🦪 <b>Pearl Start</b> (a Pearl). Earn them as gifts or buy them with shells in the Shell Shop.</div>
     <div class="tip"><b>Reef Blocks</b> – drag pieces onto the 8×8 reef. Full rows and columns clear. Keep clearing for combos; one undo per run.</div>
     <div class="tip"><b>Keyboard</b> – arrows move, Enter selects; in Reef Blocks press 1/2/3 to pick a piece.</div>`,
   { buttons: [{ label: 'Got it!', value: true }] });
