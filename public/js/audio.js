@@ -187,6 +187,78 @@ function bubble(base, { vol = 0.35, when = 0, pan } = {}) {
   noise(0.03, { vol: vol * 0.25, when, type: 'highpass', from: 3000, to: 5000, pan, verb: 0 });
 }
 
+/** Synth brass: two detuned saws through a filter that opens and closes – a bright "stab". */
+function brass(freq, dur = 0.4, { vol = 0.12, when = 0, pan, verb = 0.3, bright = 3200 } = {}) {
+  const t = ctx.currentTime + when;
+  const f = ctx.createBiquadFilter();
+  f.type = 'lowpass';
+  f.Q.value = 2;
+  f.frequency.setValueAtTime(300, t);
+  f.frequency.exponentialRampToValueAtTime(bright, t + 0.04);
+  f.frequency.exponentialRampToValueAtTime(600, t + dur);
+  const g = ctx.createGain();
+  env(g, t, 0.012, vol, dur);
+  for (const det of [-9, 9]) {
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.value = freq;
+    o.detune.value = det;
+    o.connect(f);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+  }
+  f.connect(g);
+  route(g, { pan, verb });
+}
+
+/** A chord of brass stabs. */
+function stab(root, intervals, dur, opts = {}) {
+  for (const i of intervals) brass(root * Math.pow(2, i / 12), dur, opts);
+}
+
+/** Drum kit, synthesised. */
+function kick(when = 0, vol = 0.5, low = 42) {
+  tone(160, 0.32, { vol, when, to: low, verb: 0.05, attack: 0.001 });
+  noise(0.02, { vol: vol * 0.3, when, type: 'highpass', from: 2500, to: 2500, verb: 0 });
+}
+function snare(when = 0, vol = 0.22) {
+  noise(0.16, { vol, when, type: 'highpass', from: 1400, to: 1000, verb: 0.25 });
+  tone(210, 0.08, { type: 'triangle', vol: vol * 0.7, when, to: 160, verb: 0.1, attack: 0.001 });
+}
+function cymbal(when = 0, vol = 0.1, dur = 1.3) {
+  noise(dur, { vol, when, type: 'highpass', from: 7000, to: 5000, q: 0.7, verb: 0.5 });
+}
+
+/** A rising whoosh that swells into the moment (dur seconds long). */
+function riser(dur = 0.35, { vol = 0.12, when = 0 } = {}) {
+  const t = ctx.currentTime + when;
+  const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const f = ctx.createBiquadFilter();
+  f.type = 'bandpass';
+  f.Q.value = 1.5;
+  f.frequency.setValueAtTime(400, t);
+  f.frequency.exponentialRampToValueAtTime(7000, t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.95);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.04);
+  src.connect(f); f.connect(g);
+  route(g, { verb: 0.3 });
+  src.start(t); src.stop(t + dur + 0.08);
+}
+
+/** A shower of tiny high bells scattered across the stereo field. */
+function sparkle(n = 8, { when = 0, vol = 0.07, root = 1568, spread = 0.35 } = {}) {
+  for (let i = 0; i < n; i++) {
+    bell(pent(root, Math.floor(Math.random() * 8)), 0.35, { vol, when: when + Math.random() * spread, ratio: 2.01, index: 1.4, pan: Math.random() * 2 - 1, verb: 0.5 });
+  }
+}
+
 const SCALE = [0, 2, 4, 7, 9]; // major pentatonic
 const pent = (root, step) => root * Math.pow(2, (SCALE[((step % 5) + 5) % 5] + 12 * Math.floor(step / 5)) / 12);
 const ok = () => ctx && settings.sfx;
@@ -204,8 +276,8 @@ export const sfx = {
   },
   swap() {
     if (!ok()) return;
-    noise(0.14, { vol: 0.12, from: 500, to: 2200, q: 2.5, verb: 0.1 });
-    tone(520, 0.08, { vol: 0.08, to: 700, verb: 0.05 });
+    noise(0.12, { vol: 0.14, from: 600, to: 3200, q: 2.5, verb: 0.1 });
+    tone(520, 0.07, { vol: 0.09, to: 820, verb: 0.05 });
   },
   bad() {
     if (!ok()) return;
@@ -217,32 +289,53 @@ export const sfx = {
     if (!ok()) return;
     const step = Math.min(cascade - 1, 12);
     const f = pent(523.25, step);
-    marimba(f, 0.45, { vol: 0.24, pan: (Math.random() - 0.5) * 0.6 });
-    bubble(260 + step * 40, { vol: 0.22, when: 0.01, pan: (Math.random() - 0.5) * 0.8 });
-    bubble(340 + step * 50, { vol: 0.16, when: 0.06, pan: (Math.random() - 0.5) * 0.8 });
-    if (cascade >= 3) bell(f * 2, 0.6, { vol: 0.1, when: 0.05 });
+    // a crisp pop on every match…
+    marimba(f, 0.45, { vol: 0.27, pan: (Math.random() - 0.5) * 0.6 });
+    marimba(f * 1.5, 0.3, { vol: 0.12, when: 0.03, pan: (Math.random() - 0.5) * 0.6 });
+    bubble(280 + step * 45, { vol: 0.22, when: 0.01, pan: (Math.random() - 0.5) * 0.8 });
+    bubble(360 + step * 55, { vol: 0.16, when: 0.05, pan: (Math.random() - 0.5) * 0.8 });
+    tone(f * 2, 0.05, { type: 'triangle', vol: 0.06, verb: 0, attack: 0.001 }); // click of the hit
+    // …and the chain builds: a beat, then brass, then cymbals as it keeps going
+    if (cascade >= 2) { kick(0, 0.28 + Math.min(0.15, step * 0.03)); sparkle(2 + step, { vol: 0.05, root: f * 2 }); }
+    if (cascade >= 3) stab(f / 2, [0, 4, 7], 0.28, { vol: 0.06 + Math.min(0.05, step * 0.01), bright: 2600 + step * 300 });
+    if (cascade >= 4) { snare(0.05, 0.16); cymbal(0.02, 0.05 + Math.min(0.06, step * 0.01), 0.7); }
   },
   special() {
     if (!ok()) return;
-    [0, 2, 4].forEach((s, i) => bell(pent(784, s), 0.7, { vol: 0.14, when: i * 0.06, pan: -0.4 + i * 0.4 }));
-    noise(0.35, { vol: 0.06, type: 'highpass', from: 4000, to: 9000, verb: 0.5 });
+    riser(0.18, { vol: 0.15 });
+    kick(0.14, 0.32);
+    [0, 2, 4, 5].forEach((s, i) => bell(pent(784, s), 0.8, { vol: 0.2, when: 0.12 + i * 0.05, pan: -0.5 + i * 0.33 }));
+    stab(523.25, [0, 4, 7, 12], 0.35, { vol: 0.08, when: 0.16, bright: 4200 });
+    sparkle(6, { when: 0.16, vol: 0.06 });
+    noise(0.35, { vol: 0.06, type: 'highpass', from: 4000, to: 9000, verb: 0.5, when: 0.15 });
   },
-  zap() { // Wave: a rushing water sweep across the stereo field
+  zap() { // Wave: a rushing water sweep that whips across the stereo field
     if (!ok()) return;
-    noise(0.45, { vol: 0.22, from: 300, to: 3500, q: 1.2, pan: -0.6, verb: 0.35 });
-    noise(0.45, { vol: 0.18, from: 400, to: 4200, q: 1.2, when: 0.05, pan: 0.6, verb: 0.35 });
-    tone(880, 0.3, { type: 'sawtooth', vol: 0.03, to: 220, verb: 0.2 });
+    kick(0, 0.42, 50);
+    noise(0.5, { vol: 0.36, from: 300, to: 5000, q: 1.2, pan: -0.8, verb: 0.35 });
+    noise(0.5, { vol: 0.3, from: 400, to: 6000, q: 1.2, when: 0.05, pan: 0.8, verb: 0.35 });
+    tone(1600, 0.35, { type: 'sawtooth', vol: 0.07, to: 180, verb: 0.25 });
+    tone(2400, 0.25, { type: 'square', vol: 0.025, to: 400, verb: 0.2, when: 0.02 });
+    sparkle(4, { when: 0.1, vol: 0.05 });
   },
-  boom() { // Bubble Bomb: deep thump + fizz
+  boom() { // Bubble Bomb: a big hit – sub drop, blast, crackle and a fizz of bubbles
     if (!ok()) return;
-    tone(140, 0.45, { vol: 0.5, to: 38, verb: 0.3, attack: 0.002 });
-    noise(0.5, { vol: 0.3, type: 'lowpass', from: 1800, to: 120, verb: 0.4 });
-    for (let i = 0; i < 5; i++) bubble(300 + Math.random() * 500, { vol: 0.12, when: 0.08 + i * 0.05, pan: Math.random() * 2 - 1 });
+    tone(170, 0.6, { vol: 0.6, to: 32, verb: 0.3, attack: 0.001 });
+    tone(55, 0.9, { vol: 0.25, to: 30, verb: 0.2, attack: 0.01 });
+    noise(0.7, { vol: 0.38, type: 'lowpass', from: 2600, to: 90, verb: 0.45 });
+    noise(0.25, { vol: 0.12, type: 'highpass', from: 3000, to: 1500, verb: 0.2, when: 0.02 });
+    cymbal(0.03, 0.08, 1.0);
+    for (let i = 0; i < 9; i++) bubble(300 + Math.random() * 700, { vol: 0.12, when: 0.08 + i * 0.04, pan: Math.random() * 2 - 1 });
   },
-  rainbow() { // Pearl: a sparkling glissando
+  rainbow() { // Pearl: a magic glissando that lands on a big shimmering chord
     if (!ok()) return;
-    for (let i = 0; i < 10; i++) bell(pent(523.25, i), 0.8, { vol: 0.11, when: i * 0.035, pan: -0.8 + i * 0.16 });
-    noise(0.8, { vol: 0.05, type: 'highpass', from: 5000, to: 10000, verb: 0.6 });
+    riser(0.3, { vol: 0.1 });
+    for (let i = 0; i < 14; i++) bell(pent(523.25, i), 0.8, { vol: 0.11, when: i * 0.028, pan: -0.9 + i * 0.13 });
+    const land = 14 * 0.028;
+    kick(land, 0.35);
+    stab(523.25, [0, 4, 7, 12, 16], 0.7, { vol: 0.06, when: land, bright: 5000 });
+    cymbal(land, 0.09, 1.4);
+    sparkle(12, { when: land, vol: 0.06, spread: 0.6 });
   },
   chessMove() { // wooden piece set down
     if (!ok()) return;
@@ -302,30 +395,46 @@ export const sfx = {
   /** A quick rising flourish under a spoken cheer – bigger chains climb higher and shine more. */
   fanfare(tier = 3) {
     if (!ok()) return;
-    const lift = Math.max(0, Math.round(tier) - 3); // 0..3
-    const steps = [0, 2, 4, 7, 9].slice(0, 3 + Math.min(2, lift));
-    steps.forEach((st, i) => marimba(pent(523.25 * (1 + lift * 0.12), st), 0.32, { vol: 0.2, when: i * 0.06 }));
-    const top = steps.length * 0.06;
-    bell(pent(1046.5, 2 + lift), 0.9, { vol: 0.12 + lift * 0.03, ratio: 2.76, index: 2, when: top });
-    if (lift >= 1) noise(0.35, { vol: 0.05 + lift * 0.02, from: 2500, to: 9000, q: 0.8, verb: 0.5, when: top - 0.05 });
-    if (lift >= 2) [523.25, 659.25, 783.99].forEach((f) => tone(f * (lift >= 3 ? 1.5 : 1), 0.9, { type: 'triangle', vol: 0.05, when: top, attack: 0.03, verb: 0.5 }));
+    const lift = Math.max(0, Math.min(3, Math.round(tier) - 3)); // 0..3
+    const root = 392 * Math.pow(2, (lift * 2) / 12); // each step up is a whole tone higher
+    // "ta-ta-TAAA": pickup stabs, then the big chord on a drum hit
+    const pick = lift >= 2 ? [0, 0.09, 0.18] : [0, 0.1];
+    pick.forEach((w, i) => { stab(root, [0, 4, 7], 0.12, { vol: 0.07, when: w, bright: 3000 }); if (lift >= 1) snare(w, 0.1 + i * 0.03); });
+    const hit = pick[pick.length - 1] + 0.12;
+    kick(hit, 0.45);
+    stab(root * (lift >= 2 ? 1.5 : 1.335), [0, 4, 7, 12], 0.55 + lift * 0.2, { vol: 0.08 + lift * 0.015, when: hit, bright: 4000 + lift * 800 });
+    bell(root * 4, 1, { vol: 0.1 + lift * 0.03, ratio: 2.76, index: 2, when: hit });
+    cymbal(hit, 0.06 + lift * 0.03, 0.9 + lift * 0.3);
+    sparkle(6 + lift * 4, { when: hit, vol: 0.05 + lift * 0.01, spread: 0.5 });
+    if (lift >= 3) { riser(0.25, { vol: 0.09 }); kick(hit + 0.28, 0.35); stab(root * 2, [0, 4, 7], 0.5, { vol: 0.07, when: hit + 0.28, bright: 6000 }); }
   },
   coin() {
     if (!ok()) return;
-    bell(1318.5, 0.35, { vol: 0.14, ratio: 2, index: 1.2 });
-    bell(1975.5, 0.5, { vol: 0.14, ratio: 2, index: 1.2, when: 0.08 });
+    bell(1318.5, 0.35, { vol: 0.15, ratio: 2, index: 1.2 });
+    bell(1975.5, 0.55, { vol: 0.15, ratio: 2, index: 1.2, when: 0.07 });
+    sparkle(3, { when: 0.1, vol: 0.04, root: 2093, spread: 0.2 });
   },
-  star(i) {
+  star(i) { // each star lands harder than the last
     if (!ok()) return;
-    bell(pent(784, i * 2), 1.1, { vol: 0.22, ratio: 2.76, index: 2.5 });
+    kick(0, 0.3 + i * 0.08);
+    bell(pent(784, i * 2), 1.2, { vol: 0.24, ratio: 2.76, index: 2.5 });
+    stab(pent(392, i * 2), [0, 4, 7], 0.35 + i * 0.15, { vol: 0.06 + i * 0.01, bright: 3500 + i * 700 });
     bubble(500 + i * 120, { vol: 0.15, when: 0.02 });
+    sparkle(4 + i * 3, { when: 0.03, vol: 0.05 });
+    if (i === 2) cymbal(0, 0.1, 1.6);
   },
-  win() {
+  win() { // victory: a drum roll up into a brass fanfare and a cymbal crash
     if (!ok()) return;
+    for (let i = 0; i < 8; i++) snare(i * 0.045, 0.05 + i * 0.012);
     const mel = [0, 2, 4, 5, 7];
-    mel.forEach((s, i) => marimba(pent(523.25, s), 0.5, { vol: 0.26, when: i * 0.11 }));
-    [261.6, 329.6, 392].forEach((f) => tone(f, 1.4, { type: 'triangle', vol: 0.08, when: 0.55, attack: 0.05, verb: 0.5 }));
-    bell(1046.5, 1.4, { vol: 0.18, when: 0.55 });
+    mel.forEach((s, i) => { marimba(pent(523.25, s), 0.5, { vol: 0.24, when: 0.36 + i * 0.1 }); brass(pent(523.25, s), 0.14, { vol: 0.06, when: 0.36 + i * 0.1 }); });
+    const hit = 0.36 + 5 * 0.1;
+    kick(hit, 0.55);
+    stab(261.6, [0, 4, 7, 12, 16], 1.3, { vol: 0.08, when: hit, bright: 5000 });
+    [261.6, 329.6, 392].forEach((f) => tone(f, 1.6, { type: 'triangle', vol: 0.08, when: hit, attack: 0.05, verb: 0.5 }));
+    bell(1046.5, 1.6, { vol: 0.2, when: hit });
+    cymbal(hit, 0.14, 2);
+    sparkle(16, { when: hit, vol: 0.06, spread: 0.9 });
   },
   lose() {
     if (!ok()) return;
