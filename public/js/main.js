@@ -15,7 +15,7 @@ import { MatchView } from './matchview.js';
 import { BlocksView } from './blocksview.js';
 import { iconURL, PALETTE, clearSpriteCache } from './creatures.js';
 import { sfx, unlockAudio, configureAudio, haptic, purr } from './audio.js';
-import { configureVoice, say } from './voice.js';
+import { configureVoice, say, unlockVoice } from './voice.js';
 import { tideNumber, shareText as tideShareText, moveSquare, tideKey, hardSeed, TideSim } from './arcade/tide.js';
 import { SLOTS as POOL_SLOTS, ITEMS as POOL_ITEMS, ITEM as POOL_ITEM, comfortOf, comfortBonus, found as poolFound, newlyFound, drawPool, POLISH, MAX_STARS, itemComfort } from './pool.js';
 import { startCloud, syncNow, cloudAccount, cloudStatus, onCloudChange, signUp, logIn, logOut, recoverAccount, changePassword, deleteAccount, setClaudeSync } from './cloud.js';
@@ -71,6 +71,7 @@ async function boot() {
   const s = load();
   applySettings();
   window.addEventListener('pointerdown', unlockAudio, { once: false, passive: true });
+  for (const ev of ['click', 'touchend']) window.addEventListener(ev, unlockVoice, { once: true, passive: true });
   window.addEventListener('keydown', unlockAudio, { once: true });
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {

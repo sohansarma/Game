@@ -334,7 +334,7 @@ export class MatchView {
     if (praise && !this.ff && level > (this.praised || 0)) {
       this.praised = level; // once per level of praise within one move
       this.toast(praise[0], praise[1], 0.8 + Math.min(0.3, (level - 3) * 0.1));
-      say(praise[0]);
+      say(praise[0], { interrupt: true });
     }
     this.viewScore += points;
     if (anims.length) await Promise.all(anims);
