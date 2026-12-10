@@ -8,6 +8,7 @@
 //   { type: 'fall',   moves, spawns }            – gravity + refill
 //   { type: 'transform', gems }                  – gems turned into specials
 //   { type: 'shuffle', gems }                    – board reshuffled
+//   { type: 'locked', a, b }                     – tried to move a shell held by kelp
 // After each step `board` holds a snapshot of all gems so the renderer can
 // always resync to the truth.
 
@@ -20,6 +21,7 @@ export const POINTS = Object.freeze({
   gem: 60,
   jelly: 100,
   crate: 100,
+  kelp: 120,
   makeLine: 120,
   makeBomb: 200,
   makeRainbow: 300,
@@ -35,11 +37,13 @@ export class Game {
    *   rows, cols, colors, moves, seed,
    *   mode: 'level' | 'daily' | 'endless',
    *   objectives: [{type:'score',target} | {type:'collect',color,count} |
-   *                {type:'jelly'} | {type:'crate'}],
+   *                {type:'jelly'} | {type:'crate'} | {type:'kelp'}],
    *   stars: [s1, s2, s3]            – score thresholds
    *   holes:  [[r,c],...]            – cells that are not part of the board
    *   jelly:  [[r,c,layers],...]
    *   crates: [[r,c,hp],...]
+   *   locks:  [[r,c],...]            – kelp: the shell there can't be moved; a match or a
+   *                                    special through it cuts the kelp (the shell stays)
    *   bonusMoves: bool               – endless: specials/cascades award moves
    * }
    */
@@ -56,19 +60,22 @@ export class Game {
     this.state = 'playing'; // playing | won | lost
     this.collected = new Array(6).fill(0);
     this.log = []; // action log for replay verification
-    this.stats = { specialsMade: 0, maxCascade: 0, combos: 0, rainbowsMade: 0, bonusMovesEarned: 0 };
+    this.stats = { specialsMade: 0, maxCascade: 0, combos: 0, rainbowsMade: 0, bonusMovesEarned: 0, cleared: 0, kelpCut: 0, finaleMoves: 0 };
 
     const R = this.rows, C = this.cols;
     this.hole = grid(R, C, false);
     this.crate = grid(R, C, 0);
     this.jelly = grid(R, C, 0);
+    this.lock = grid(R, C, 0);
     this.gems = grid(R, C, null);
     for (const [r, c] of cfg.holes || []) this.hole[r][c] = true;
     for (const [r, c, hp] of cfg.crates || []) if (!this.hole[r][c]) this.crate[r][c] = hp || 1;
     for (const [r, c, l] of cfg.jelly || []) if (!this.hole[r][c]) this.jelly[r][c] = l || 1;
+    for (const [r, c] of cfg.locks || []) if (!this.hole[r][c] && !this.crate[r][c]) this.lock[r][c] = 1;
 
     this.jellyTotal = this.countJelly();
     this.crateTotal = this.countCrates();
+    this.lockTotal = this.countLocks();
     this.fillInitial();
   }
 
@@ -94,6 +101,15 @@ export class Game {
     for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) n += this.jelly[r][c];
     return n;
   }
+  countLocks() {
+    let n = 0;
+    for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) n += this.lock[r][c];
+    return n;
+  }
+  /** Can a shell move through / out of this cell? (kelp holds its shell in place) */
+  flows(r, c) {
+    return this.isOpen(r, c) && !this.lock[r][c];
+  }
   countCrates() {
     let n = 0;
     for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) n += this.crate[r][c];
@@ -114,7 +130,7 @@ export class Game {
     const out = [];
     for (let r = 0; r < this.rows; r++)
       for (let c = 0; c < this.cols; c++)
-        out.push({ r, c, hole: this.hole[r][c], crate: this.crate[r][c], jelly: this.jelly[r][c] });
+        out.push({ r, c, hole: this.hole[r][c], crate: this.crate[r][c], jelly: this.jelly[r][c], lock: this.lock[r][c] });
     return out;
   }
 
@@ -227,7 +243,7 @@ export class Game {
     if (special === SPECIAL.NONE) return null;
 
     const cells = [...group.cells.values()];
-    const usable = ([r, c]) => this.gems[r][c] && this.gems[r][c].special === SPECIAL.NONE;
+    const usable = ([r, c]) => this.gems[r][c] && this.gems[r][c].special === SPECIAL.NONE && !this.lock[r][c];
     let at = null;
     for (const p of preferred || []) {
       if (p && group.cells.has(key(p[0], p[1])) && usable(p)) { at = p; break; }
@@ -266,6 +282,7 @@ export class Game {
   isSwapProductive(a, b) {
     const ga = this.gem(a[0], a[1]), gb = this.gem(b[0], b[1]);
     if (!ga || !gb) return false;
+    if (this.lock[a[0]][a[1]] || this.lock[b[0]][b[1]]) return false;
     if (ga.special === SPECIAL.RAINBOW || gb.special === SPECIAL.RAINBOW) return true;
     if (ga.special !== SPECIAL.NONE && gb.special !== SPECIAL.NONE) return true;
     this.gems[a[0]][a[1]] = gb;
@@ -313,6 +330,7 @@ export class Game {
     g.rng = Object.assign(Object.create(Object.getPrototypeOf(this.rng)), this.rng);
     g.crate = this.crate.map((r) => r.slice());
     g.jelly = this.jelly.map((r) => r.slice());
+    g.lock = this.lock.map((r) => r.slice());
     g.gems = this.gems.map((row) => row.map((x) => (x ? { ...x } : null)));
     g.collected = this.collected.slice();
     g.log = [];
@@ -328,8 +346,9 @@ export class Game {
     const objs = this.cfg.objectives || [];
     const wantJelly = objs.some((o) => o.type === 'jelly');
     const wantCrate = objs.some((o) => o.type === 'crate');
+    const wantKelp = objs.some((o) => o.type === 'kelp');
     const collectColors = objs.filter((o) => o.type === 'collect' && this.collected[o.color] < o.count).map((o) => o.color);
-    const j0 = this.countJelly(), c0 = this.countCrates();
+    const j0 = this.countJelly(), c0 = this.countCrates(), k0 = this.countLocks();
     let best = moves[0], bestVal = -Infinity;
     for (const m of moves) {
       const sim = this.clone();
@@ -340,6 +359,7 @@ export class Game {
       let v = (sim.score - before) / 200;
       if (wantJelly) v += (j0 - sim.countJelly()) * 6;
       if (wantCrate) v += (c0 - sim.countCrates()) * 6;
+      if (wantKelp) v += (k0 - sim.countLocks()) * 6;
       for (const col of collectColors) v += Math.min(sim.collected[col] - this.collected[col], 40) * 2;
       // keep specials on board for later unless goals benefit now
       if (v > bestVal) { bestVal = v; best = m; }
@@ -372,6 +392,10 @@ export class Game {
     if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) !== 1) return { ok: false, steps };
     const ga = this.gem(a[0], a[1]), gb = this.gem(b[0], b[1]);
     if (!ga || !gb) return { ok: false, steps };
+    if (this.lock[a[0]][a[1]] || this.lock[b[0]][b[1]]) {
+      steps.push({ type: 'locked', a, b, at: this.lock[a[0]][a[1]] ? a : b });
+      return { ok: false, steps };
+    }
 
     if (!this.isSwapProductive(a, b)) {
       steps.push({ type: 'swap', a, b, ok: false });
@@ -444,7 +468,7 @@ export class Game {
     return true;
   }
 
-  /** A starfish's target: a goal tile (algae, crate), else a gem of the most common colour. */
+  /** A starfish's target: a goal tile (algae, crate, kelp), else a gem of the most common colour. */
   starTarget(fromR, fromC, avoid) {
     let best = null, bestScore = -1;
     for (let r = 0; r < this.rows; r++)
@@ -452,6 +476,7 @@ export class Game {
         if (!this.isCell(r, c) || avoid.has(key(r, c)) || (r === fromR && c === fromC)) continue;
         let sc = 0;
         if (this.crate[r][c] > 0) sc = 30 + this.crate[r][c];
+        else if (this.lock[r][c] > 0) sc = 25;
         else if (this.jelly[r][c] > 0) sc = 20 + this.jelly[r][c];
         if (sc > bestScore || (sc === bestScore && sc > 0 && this.rng.int(2))) { bestScore = sc; best = [r, c]; }
       }
@@ -608,7 +633,7 @@ export class Game {
     const fired = new Set();
     const trigger = (r, c) => {
       const g = this.gems[r][c];
-      if (!g || g.special === SPECIAL.NONE || spent.has(g.id) || fired.has(g.id) || protectedIds.has(g.id)) return;
+      if (!g || g.special === SPECIAL.NONE || spent.has(g.id) || fired.has(g.id) || protectedIds.has(g.id) || this.lock[r][c]) return;
       fired.add(g.id);
       const add = (rr, cc) => {
         if (!this.isCell(rr, cc)) return;
@@ -672,7 +697,15 @@ export class Game {
       }
       const g = this.gems[r][c];
       if (!g || protectedIds.has(g.id)) continue;
+      if (this.lock[r][c] > 0) {
+        this.lock[r][c]--;
+        this.stats.kelpCut++;
+        points += POINTS.kelp;
+        hits.push({ kind: 'kelp', r, c, left: this.lock[r][c] });
+        continue;
+      }
       cleared.push({ id: g.id, r, c, color: g.color, special: g.special });
+      this.stats.cleared++;
       if (g.color >= 0) this.collected[g.color]++;
       this.gems[r][c] = null;
       points += POINTS.gem * mult;
@@ -721,7 +754,7 @@ export class Game {
     };
     // a segment's top is fed from the sky if nothing above it is a crate
     const skyFed = (top, c) => {
-      for (let rr = top - 1; rr >= 0; rr--) if (this.isCell(rr, c) && !this.isOpen(rr, c)) return false;
+      for (let rr = top - 1; rr >= 0; rr--) if (this.isCell(rr, c) && !this.flows(rr, c)) return false;
       return true;
     };
     for (let guard = 0; guard < 400; guard++) {
@@ -729,10 +762,10 @@ export class Game {
       for (let c = 0; c < this.cols; c++) {
         let r = this.rows - 1;
         while (r >= 0) {
-          while (r >= 0 && !this.isOpen(r, c)) r--;
+          while (r >= 0 && !this.flows(r, c)) r--;
           if (r < 0) break;
           const bottom = r;
-          while (r >= 0 && this.isOpen(r, c)) r--;
+          while (r >= 0 && this.flows(r, c)) r--;
           const top = r + 1;
           let write = bottom;
           for (let rr = bottom; rr >= top; rr--) {
@@ -758,13 +791,13 @@ export class Game {
       let slid = false;
       for (let r = this.rows - 1; r > 0 && !slid; r--) {
         for (let c = 0; c < this.cols && !slid; c++) {
-          if (!this.isOpen(r, c) || this.gems[r][c]) continue;
+          if (!this.flows(r, c) || this.gems[r][c]) continue;
           for (const dc of [-1, 1]) {
             const sc = c + dc;
             const g = this.gems[r - 1]?.[sc];
-            if (!g || !this.isOpen(r - 1, sc)) continue;
+            if (!g || !this.flows(r - 1, sc)) continue;
             // only a gem that can't drop straight down slides sideways
-            if (this.isOpen(r, sc) && !this.gems[r][sc]) continue;
+            if (this.flows(r, sc) && !this.gems[r][sc]) continue;
             moveGem(g, r - 1, sc, r, c);
             slid = true;
             break;
@@ -803,7 +836,7 @@ export class Game {
     for (let r = 0; r < this.rows; r++)
       for (let c = 0; c < this.cols; c++) {
         const g = this.gems[r][c];
-        if (g) { cells.push([r, c]); pool.push(g); }
+        if (g && !this.lock[r][c]) { cells.push([r, c]); pool.push(g); }
       }
     for (let attempt = 0; attempt < 100; attempt++) {
       this.rng.shuffle(pool);
@@ -840,6 +873,10 @@ export class Game {
         case 'crate': {
           const left = this.countCrates();
           return { ...o, current: this.crateTotal - left, target: this.crateTotal, left, done: left === 0 };
+        }
+        case 'kelp': {
+          const left = this.countLocks();
+          return { ...o, current: this.lockTotal - left, target: this.lockTotal, left, done: left === 0 };
         }
         default: return { ...o, done: true };
       }
@@ -891,6 +928,7 @@ export class Game {
   // Leftover moves turn into line gems that all fire ("Grand Finale").
   finale(steps) {
     const n = Math.min(this.movesLeft, 20);
+    this.stats.finaleMoves = this.movesLeft;
     if (n > 0) {
       const transformed = [];
       for (let i = 0; i < n; i++) {

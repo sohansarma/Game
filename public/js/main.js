@@ -15,6 +15,7 @@ import { MatchView } from './matchview.js';
 import { BlocksView } from './blocksview.js';
 import { iconURL, PALETTE, clearSpriteCache } from './creatures.js';
 import { sfx, unlockAudio, configureAudio, haptic, purr } from './audio.js';
+import { configureVoice, say } from './voice.js';
 import { tideNumber, shareText as tideShareText, moveSquare, tideKey, hardSeed, TideSim } from './arcade/tide.js';
 import { SLOTS as POOL_SLOTS, ITEMS as POOL_ITEMS, ITEM as POOL_ITEM, comfortOf, comfortBonus, found as poolFound, newlyFound, drawPool, POLISH, MAX_STARS, itemComfort } from './pool.js';
 import { startCloud, syncNow, cloudAccount, cloudStatus, onCloudChange, signUp, logIn, logOut, recoverAccount, changePassword, deleteAccount, setClaudeSync } from './cloud.js';
@@ -42,6 +43,24 @@ const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() +
 const randSeed = () => (crypto.getRandomValues ? crypto.getRandomValues(new Uint32Array(1))[0] : Math.floor(Math.random() * 2 ** 32)) >>> 0;
 
 // ------------------------------------------------------------------ boot
+/**
+ * Installed iPhone app (Home Screen): iOS can report a viewport about a status bar shorter than the
+ * real screen, leaving a band of page background under the game. Size the app to the screen itself.
+ */
+function fitScreen() {
+  const root = document.documentElement;
+  const standalone = navigator.standalone === true || (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches);
+  if (!standalone || !screen?.height) { root.classList.remove('fit-screen'); return; }
+  const portrait = innerHeight >= innerWidth;
+  const full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+  const gap = full - innerHeight;
+  if (gap > 4 && gap < 160) { root.style.setProperty('--app-h', `${full}px`); root.classList.add('fit-screen'); }
+  else root.classList.remove('fit-screen');
+}
+fitScreen();
+addEventListener('resize', fitScreen);
+addEventListener('orientationchange', () => setTimeout(fitScreen, 300));
+
 async function boot() {
   const s = load();
   applySettings();
@@ -128,6 +147,7 @@ function applySettings() {
   } catch { /* no matchMedia */ }
   const s = load();
   configureAudio(s.settings);
+  configureVoice(s.settings);
   document.body.classList.toggle('reduced-motion', !!s.settings.reducedMotion);
   configureCozy(s.settings);
 }
@@ -1195,11 +1215,32 @@ async function maybeDailyReward() {
   }
 }
 
+/** New achievements slide in as a banner, one after another, with a fanfare and a spoken "Achievement unlocked!". */
+const achQueue = [];
 function announceAchievements() {
-  for (const a of checkAchievements()) {
-    toast(`🏆 ${a.name} unlocked! +${a.reward} 🐚`);
-    sfx.coin();
-  }
+  const fresh = checkAchievements();
+  if (!fresh.length) return;
+  achQueue.push(...fresh);
+  if (achQueue.length === fresh.length) showNextAchievement();
+}
+function showNextAchievement() {
+  const a = achQueue[0];
+  if (!a) return;
+  const el = document.createElement('div');
+  el.className = 'ach-banner';
+  el.setAttribute('role', 'status');
+  el.innerHTML = `<span class="ach-icon">${a.icon}</span><span class="ach-text"><span class="ach-kicker">Achievement unlocked!</span><b>${esc(a.name)}</b><span class="ach-desc">${esc(a.desc)}</span></span><span class="ach-reward">+${a.reward} 🐚</span>`;
+  document.body.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('in'));
+  sfx.star(2); setTimeout(() => sfx.coin(), 250);
+  haptic(25);
+  say(`Achievement unlocked! ${a.name}`, { big: true });
+  const done = () => {
+    el.classList.remove('in');
+    setTimeout(() => { el.remove(); achQueue.shift(); showNextAchievement(); }, 350);
+  };
+  const t = setTimeout(done, 3200);
+  el.onclick = () => { clearTimeout(t); done(); };
 }
 
 // ------------------------------------------------------------------ home
@@ -1307,6 +1348,7 @@ function goalHtml(o, big) {
     case 'collect': return `<div class="goal ${o.done ? 'done' : ''}"><img alt="${PALETTE[o.color].name}" src="${iconURL(o.color, 64)}">${o.done ? '✓' : val(o.current || 0, o.count)}</div>`;
     case 'jelly': return `<div class="goal ${o.done ? 'done' : ''}"><span class="gi" aria-label="Algae">🌿</span>${o.done ? '✓' : big ? 'Clean all' : o.left}</div>`;
     case 'crate': return `<div class="goal ${o.done ? 'done' : ''}"><span class="gi" aria-label="Crates">📦</span>${o.done ? '✓' : big ? 'Break all' : o.left}</div>`;
+    case 'kelp': return `<div class="goal ${o.done ? 'done' : ''}"><span class="gi" aria-label="Kelp">🪢</span>${o.done ? '✓' : big ? 'Free all' : o.left}</div>`;
     case 'score': return `<div class="goal ${o.done ? 'done' : ''}"><span class="gi" aria-label="Score">🎯</span>${fmt(o.target)}</div>`;
     default: return '';
   }
@@ -1323,6 +1365,7 @@ function levelTips(n) {
     9: 'Tip: swap two special pieces together for a giant combo!',
     11: 'New goal: <b>break the barnacle crates</b> 📦 by matching next to them or blasting them.',
     16: 'Some crates are tough: they show how many hits they need.',
+    18: 'New goal: <b>free the shells caught in kelp</b> 🪢. A kelp-wrapped shell can\'t be moved – make a match with it (or blast it with a special) to cut it free.',
   };
   return tips[n] ? `<div class="tip">💡 ${tips[n]}</div>` : '';
 }
@@ -1563,6 +1606,10 @@ function recordMatchStats(game) {
     d.stats.specials += game.stats.specialsMade;
     d.stats.rainbows += game.stats.rainbowsMade;
     d.stats.bestCascade = Math.max(d.stats.bestCascade, game.stats.maxCascade);
+    d.stats.specialCombos = (d.stats.specialCombos || 0) + (game.stats.combos || 0);
+    d.stats.shellsCleared = (d.stats.shellsCleared || 0) + (game.stats.cleared || 0);
+    d.stats.kelpCut = (d.stats.kelpCut || 0) + (game.stats.kelpCut || 0);
+    if (game.state === 'won' && (game.stats.finaleMoves || 0) >= 10) d.stats.bigFinishes = (d.stats.bigFinishes || 0) + 1;
   });
 }
 
@@ -1657,6 +1704,7 @@ function saveLevelWin(run) {
   const streakGift = streak === 3 ? { hammer: 1 } : streak === 5 ? { hammer: 1, moves: 1 } : streak % 10 === 0 ? { hammer: 1, shuffle: 1, moves: 1 } : null;
   update((d) => {
     d.winStreak = streak;
+    d.stats.bestWinStreak = Math.max(d.stats.bestWinStreak || 0, streak);
     if (streakGift) for (const [k, v] of Object.entries(streakGift)) d.boosters[k] += v;
     d.levels[n] = { stars: Math.max(prevStars, stars), best: Math.max(prev?.best || 0, game.score) };
     d.shells += shells;
@@ -1677,6 +1725,7 @@ async function endLevel(run) {
     const s = load();
     const haveMoves = s.boosters.moves > 0;
     const affordable = haveMoves || s.shells >= 50;
+    say('Out of moves!', { big: true, pitch: 1.05 });
     const r = await modal(`<h2>Out of moves!</h2>
       <p class="muted">${prog.every((g) => (g.current || 0) >= (g.target || 1) * 0.8) ? 'So close! Still needed:' : 'Still needed:'}</p>
       <div class="goal-list">${prog.map((g) => goalHtml(g)).join('')}</div>`, {
@@ -1707,6 +1756,7 @@ async function endLevel(run) {
   announceAchievements();
   const next = Math.min(n + 1, MAX_LEVEL);
   const worldEnd = n % 10 === 0;
+  say(stars === 3 ? (worldEnd ? 'World complete! Three stars!' : 'Three stars! Shell-ebration!') : worldEnd ? 'World complete!' : 'Level complete!', { big: true });
   const p = modal(`<h2>${worldEnd ? '👑 World complete!' : 'Level complete!'}</h2>
     <div class="big-stars" role="img" aria-label="${stars} of 3 stars">${[0, 1, 2].map((i) => `<span class="${i < stars ? 'star-on' : 'star-off'}" aria-hidden="true">★</span>`).join('')}</div>
     <div class="big-score">${fmt(game.score)}</div>
@@ -2264,8 +2314,8 @@ function applyTable(el, id) {
   if (id === 'bluff') addBluffViewButton(el);
 }
 
-// Bluff's table look: Normal (flat) → 3D (the table leans away) → 3D glasses (red-cyan anaglyph)
-const BLUFF_VIEWS = { flat: ['2D', 'Normal table'], '3d': ['3D', '3D table'], glasses: ['🥽', '3D glasses (red-cyan)'] };
+// Bluff's table look: Normal (flat) ↔ 3D (a real 3D table)
+const BLUFF_VIEWS = { flat: ['2D', 'Normal table'], '3d': ['3D', '3D table'] };
 function addBluffViewButton(el) {
   const hud = $('.hud', el);
   if (!hud || $('#bluff-view', hud)) return;
@@ -2273,7 +2323,7 @@ function addBluffViewButton(el) {
   b.className = 'icon-btn bluff-view-btn';
   b.id = 'bluff-view';
   const paint = () => {
-    const m = BLUFF_VIEWS[load().settings.bluffView] ? load().settings.bluffView : 'flat';
+    const m = load().settings.bluffView === 'glasses' ? '3d' : BLUFF_VIEWS[load().settings.bluffView] ? load().settings.bluffView : 'flat';
     b.textContent = BLUFF_VIEWS[m][0];
     b.setAttribute('aria-label', `Table view: ${BLUFF_VIEWS[m][1]} – tap to change`);
   };
@@ -2281,17 +2331,17 @@ function addBluffViewButton(el) {
   b.onclick = async () => {
     sfx.tap();
     const order = Object.keys(BLUFF_VIEWS);
-    const cur = BLUFF_VIEWS[load().settings.bluffView] ? load().settings.bluffView : 'flat';
+    const cur = load().settings.bluffView === 'glasses' ? '3d' : BLUFF_VIEWS[load().settings.bluffView] ? load().settings.bluffView : 'flat';
     const next = order[(order.indexOf(cur) + 1) % order.length];
-    if (next === 'glasses' && !load().bluffGlassesSeen) {
-      const ok = await modal(`<h2>🥽 3D glasses mode</h2><p>Put on <b>red-cyan 3D glasses</b> – the cardboard kind – with the <b>red lens on your left eye</b>.</p><p class="small muted">The felt sits behind the screen, the players and pile at the screen, and your cards and the action float out toward you. Without glasses it looks doubled – tap the button again to go back to the normal table.</p>`, { buttons: [{ label: '🥽 Turn it on', value: true, cls: 'green' }, { label: 'Not now', value: false, cls: 'ghost' }], row: true });
-      update((d) => { d.bluffGlassesSeen = true; });
-      if (!ok) { update((d) => { d.settings.bluffView = 'flat'; }); view?.setMode?.('flat'); paint(); return; }
-    }
     update((d) => { d.settings.bluffView = next; });
     view?.setMode?.(next);
     paint();
-    toast(next === 'glasses' ? `🥽 ${BLUFF_VIEWS[next][1]}` : BLUFF_VIEWS[next][1]);
+    if (next !== 'flat') {
+      // the 3D table loads on first use; if this device can't draw it, say so and stay flat
+      await view?.load3d?.();
+      if (view?.failed3d) { update((d) => { d.settings.bluffView = 'flat'; }); paint(); toast("This device can't show the 3D table – staying on the normal one"); return; }
+    }
+    toast(BLUFF_VIEWS[next][1]);
   };
   $('#ar-pause', hud)?.after(b);
 }
@@ -4281,7 +4331,7 @@ function showSettings() {
       <div class="name-settings">${nameFieldHtml(s.name)}<button class="btn sm" id="s-save-name">Save name</button></div>
       ${isKid() ? '<p class="small muted">Players under 13 get a random friendly name – tap 🎲 to pick another.</p>' : ''}
       <h3 style="margin-top:18px">Sound & feel</h3>
-      ${sw('sfx', '🔊 Sound effects')}${sw('music', '🎵 Music')}${sw('haptics', '📳 Vibration')}
+      ${sw('sfx', '🔊 Sound effects')}${sw('voice', '🗣️ Voice callouts')}${sw('music', '🎵 Music')}${sw('haptics', '📳 Vibration')}
       ${sw('reducedMotion', '🧘 Reduced motion', 'Calmer animations, no screen shake')}
       <h3 style="margin-top:18px">🌙 Cozy mode</h3>
       <p class="small muted">A calm night ambience for the whole game: soundscape, warm lamp light, a slow lullaby instead of the day music, and a sleep timer.</p>

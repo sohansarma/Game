@@ -13,10 +13,9 @@ import { woodTexture, softShadow } from './table.js';
 import { sfx, haptic } from '../audio.js';
 import { load } from '../storage.js';
 
-/** Table looks: flat (normal), a tilted 3D table, or red-cyan anaglyph for 3D glasses. */
-export const VIEW_MODES = ['flat', '3d', 'glasses'];
-const TILT = 24 * Math.PI / 180; // how far the 3D table leans away from you
-const PERSP = 1.8; // eye distance, in screen heights
+/** Table looks: flat (normal) or a real 3D table. */
+export const VIEW_MODES = ['flat', '3d'];
+// the 3D view draws the table with WebGL (bluff-3d.js, loaded only when picked)
 
 const RED = '#c0182b', INK = '#15151d';
 const isRed = (c) => suitOf(c) === 1 || suitOf(c) === 2;
@@ -261,9 +260,9 @@ export default class BluffView {
     this.me = sim.players[t0]?.human ? t0 : humans.find((i) => i >= t0) ?? humans[0];
     this.cover = this.multi;
     this.hidden = false; // pass & play: the last person's cards are turned down once they've acted
-    this.layers = {};
-    this.mode = VIEW_MODES.includes(load().settings?.bluffView) ? load().settings.bluffView : 'flat';
+    this.mode = load().settings?.bluffView === 'glasses' ? '3d' : VIEW_MODES.includes(load().settings?.bluffView) ? load().settings.bluffView : 'flat';
     this.resize();
+    if (this.mode !== 'flat') this.load3d();
     if (typeof ResizeObserver !== 'undefined') { this.sizeObs = new ResizeObserver(() => { if (!this.destroyed) this.resize(); }); this.sizeObs.observe(this.canvas); }
     this.bind();
     this.loop = this.loop.bind(this);
@@ -296,6 +295,7 @@ export default class BluffView {
     clearTimeout(this.stepTimer);
     clearTimeout(this.freshTimer);
     this.callEl?.remove();
+    this.t3?.dispose();
     this.sim.stop?.(); // online: stop polling
   }
 
@@ -316,9 +316,7 @@ export default class BluffView {
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
     const W = this.W, H = this.H;
-    // In 3D the table is laid out on a taller sheet (TH) that leans back so its far edge meets the top
-    // of the screen; flat and glasses modes use the screen itself (TH = H).
-    this.TH = this.mode === '3d' ? Math.ceil((H * PERSP) / (PERSP * Math.cos(TILT) - Math.sin(TILT))) : H;
+    this.TH = H;
     this.handY = H - Math.min(W / 6.6, H / 5.6) * 1.4 * 0.55 - 6; // your hand, in screen space
     this.cw = clamp(Math.min(W / 6.6, H / 5.6), 40, 104);
     this.ch = this.cw * 1.4;
@@ -349,44 +347,50 @@ export default class BluffView {
     this.feltImg = feltTexture(256, 256);
     this.feltPat = null;
     this.woodImg = woodTexture('walnut', 512, 512);
-    this.layers = {};
     // the pile keeps its look, re-laid on the new table
     if (this.d?.pile) this.d.pile = this.d.pile.map((k, i) => ({ ...k, ...this.pileSpot(k.c, i) }));
+    this.t3?.layout();
     if (this.callEl && !this.callEl.hidden) this.renderCallChip();
   }
 
-  /** Switch the table look (flat / 3d / glasses) on the fly. */
+  /** Switch the table look (flat / 3d) on the fly. */
   setMode(mode) {
-    if (!VIEW_MODES.includes(mode) || mode === this.mode) return;
+    if (!VIEW_MODES.includes(mode)) return;
     this.mode = mode;
+    if (mode === 'flat') { this.t3?.dispose(); this.t3 = null; }
+    else this.load3d();
     this.resize();
+    if (this.callEl && !this.callEl.hidden) this.renderCallChip();
+  }
+
+  /** Load the WebGL table the first time 3D is picked (the flat table shows meanwhile). */
+  load3d() {
+    if (this.t3) return Promise.resolve();
+    return (this.t3Loading ||= this.make3d().finally(() => { this.t3Loading = null; }));
+  }
+  async make3d() {
+    try {
+      const m = await import('./bluff-3d.js');
+      if (this.destroyed || this.mode === 'flat') return;
+      if (!m.webglOK()) throw new Error('no WebGL');
+      this.t3 = new m.Table3D(this);
+      this.renderCallChip();
+    } catch {
+      // no 3D on this device: stay on the flat table
+      this.failed3d = true;
+      this.mode = 'flat';
+    }
   }
 
   /** Table space → screen space: where a point on the (possibly tilted) table appears, and how big. */
   project(x, y) {
-    if (this.mode !== '3d') return { x, y, k: 1 };
-    const pz = this.H * PERSP, dy = y - this.TH, f = pz / (pz - dy * Math.sin(TILT));
-    return { x: this.W / 2 + (x - this.W / 2) * f, y: this.H + dy * Math.cos(TILT) * f, k: f };
+    return this.t3 && this.mode !== 'flat' ? this.t3.project(x, y) : { x, y, k: 1 };
   }
   /** A seat as seen on screen (your own seat is your hand, which is never tilted). */
   screenSeat(p) {
     if (this.isMe(p)) return { x: this.W / 2, y: this.handY, k: 1 };
-    const q = this.project(this.seat(p).x, this.seat(p).y);
-    return { ...q, y: Math.max(q.y, this.R + 14) }; // the far player stays fully on screen
-  }
-
-  /** An offscreen drawing layer at device resolution (cached until the next resize). */
-  layer(name, w = this.W, h = this.H) {
-    let L = this.layers[name];
-    const pw = Math.max(1, Math.round(w * this.dpr)), ph = Math.max(1, Math.round(h * this.dpr));
-    if (!L || L.width !== pw || L.height !== ph) { L = document.createElement('canvas'); L.width = pw; L.height = ph; this.layers[name] = L; }
-    const c = L.getContext('2d');
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.globalCompositeOperation = 'source-over';
-    c.globalAlpha = 1;
-    c.clearRect(0, 0, pw, ph);
-    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    return L;
+    if (this.t3 && this.mode !== 'flat') return this.t3.seatOnScreen(p);
+    return { ...this.seat(p), k: 1 };
   }
 
   face(c) {
@@ -714,7 +718,10 @@ export default class BluffView {
     const now = performance.now();
     // table points are projected onto the screen (3D); hand points are already on screen
     const sp = (pt) => (pt.screen ? { ...pt, k: 1 } : { ...this.project(pt.x, pt.y), rot: pt.rot });
-    const items = cards.map((c, i) => ({ c, from: sp(typeof from === 'function' ? from(c, i) : from), to: sp(typeof to === 'function' ? to(c, i) : to), t0: now + i * stagger * this.speed, dur: dur * this.speed, faceUp, small }));
+    const items = cards.map((c, i) => {
+      const a = typeof from === 'function' ? from(c, i) : from, b = typeof to === 'function' ? to(c, i) : to;
+      return { c, from: sp(a), to: sp(b), raw: { from: a, to: b }, t0: now + i * stagger * this.speed, dur: dur * this.speed, faceUp, small };
+    });
     this.flying.push(...items);
     return this.wait(dur + stagger * cards.length + 20).then(() => { this.flying = this.flying.filter((f) => !items.includes(f)); });
   }
@@ -863,9 +870,7 @@ export default class BluffView {
   // ---------------------------------------------------------------- drawing
   loop() {
     if (this.destroyed) return;
-    const now = performance.now();
-    // the glasses look composites several layers: 30 fps is plenty and kinder to the battery
-    if (this.mode !== 'glasses' || now - (this.lastDraw || 0) > 30) { this.lastDraw = now; this.draw(now); }
+    this.draw(performance.now());
     this.raf = requestAnimationFrame(this.loop);
   }
 
@@ -888,48 +893,36 @@ export default class BluffView {
   }
 
   draw(now) {
-    if (this.mode === 'glasses') return this.drawGlasses(now);
     const ctx = this.ctx, W = this.W, H = this.H;
+    const three = this.t3 && this.mode !== 'flat';
+    if (three) this.t3.render(now);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     let sx = 0;
     if (this.shake && now - this.shake < 300 && !this.reduced) sx = Math.sin((now - this.shake) / 18) * 4 * (1 - (now - this.shake) / 300);
     ctx.save();
     ctx.translate(sx, 0);
-    if (this.mode === '3d') {
-      // the table, its card fans and the pile, drawn flat on a tall sheet, then leaned back in perspective
-      const T = this.layer('table', W, this.TH);
-      const t = T.getContext('2d');
-      this.drawTable(t, W, this.TH);
-      for (let p = 0; p < this.n; p++) if (p !== this.me) this.drawFan(t, p);
-      this.drawPile(t, now);
-      this.blitTilted(ctx, T);
-      // the players sit upright around the table
-      for (let p = 0; p < this.n; p++) if (p !== this.me) this.drawAvatar(ctx, p, now, this.screenSeat(p));
-    } else {
-      this.drawBack(ctx);
-      this.drawMid(ctx, now);
+    if (!three) {
+      this.drawTable(ctx, W, H);
+      for (let p = 0; p < this.n; p++) if (p !== this.me) { this.drawFan(ctx, p); this.drawAvatar(ctx, p, now, this.seat(p)); }
+      this.drawPile(ctx, now);
     }
     this.drawFront(ctx, now);
     ctx.restore();
   }
 
-  drawBack(ctx) { this.drawTable(ctx, this.W, this.H); }
-  drawMid(ctx, now) {
-    for (let p = 0; p < this.n; p++) if (p !== this.me) { this.drawFan(ctx, p); this.drawAvatar(ctx, p, now, this.seat(p)); }
-    this.drawPile(ctx, now);
-  }
-  /** Everything above the table: cards in flight, your hand, reveals, speech bubbles. */
+  /** Everything above the table: cards in flight, your hand, labels, reveals, speech bubbles. */
   drawFront(ctx, now) {
-    const d = this.d;
-    for (const f of this.flying) {
+    const d = this.d, three = this.t3 && this.mode !== 'flat';
+    if (three) this.drawPlaque(ctx, true);
+    else for (const f of this.flying) {
       const t = clamp((now - f.t0) / f.dur, 0, 1);
       const base = f.small ? 0.55 : 1;
-      if (t <= 0) { this.drawCard(ctx, f.c, f.from.x, f.from.y, f.from.rot || 0, { scale: base * f.from.k }); continue; }
+      if (t <= 0) { this.drawCard(ctx, f.c, f.from.x, f.from.y, f.from.rot || 0, { scale: base }); continue; }
       const k = ease(t);
       const x = f.from.x + (f.to.x - f.from.x) * k, y = f.from.y + (f.to.y - f.from.y) * k - Math.sin(k * Math.PI) * this.ch * 0.25;
       const rot = (f.from.rot || 0) + ((f.to.rot || 0) - (f.from.rot || 0)) * k;
-      this.drawCard(ctx, f.c, x, y, rot, { faceUp: f.faceUp, scale: base * (f.from.k + (f.to.k - f.from.k) * k) });
+      this.drawCard(ctx, f.c, x, y, rot, { faceUp: f.faceUp, scale: base });
     }
     this.drawHand(ctx, now);
     if (d.quads.length) {
@@ -941,67 +934,6 @@ export default class BluffView {
     this.drawBubbles(ctx, now);
     this.drawStamps(ctx, now);
     if (this.cover && !this.busy && this.sim.myTurn()) this.drawCover(ctx, now);
-  }
-
-  /** Copy the flat table sheet onto the screen in thin rows, each narrowed for its distance. */
-  blitTilted(ctx, T) {
-    const W = this.W, H = this.H, TH = this.TH, dpr = this.dpr;
-    const pz = H * PERSP, sin = Math.sin(TILT), cos = Math.cos(TILT);
-    const rowOf = (ys) => { const Y = ys - H; return TH + (Y * pz) / (pz * cos + Y * sin); }; // screen row → sheet row
-    const band = 2;
-    for (let ys = 0; ys < H; ys += band) {
-      const t0 = rowOf(ys), t1 = rowOf(Math.min(H, ys + band));
-      if (t1 <= 0) continue;
-      const a = Math.max(0, t0), f = pz / (pz - ((a + t1) / 2 - TH) * sin);
-      ctx.drawImage(T, 0, a * dpr, W * dpr, Math.max(1, (t1 - a) * dpr), W / 2 - (W / 2) * f, ys, W * f, band + 0.6);
-    }
-  }
-
-  /**
-   * Red-cyan anaglyph for 3D glasses (red lens on the left eye). Three depths: the felt sits behind
-   * the screen, the players and pile at the screen, and your hand and everything moving pops out.
-   * The left-eye (red) image is drawn in grey so colours don't flicker between the eyes.
-   */
-  drawGlasses(now) {
-    const ctx = this.ctx, W = this.W, H = this.H, dpr = this.dpr;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    const back = this.layer('back'), mid = this.layer('mid'), front = this.layer('front');
-    this.drawBack(back.getContext('2d'));
-    this.drawMid(mid.getContext('2d'), now);
-    this.drawFront(front.getContext('2d'), now);
-    for (const [L, depth] of [[back, -2.5], [mid, 1], [front, 4]]) this.anaglyph(ctx, L, depth * dpr);
-  }
-
-  /** Compose one layer as a red-cyan pair. depth > 0 pops out of the screen, < 0 sits behind it. */
-  anaglyph(out, L, depth) {
-    const w = L.width, h = L.height;
-    const make = (name, color, grey) => {
-      const c = (this.layers[name] ||= document.createElement('canvas'));
-      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-      const x = c.getContext('2d');
-      x.setTransform(1, 0, 0, 1, 0, 0);
-      x.globalCompositeOperation = 'source-over';
-      x.clearRect(0, 0, w, h);
-      x.drawImage(L, 0, 0);
-      if (grey) { x.globalCompositeOperation = 'saturation'; x.fillStyle = '#808080'; x.fillRect(0, 0, w, h); }
-      x.globalCompositeOperation = 'multiply'; x.fillStyle = color; x.fillRect(0, 0, w, h);
-      x.globalCompositeOperation = 'destination-in'; x.drawImage(L, 0, 0);
-      x.globalCompositeOperation = 'source-over';
-      return c;
-    };
-    const red = make('aRed', '#ff0000', true), cyan = make('aCyan', '#00ffff', false);
-    const pair = (this.layers.aPair ||= document.createElement('canvas'));
-    if (pair.width !== w || pair.height !== h) { pair.width = w; pair.height = h; }
-    const x = pair.getContext('2d');
-    x.setTransform(1, 0, 0, 1, 0, 0);
-    x.globalCompositeOperation = 'source-over';
-    x.clearRect(0, 0, w, h);
-    x.drawImage(red, depth / 2, 0);
-    x.globalCompositeOperation = 'lighter';
-    x.drawImage(cyan, -depth / 2, 0);
-    x.globalCompositeOperation = 'source-over';
-    out.drawImage(pair, 0, 0);
   }
 
   /** Pass & play: hide the cards until the next person has the phone. */
@@ -1025,7 +957,7 @@ export default class BluffView {
     ctx.fillText('Tap anywhere when only you can see the screen', cx, cy + 82);
   }
 
-  drawTable(ctx, W, H) {
+  drawTable(ctx, W, H, { noName = false } = {}) {
     // wooden rail + felt, lit by a warm lamp
     const m = 4, rail = clamp(Math.min(W, H) * 0.035, 8, 18);
     ctx.save();
@@ -1056,7 +988,7 @@ export default class BluffView {
     ctx.fillStyle = 'rgba(255,224,150,0.18)';
     ctx.font = `700 ${Math.round(clamp(W * 0.035, 11, 16))}px Georgia, serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    if (!this.callEl || this.callEl.hidden) ctx.fillText(`🃏 BLUFF · TABLE ${this.d.table}`, W / 2, this.pileC.y + Math.min(fh * 0.2, this.ch * 1.05) + 14);
+    if (!noName && (!this.callEl || this.callEl.hidden)) ctx.fillText(`🃏 BLUFF · TABLE ${this.d.table}`, W / 2, this.pileC.y + Math.min(fh * 0.2, this.ch * 1.05) + 14);
     ctx.restore();
     // rail highlight
     ctx.strokeStyle = 'rgba(255,220,170,0.18)'; ctx.lineWidth = 1;
@@ -1159,8 +1091,13 @@ export default class BluffView {
       softShadow(ctx, this.pileC.x, this.pileC.y + this.ch * 0.1, this.cw * 1.1, this.ch * 0.5, 0.25);
       for (const k of d.pile) this.drawCard(ctx, k.c, k.x, k.y, k.rot);
     }
-    // claim plaque
-    const W = this.W;
+    this.drawPlaque(ctx, false);
+  }
+
+  /** The round's rank tag over the pile, or the "Your lead" hint. onScreen: placed over the 3D table. */
+  drawPlaque(ctx, onScreen) {
+    const d = this.d, W = this.W;
+    const at = (x, y) => (onScreen ? this.project(x, y) : { x, y });
     if (d.rank !== null && !this.reveal && d.pile.length) {
       const text = `${RANK_PLURAL[d.rank]}`;
       const sub = `${d.pile.length} card${d.pile.length === 1 ? '' : 's'} · ${d.claims} claimed`;
@@ -1170,6 +1107,7 @@ export default class BluffView {
       const topFan = this.seats[2].y + this.R * 2.1 + this.sh * 0.75;
       let x = W / 2, y = this.pileC.y - this.ch * 0.95;
       if (y - 17 < topFan) { x = this.pileC.x - this.cw * 1.15 - tw / 2; y = this.pileC.y; }
+      if (onScreen) { const q = at(this.pileC.x, this.pileC.y - this.ch * 0.75); x = q.x; y = q.y - 18; }
       rr(ctx, x - tw / 2, y - 16, tw, 34, 17);
       ctx.fillStyle = 'rgba(8,18,10,0.78)'; ctx.fill();
       ctx.strokeStyle = 'rgba(255,214,120,0.6)'; ctx.lineWidth = 1.2; ctx.stroke();
@@ -1177,13 +1115,14 @@ export default class BluffView {
       ctx.fillText(text, x, y - 3);
       ctx.font = '600 10px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,240,210,0.75)';
       ctx.fillText(sub, x, y + 10);
-    } else if (!this.busy && this.sim.myTurn()) {
+    } else if (!this.busy && this.sim.myTurn() && !d.pile.length) {
+      const q = at(this.pileC.x, this.pileC.y);
       ctx.font = `700 ${Math.round(clamp(W * 0.042, 13, 18))}px Georgia, serif`;
       ctx.fillStyle = 'rgba(255,232,170,0.85)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('Your lead', W / 2, this.pileC.y - 10);
+      ctx.fillText('Your lead', q.x, q.y - 10);
       ctx.font = `600 ${Math.round(clamp(W * 0.032, 11, 14))}px system-ui, sans-serif`;
       ctx.fillStyle = 'rgba(255,232,170,0.65)';
-      ctx.fillText('pick cards & a rank', W / 2, this.pileC.y + 12);
+      ctx.fillText('pick cards & a rank', q.x, q.y + 12);
     }
   }
 
@@ -1336,5 +1275,5 @@ export const HOW = `<div class="tip">🃏 <b>Tap 1–4 cards</b> and play them <
 <div class="tip">🚨 <b>BLUFF!</b> Tap <b>Call bluff</b> under the pile. Anyone can call it – on their turn or not, even after passing – any time after a play, until the next cards go down on top of it. Only that last play is turned over: a liar picks up the whole pile, but if it was true, the caller does. Whoever was proved right leads next.</div>
 <div class="tip">🏆 Empty your hand and survive any call on that last play, and you're out: 🥇, then 🥈, 🥉… The last player still holding cards loses. <b>League:</b> finish 1st or 2nd to reach a table of sharper bots; 3rd or 4th ends the run. Bonus points for every liar you catch and every lie you get away with.</div>
 <div class="tip">👥 <b>Pass & play:</b> 2–4 people (plus bots if you like) share one phone. A <b>“pass the phone”</b> screen hides the cards between turns, and everyone's BLUFF button stays on screen. Optional house rule: holding all four of a rank, you discard them.</div>
-<div class="tip">🧊 <b>Table view:</b> the button next to ⏸ switches between the normal table, a <b>3D</b> table that leans away from you, and <b>🥽 3D glasses</b> mode for red-cyan glasses (red lens on the left eye).</div>
+<div class="tip">🧊 <b>Table view:</b> the button next to ⏸ switches between the normal table and a <b>3D</b> table – real perspective, with the other players holding up their cards.</div>
 <div class="tip">🌐 <b>Online:</b> create a table, share the 5-letter code, and friends join on their own phones (bots can fill empty seats). The server deals and keeps every hand secret – you only ever see your own cards. The first BLUFF to reach the table counts. Leave, or go quiet on your turn for a while, and a bot takes your seat so the game goes on.</div>`;
