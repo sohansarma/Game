@@ -742,3 +742,18 @@ button.rv-row { color: inherit; border: 0; text-align: left; font: inherit; curs
 .ach-banner .ach-reward { font-weight: 900; background: rgba(255,255,255,.55); border-radius: 999px; padding: 4px 10px; white-space: nowrap; }
 @keyframes ach-pop { 0% { transform: scale(.3) rotate(-30deg); } 70% { transform: scale(1.25) rotate(8deg); } 100% { transform: scale(1); } }
 body.reduced-motion .ach-banner { transition: none; }
+
+/* pre-game boosters on the level card */
+.pre-boosters { margin: 10px 0 2px; }
+.pre-boosters .pre-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 6px 0; }
+.pre-boosters .pre {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 8px 4px; border-radius: 14px; border: 2px solid rgba(255,255,255,0.18);
+  background: rgba(255,255,255,0.08); color: inherit; font: inherit; cursor: pointer;
+  transition: transform .15s, border-color .15s, background .15s;
+}
+.pre-boosters .pre .pi { font-size: 1.6rem; line-height: 1; }
+.pre-boosters .pre .pn { font-size: .72rem; font-weight: 700; }
+.pre-boosters .pre .pc { font-size: .72rem; opacity: .8; }
+.pre-boosters .pre.on { border-color: #ffd45e; background: rgba(255,212,94,0.2); transform: translateY(-2px); box-shadow: 0 4px 14px rgba(255,212,94,0.35); }
+.pre-boosters .pre:active { transform: scale(.96); }

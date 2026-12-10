@@ -69,7 +69,7 @@ export function defaultSave() {
     onboarded: false,
     levels: {}, // n -> { stars, best }
     shells: 50,
-    boosters: { hammer: 2, shuffle: 2, moves: 1 },
+    boosters: { hammer: 2, shuffle: 2, moves: 1, line: 1, bomb: 1, pearl: 1 },
     daily: { lastClaim: null, streak: 0 },
     dailyDive: {}, // dayKey -> { best, ranked: bool }
     deep: {}, // weekKey -> best
@@ -77,7 +77,7 @@ export function defaultSave() {
     blocksDaily: {}, // dayKey -> best
     blocksRun: null, // in-progress endless run { seed, log }
     achievements: {},
-    stats: { matches: 0, specials: 0, rainbows: 0, bestCascade: 0, levelsWon: 0, gamesPlayed: 0, lines: 0, perfectClears: 0, bestCombo: 0, specialCombos: 0, shellsCleared: 0, kelpCut: 0, bigFinishes: 0, bestWinStreak: 0 },
+    stats: { matches: 0, specials: 0, rainbows: 0, bestCascade: 0, levelsWon: 0, gamesPlayed: 0, lines: 0, perfectClears: 0, bestCombo: 0, specialCombos: 0, shellsCleared: 0, kelpCut: 0, bigFinishes: 0, bestWinStreak: 0, inkCleared: 0, preBoostersUsed: 0 },
     settings: { sfx: true, voice: true, music: true, haptics: true, reducedMotion: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches, leaderboard: true, analytics: true, cozy: 'off', cozySound: 'rain', cozyVol: 0.6, thunder: true, cozyWindow: true, sleepTimer: 0 },
     pending: [], // unsent leaderboard submissions
   };

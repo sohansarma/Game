@@ -33,6 +33,7 @@ export class MatchView {
     this.viewJelly = game.jelly.map((r) => r.slice());
     this.viewCrate = game.crate.map((r) => r.slice());
     this.viewLock = game.lock.map((r) => r.slice());
+    this.viewInk = (game.ink || []).map((r) => r.slice());
     this.viewScore = game.score;
     this.shake = 0;
     this.grab = null; // the shell under your finger: { id, dx, dy } (dx/dy in cells, follows the finger)
@@ -126,6 +127,7 @@ export class MatchView {
     this.viewJelly = this.game.jelly.map((r) => r.slice());
     this.viewCrate = this.game.crate.map((r) => r.slice());
     this.viewLock = this.game.lock.map((r) => r.slice());
+    this.viewInk = (this.game.ink || []).map((r) => r.slice());
     this.viewScore = this.game.score;
     this.busy = false;
     this.ff = false;
@@ -196,6 +198,34 @@ export class MatchView {
           if (sp) { sp.special = g.special; sp.color = g.color; sp.flash = 1; }
         }
         sfx.special();
+        await this.wait(260);
+        return;
+      }
+      case 'ink': {
+        // the squid ink creeps onto a neighbouring shell
+        const sp = this.sprites.get(step.id);
+        this.effects.push({ kind: 'inkspread', r: step.r, c: step.c, fr: step.from[0], fc: step.from[1], t0: performance.now(), dur: 520 });
+        if (!this.warnedInk && !this.ff) { this.warnedInk = true; this.toast('The ink is spreading!', '#C9A7FF', 0.95); say('The ink is spreading!'); }
+        sfx.bad();
+        if (sp) await this.tween(sp, { scale: 0.4, alpha: 0 }, 260);
+        this.sprites.delete(step.id);
+        this.viewCrate[step.r][step.c] = 1;
+        this.viewInk[step.r][step.c] = 1;
+        this.burst(step.c + 0.5, step.r + 0.5, '#3a2a5c', 10);
+        await this.wait(120);
+        return;
+      }
+      case 'prebooster': {
+        const names = { line: 'Wave Pair!', bomb: 'Bubble Start!', pearl: 'Pearl Start!' };
+        if (!this.ff) { this.toast(names[step.kind] || 'Booster!', '#FFD45E', 1.1); say(names[step.kind] || 'Booster!'); }
+        sfx.special();
+        for (const g of step.gems) {
+          const sp = this.sprites.get(g.id);
+          if (sp) { sp.special = g.special; sp.color = g.color; sp.flash = 1; }
+          this.effects.push({ kind: 'make', r: g.r, c: g.c, t0: performance.now(), dur: 620, color: '#FFD45E' });
+          this.burst(g.c + 0.5, g.r + 0.5, '#fff7c0', 14);
+          await this.wait(160);
+        }
         await this.wait(260);
         return;
       }
@@ -282,6 +312,11 @@ export class MatchView {
         this.burst(h.c + 0.5, h.r + 0.5, '#a5d6a7', 6);
         this.effects.push({ kind: 'snip', r: h.r, c: h.c, t0: performance.now(), dur: 420 });
         sfx.tap();
+      } else if (h.kind === 'ink') {
+        this.viewCrate[h.r][h.c] = 0;
+        this.viewInk[h.r][h.c] = 0;
+        this.burst(h.c + 0.5, h.r + 0.5, '#5b3f8c', 10);
+        this.burst(h.c + 0.5, h.r + 0.5, '#d6c3ff', 6);
       } else {
         this.viewCrate[h.r][h.c] = h.left;
         this.burst(h.c + 0.5, h.r + 0.5, '#c58b4c', 8);
@@ -643,7 +678,8 @@ export class MatchView {
     for (let r = 0; r < g.rows; r++)
       for (let c = 0; c < g.cols; c++) {
         const hp = this.viewCrate[r][c];
-        if (hp > 0) drawCrate(ctx, c * C, r * C, C, hp);
+        if (this.viewInk[r]?.[c]) drawInk(ctx, c * C, r * C, C, now, this.reduced, r * 7 + c * 13);
+        else if (hp > 0) drawCrate(ctx, c * C, r * C, C, hp);
       }
 
     // effects
@@ -676,6 +712,14 @@ export class MatchView {
         ctx.font = `${C * 0.8}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#000';
         ctx.save(); ctx.translate(qx, qy); ctx.rotate(k * Math.PI * 2); ctx.fillText('⭐', 0, 0); ctx.restore();
+      } else if (e.kind === 'inkspread') {
+        const k = Math.min(1, t * 1.8);
+        const x0 = e.fc * C + C / 2, y0 = e.fr * C + C / 2, x1 = e.c * C + C / 2, y1 = e.r * C + C / 2;
+        ctx.globalAlpha = 0.85 * (1 - t * 0.6);
+        ctx.fillStyle = '#2d1f4a';
+        ctx.beginPath();
+        ctx.arc(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, C * (0.18 + 0.3 * k), 0, Math.PI * 2);
+        ctx.fill();
       } else if (e.kind === 'snip') {
         // the kelp springs apart
         const x0 = e.c * C + C / 2, y0 = e.r * C + C / 2, spread = C * (0.2 + t * 0.6);
@@ -770,6 +814,44 @@ export class MatchView {
 }
 
 /** Kelp wrapped around a held shell: two crossing fronds, a knot and a few leaves. */
+/** Squid ink: a dark, slowly swirling cloud with a couple of glints. */
+function drawInk(ctx, x, y, C, now, still, seed) {
+  const cx = x + C / 2, cy = y + C / 2;
+  const t = still ? 0 : now / 900 + seed;
+  ctx.save();
+  const grad = ctx.createRadialGradient(cx - C * 0.1, cy - C * 0.12, C * 0.05, cx, cy, C * 0.55);
+  grad.addColorStop(0, '#4a3477');
+  grad.addColorStop(1, '#1c1233');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  // a puffy blob: 7 overlapping lobes that breathe a little
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + t * 0.2;
+    const rr = C * (0.2 + 0.03 * Math.sin(t * 1.7 + i * 1.3));
+    const lx = cx + Math.cos(a) * C * 0.22, ly = cy + Math.sin(a) * C * 0.22;
+    ctx.moveTo(lx + rr, ly);
+    ctx.arc(lx, ly, rr, 0, Math.PI * 2);
+  }
+  ctx.moveTo(cx + C * 0.26, cy);
+  ctx.arc(cx, cy, C * 0.26, 0, Math.PI * 2);
+  ctx.fill();
+  // swirl
+  ctx.strokeStyle = 'rgba(190,160,255,0.45)';
+  ctx.lineWidth = Math.max(1.5, C * 0.035);
+  ctx.beginPath();
+  for (let k = 0; k <= 20; k++) {
+    const a = t + k * 0.45, rad = C * 0.02 + k * C * 0.011;
+    const px = cx + Math.cos(a) * rad, py = cy + Math.sin(a) * rad;
+    if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  // glints
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.beginPath(); ctx.arc(cx - C * 0.17, cy - C * 0.17, C * 0.045, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx + C * 0.15, cy + C * 0.12, C * 0.025, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
 function drawKelp(ctx, x, y, C, now, still) {
   const sway = still ? 0 : Math.sin(now / 700 + x * 0.05) * C * 0.02;
   ctx.save();
