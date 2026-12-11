@@ -20,7 +20,7 @@ export const MISSION_POOL = [
   { id: 'swap', text: () => 'Play 2 Shell Swap levels', goal: 2, cur: (m) => m.levels || 0 },
   { id: 'blocks', text: () => 'Play a round of Reef Blocks', goal: 1, cur: (m) => ((m.ids || []).includes('reef') ? 1 : 0) },
   { id: 'cove', text: () => 'Visit your Cozy Cove', goal: 1, cur: (m) => m.cove || 0 },
-  { id: 'arcade', text: () => 'Play 2 different arcade games', goal: 2, cur: (m) => (m.ids || []).filter((i) => !['tidepop', 'reef', 'chess', 'ludo', 'tide', 'community'].includes(i)).length },
+  { id: 'arcade', text: () => 'Play 2 different arcade games', goal: 2, cur: (m) => (m.ids || []).filter((i) => !['tidepop', 'reef', 'chess', 'ludo', 'tide'].includes(i)).length },
 ];
 
 /** The 3 missions for a day: one easy, two rotating (same for everyone). */
@@ -164,7 +164,6 @@ export const STICKERS = [
   { id: 'g-breaker', icon: '💥', name: 'Coral Breaker', page: 0, game: 'breaker' },
   { id: 'g-catch', icon: '🦀', name: 'Crab Catch', page: 0, game: 'catch' },
   { id: 'g-tide', icon: '🌊', name: 'Tide of the Day', page: 0, game: 'tide' },
-  { id: 'g-community', icon: '🌟', name: 'Community game', page: 0, game: 'community' },
   // page 2 – shallows (common)
   ...[['🐟', 'Minnow'], ['🐠', 'Clownfish'], ['🦐', 'Shrimp'], ['🐌', 'Sea snail'], ['🦀', 'Hermit crab'], ['⭐', 'Starfish'], ['🪼', 'Moon jelly'], ['🐚', 'Conch'], ['🪸', 'Brain coral'], ['🦆', 'Sea duck'], ['🐸', 'Tide-pool frog'], ['🦞', 'Lobster']]
     .map(([icon, name], i) => ({ id: `s${i}`, icon, name, page: 1, rarity: 'common' })),

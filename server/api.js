@@ -12,12 +12,10 @@ import { createAccounts, MAX_SAVE_BYTES } from './accounts.js';
 import { createBluffOnline } from './bluff.js';
 import { verifyArcade, gameForBoard } from '../public/js/arcade/index.js';
 import * as L from '../public/js/league.js';
-import { sanitize as ugcSanitize, replay as ugcReplay } from '../public/js/maker/engine.js';
 
 const MAX_BODY = 64 * 1024;
 // a vote needs a real play: 10+ seconds, some input and a score (an empty throwaway run doesn't earn one)
-const realPlay = (sim, log) => (sim.tick || 0) >= 600 && Array.isArray(log) && log.length >= 3 && (sim.score || 0) > 0;
-const LIMITS = { daily: 60, deep: 600, blocksDaily: 3000, blocks: 5000, stars: 400, ugc: 40000 };
+const LIMITS = { daily: 60, deep: 600, blocksDaily: 3000, blocks: 5000, stars: 400 };
 const TOP_N = 50;
 const KEEP_PER_BOARD = 1000;
 
@@ -80,6 +78,12 @@ function rateLimiter({ capacity = 40, refillPerSec = 0.5 } = {}) {
 
 export function createApi(store, { now = () => new Date(), origin = process.env.ALLOWED_ORIGIN || '*', rate = {} } = {}) {
   const { db } = store;
+  // community games were removed: drop their stored games and leaderboards
+  if (db.creations || Object.keys(db.boards || {}).some((b) => b.startsWith('ugc:'))) {
+    delete db.creations;
+    for (const b of Object.keys(db.boards || {})) if (b.startsWith('ugc:')) delete db.boards[b];
+    store.dirty();
+  }
   const limit = rateLimiter(rate);
   const fail = (status, error) => Object.assign(new Error(error), { status });
   const accounts = createAccounts({ store, now, fail, players: db.players });
@@ -184,114 +188,7 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
   }
 
   // anonymous usage counts the app may send (see /privacy.html)
-  const METRIC_EVENTS = new Set(['open', 'ret', 'onboard', 'game', 'share', 'ref', 'tide', 'chest', 'signup', 'publish']);
-
-  // ---- community games (Creator Studio)
-  function ugcSummary(rec, me) {
-    const spec = rec.specs[rec.version];
-    // only players who actually played (and aren't the creator) count
-    const rs = Object.entries(rec.ratings || {}).filter(([pid]) => pid !== rec.owner && rec.plays?.[pid]).map(([, s]) => s);
-    const reports = Object.entries(rec.reports || {}).filter(([pid, v]) => pid !== rec.owner && (v === true || v === rec.version)).length;
-    const week = Date.now() - 7 * 86400000;
-    return {
-      id: rec.id, version: rec.version, title: spec.title, description: spec.description, template: spec.template, hero: spec.hero, palette: spec.palette,
-      owner: db.players[rec.owner]?.name || 'Creator', mine: rec.owner === me, createdAt: rec.createdAt, updatedAt: rec.updatedAt, history: rec.history,
-      rating: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0, ratings: rs.length,
-      plays: Object.values(rec.plays || {}).reduce((a, b) => a + b, 0), players: Object.keys(rec.plays || {}).length,
-      recentPlays: Object.values(rec.playedAt || {}).filter((t) => t > week).length, reports,
-      underReview: !rec.cleared && reports >= 3, remix: spec.remix || null, jam: spec.jam || null, appeal: rec.owner === me ? rec.appeal || null : undefined,
-      remixes: Object.values(db.creations || {}).filter((o) => o.specs?.[o.version]?.remix?.id === rec.id).length,
-      myRating: rec.ratings?.[me] || 0, mePlayed: !!rec.plays?.[me],
-    };
-  }
-  function handleUgc(body) {
-    auth(body);
-    db.creations ||= {};
-    const id = body.id;
-    if (typeof id !== 'string' || !/^[a-z0-9]{8}$/.test(id)) throw fail(400, 'bad id');
-    const rec = db.creations[id];
-    const t = now().getTime();
-    switch (body.action) {
-      case 'publish': {
-        if (rec && rec.owner !== body.playerId) throw fail(403, "That's someone else's game");
-        let spec;
-        try { spec = ugcSanitize(body.spec); } catch (e) { throw fail(400, e.message); }
-        // the server writes the remix credit from the original's record, and only takes this week's jam
-        if (spec.remix) {
-          const o = db.creations?.[spec.remix.id];
-          if (!o || spec.remix.id === id) delete spec.remix;
-          else spec.remix = { id: o.id, title: o.specs[o.version].title, owner: db.players[o.owner]?.name || 'Creator' };
-        }
-        if (spec.jam && spec.jam !== weekKey(now())) delete spec.jam;
-        if (!rec && Object.values(db.creations).filter((r) => r.owner === body.playerId).length >= 20) throw fail(400, 'You can publish up to 20 games');
-        if (!rec && Object.keys(db.creations).length >= 5000) throw fail(503, 'Studio is full right now');
-        const r = rec || { id, owner: body.playerId, version: 0, specs: {}, history: [], createdAt: t, ratings: {}, plays: {}, playedAt: {}, reports: {} };
-        r.version++;
-        r.specs[r.version] = spec;
-        for (const v of Object.keys(r.specs)) if (Number(v) <= r.version - 10) delete r.specs[v];
-        r.history = [...r.history, { v: r.version, at: t, note: String(body.note || '').slice(0, 120) || (r.version === 1 ? 'First release' : 'Updated') }].slice(-20);
-        r.updatedAt = t;
-        r.cleared = false; // a new version is reviewed fresh
-        db.creations[id] = r;
-        store.dirty();
-        return { ok: true, version: r.version };
-      }
-      case 'delete': {
-        if (!rec) return { ok: true };
-        if (rec.owner !== body.playerId) throw fail(403, "That's someone else's game");
-        delete db.creations[id];
-        for (const bid of Object.keys(db.boards)) if (bid.startsWith(`ugc:${id}-`)) delete db.boards[bid];
-        store.dirty();
-        return { ok: true };
-      }
-      case 'rate':
-      case 'play':
-      case 'report': {
-        if (!rec) throw fail(404, 'That game was removed');
-        if (body.action !== 'play' && rec.owner === body.playerId) throw fail(403, "You can't rate or report your own game");
-        // only a play the server replayed counts
-        if (body.action !== 'play' && !rec.verified?.[body.playerId]) throw fail(403, 'Play it first');
-        if (body.action === 'rate') {
-          const s = Math.round(Number(body.stars));
-          if (!(s >= 1 && s <= 5)) throw fail(400, 'stars must be 1-5');
-          (rec.ratings ||= {})[body.playerId] = s;
-        } else if (body.action === 'play') {
-          if (Array.isArray(body.log)) {
-            const v = Number(body.version) || rec.version;
-            const sp = rec.specs?.[v];
-            const seed = Number(body.seed);
-            if (!sp || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff || body.log.length > 20000) throw fail(400, 'bad run');
-            const r = ugcReplay(sp, seed, body.log);
-            if (!r.ok || !r.sim.over) throw fail(422, 'replay failed');
-            // a real play: at least 10 seconds (an empty throwaway run doesn't earn a vote)
-            if (realPlay(r.sim, body.log)) (rec.verified ||= {})[body.playerId] = true;
-          }
-          (rec.plays ||= {})[body.playerId] = Math.min(99999, (rec.plays[body.playerId] || 0) + 1);
-          (rec.playedAt ||= {})[body.playerId] = t;
-        } else (rec.reports ||= {})[body.playerId] = rec.version;
-        store.dirty();
-        return { ok: true };
-      }
-      case 'appeal': {
-        if (!rec) throw fail(404, 'That game was removed');
-        if (rec.owner !== body.playerId) throw fail(403, 'Not your game');
-        rec.appeal = { note: String(body.note || '').slice(0, 200), at: t };
-        store.dirty();
-        return { ok: true };
-      }
-      case 'moderate': {
-        // a moderator (ADMIN_KEY) clears a held game or removes it
-        if (!process.env.ADMIN_KEY || body.admin !== process.env.ADMIN_KEY) throw fail(403, 'moderators only');
-        if (!rec) throw fail(404, 'no such game');
-        if (body.decision === 'remove') delete db.creations[id];
-        else { rec.cleared = true; rec.reports = {}; }
-        store.dirty();
-        return { ok: true };
-      }
-      default:
-        throw fail(400, 'unknown action');
-    }
-  }
+  const METRIC_EVENTS = new Set(['open', 'ret', 'onboard', 'game', 'share', 'ref', 'tide', 'chest', 'signup']);
 
   // ---- online matches (chess / ludo): each player only writes their own moves
   const MATCH_CODE = /^[A-HJ-NP-Z2-9]{5}$/;
@@ -446,19 +343,6 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
     }
 
     const key = String(body.key || '');
-    if (board === 'ugc') {
-      const [id, v] = key.split('-');
-      const rec = db.creations?.[id];
-      const spec = rec?.specs?.[Number(v)];
-      if (!spec) throw fail(404, 'unknown game version');
-      const seed = Number(body.seed);
-      if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw fail(400, 'bad seed');
-      const r = ugcReplay(spec, seed, log);
-      if (!r.ok) throw fail(422, 'replay failed: ' + r.reason);
-      if (typeof body.score === 'number' && body.score !== r.sim.score) throw fail(422, 'score mismatch');
-      if (realPlay(r.sim, log)) (rec.verified ||= {})[body.playerId] = true;
-      return { ok: true, ...record(boardId('ugc', key), body.playerId, r.sim.score), verified: r.sim.score };
-    }
     if (!acceptableKeys(board, now()).includes(key)) throw fail(422, 'this board is closed');
 
     let score;
@@ -534,22 +418,6 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
           me: myIdx >= 0 ? { rank: myIdx + 1, score: ranked[myIdx][1].score } : null,
         }, origin);
       }
-      if (req.method === 'GET' && url.pathname === '/api/ugc') {
-        const me = url.searchParams.get('playerId');
-        const id = url.searchParams.get('id');
-        if (id) {
-          const rec = db.creations?.[id];
-          if (!rec) throw fail(404, 'That game was removed');
-          return send(res, 200, { ...ugcSummary(rec, me), specs: rec.specs, spec: rec.specs[rec.version] }, origin);
-        }
-        // games held for review stay visible to their creator (with a note), not to the shelves
-        if (url.searchParams.get('held') && process.env.ADMIN_KEY && url.searchParams.get('key') === process.env.ADMIN_KEY) {
-          // the moderator's queue: held games with any appeal from their creator
-          return send(res, 200, { games: Object.values(db.creations || {}).map((r) => ({ ...ugcSummary(r, me), appeal: r.appeal || null })).filter((g) => g.underReview) }, origin);
-        }
-        const games = Object.values(db.creations || {}).map((r) => ugcSummary(r, me)).filter((g) => !g.underReview || g.mine);
-        return send(res, 200, { games }, origin);
-      }
       if (req.method === 'GET' && url.pathname === '/api/match') {
         const code = url.searchParams.get('code');
         const m = typeof code === 'string' && db.matches?.[code];
@@ -610,10 +478,6 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
           auth(body);
           delete db.players[body.playerId];
           for (const b of Object.values(db.boards)) delete b[body.playerId];
-          for (const [cid, r] of Object.entries(db.creations || {})) {
-            if (r.owner === body.playerId) delete db.creations[cid];
-            else for (const k of ['ratings', 'plays', 'playedAt', 'reports']) if (r[k]) delete r[k][body.playerId];
-          }
           store.dirty();
           return send(res, 200, { ok: true }, origin);
         }
@@ -623,8 +487,6 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
           const p = auth(body);
           return send(res, 200, bluff.handle({ ...body, name: p.name }), origin);
         }
-        case '/api/ugc':
-          return send(res, 200, handleUgc(body), origin);
         case '/api/scores':
           return send(res, 200, await handleScore(body), origin);
         default:

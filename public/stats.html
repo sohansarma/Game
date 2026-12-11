@@ -181,7 +181,7 @@ const fmt = (n) => Number(n || 0).toLocaleString('en-US');
 const NS = 'http://www.w3.org/2000/svg';
 
 // game ids (as the game reports them) → names people know
-const NAMES = { tidepop: ['🐚', 'Shell Swap'], reef: ['🧱', 'Reef Blocks'], community: ['🎨', 'Community games'] };
+const NAMES = { tidepop: ['🐚', 'Shell Swap'], reef: ['🧱', 'Reef Blocks'] };
 for (const g of ARCADE) NAMES[g.id] = [g.icon, g.title];
 const gameName = (id) => (NAMES[id] ? `${NAMES[id][0]} ${NAMES[id][1]}` : id);
 
