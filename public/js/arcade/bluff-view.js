@@ -1,3 +1,4 @@
+import { pixelRatio } from '../perf.js';
 // Bluff renderer: a green-baize card table with real-looking playing cards,
 // three sea-creature opponents, speech bubbles, a face-down pile and the big
 // "BLUFF!" reveal. All game logic lives in bluff.js – this file only draws
@@ -310,7 +311,7 @@ export default class BluffView {
   // ---------------------------------------------------------------- layout
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = pixelRatio(2.5);
     this.dpr = dpr;
     this.W = rect.width; this.H = rect.height;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));

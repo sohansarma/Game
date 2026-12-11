@@ -1,3 +1,4 @@
+import { pixelRatio } from './perf.js';
 // Canvas renderer + drag-and-drop input for Reef Blocks.
 
 import { PIECES, SIZE } from './blocks.js';
@@ -33,7 +34,7 @@ export class BlocksView {
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = pixelRatio(2.5);
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));

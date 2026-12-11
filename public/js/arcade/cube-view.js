@@ -1,3 +1,4 @@
+import { pixelRatio } from '../perf.js';
 // Cube Twist renderer + input: a real 3D cube on a canvas (no libraries).
 //  • swipe across a sticker to turn that layer (middle slices too)
 //  • drag the space around the cube to look around it
@@ -55,7 +56,7 @@ export default class CubeView {
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = pixelRatio(2.5);
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));

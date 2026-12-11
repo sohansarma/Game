@@ -1,3 +1,4 @@
+import { pixelRatio } from './perf.js'; // first: caps frame rate before anything starts drawing
 // Tidepop – app controller: screens, flows, progression, leaderboards.
 
 import { Game, replay, SPECIAL } from './engine.js';
@@ -782,7 +783,7 @@ function showPool(slotId = 'sky') {
   let hits = [];
   const fit = () => {
     const r = canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = pixelRatio(2.5);
     canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   };

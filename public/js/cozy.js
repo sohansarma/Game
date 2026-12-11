@@ -1,3 +1,4 @@
+import { pixelRatio, isPhone } from './perf.js';
 // Cozy mode – an optional night-time ambience for the whole game:
 //  • soundscapes, synthesised live (no audio files): rain, fireplace,
 //    night ocean, or rain + fireplace; distant thunder with rain
@@ -381,6 +382,8 @@ function startVisuals() {
   const frame = (now) => {
     raf = requestAnimationFrame(frame);
     if (document.hidden) { last = now; return; } // pause in the background
+    // the backdrop is soft and slow: 30 fps is plenty on phones and halves its heat
+    if (isPhone && now - last < 30) return;
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     scene.frame(dt, now, { reducedMotion: cfg.reducedMotion });
@@ -399,7 +402,7 @@ function size() {
   W = window.innerWidth; H = window.innerHeight;
   scene.vibe = cfg.cozySound;
   scene.resize(W, H);
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = pixelRatio(2);
   glass.el.width = Math.round(W * dpr); glass.el.height = Math.round(H * dpr);
   glass.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   beads = [];

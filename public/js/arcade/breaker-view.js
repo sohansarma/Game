@@ -1,3 +1,4 @@
+import { pixelRatio } from '../perf.js';
 // Coral Breaker renderer + input.
 import { WW, WH, COLS, BRICK_H, BRICK_TOP, PADDLE_Y, BALL_R } from './breaker.js';
 import { sfx, haptic } from '../audio.js';
@@ -37,7 +38,7 @@ export default class BreakerView {
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = pixelRatio(2.5);
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));

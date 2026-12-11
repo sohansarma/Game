@@ -1,3 +1,4 @@
+import { pixelRatio, isPhone } from '../perf.js';
 // A real 3D Bluff table (WebGL via three.js), used by the "3D" table view.
 //
 // The table view (bluff-view.js) still owns the game: its layout, the cards on the
@@ -29,9 +30,10 @@ export class Table3D {
     this.canvas.className = 'bluff-3d';
     this.canvas.setAttribute('aria-hidden', 'true');
     view.canvas.parentElement.insertBefore(this.canvas, view.canvas); // behind the 2D layer
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: !isPhone, alpha: true, powerPreference: isPhone ? 'default' : 'high-performance' });
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // soft shadows sample the shadow map many times per pixel: too hot for phones
+    this.renderer.shadowMap.type = isPhone ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.setClearColor(0x000000, 0);
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.02, 20);
@@ -45,7 +47,7 @@ export class Table3D {
     this.scene.add(new THREE.HemisphereLight(0xfff4e0, 0x2a1a10, 0.75));
     const lamp = new THREE.DirectionalLight(0xffe2b8, 1.65);
     lamp.castShadow = true;
-    lamp.shadow.mapSize.set(1024, 1024);
+    lamp.shadow.mapSize.set(isPhone ? 512 : 1024, isPhone ? 512 : 1024);
     lamp.shadow.bias = -0.0006;
     lamp.shadow.radius = 4;
     this.lamp = lamp;
@@ -96,7 +98,7 @@ export class Table3D {
   layout() {
     const v = this.view;
     const W = v.W, H = v.H, s = this.s;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(pixelRatio(isPhone ? 1.75 : 2));
     this.renderer.setSize(W, H, false);
     this.canvas.style.width = '100%'; this.canvas.style.height = '100%';
     this.camera.aspect = W / H;

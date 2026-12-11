@@ -1,3 +1,4 @@
+import { pixelRatio } from '../perf.js';
 // Deep Miner renderer + input.
 import { W, T, INFO, SHOP_ITEMS, SHOP_EVERY } from './miner.js';
 import { sfx, haptic } from '../audio.js';
@@ -52,7 +53,7 @@ export default class MinerView {
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = pixelRatio(2.5);
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
