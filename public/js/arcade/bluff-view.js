@@ -14,9 +14,6 @@ import { woodTexture, softShadow } from './table.js';
 import { sfx, haptic } from '../audio.js';
 import { load } from '../storage.js';
 
-/** Table looks: flat (normal) or a real 3D table. */
-export const VIEW_MODES = ['flat', '3d'];
-// the 3D view draws the table with WebGL (bluff-3d.js, loaded only when picked)
 
 const RED = '#c0182b', INK = '#15151d';
 const isRed = (c) => suitOf(c) === 1 || suitOf(c) === 2;
@@ -261,9 +258,7 @@ export default class BluffView {
     this.me = sim.players[t0]?.human ? t0 : humans.find((i) => i >= t0) ?? humans[0];
     this.cover = this.multi;
     this.hidden = false; // pass & play: the last person's cards are turned down once they've acted
-    this.mode = load().settings?.bluffView === 'glasses' ? '3d' : VIEW_MODES.includes(load().settings?.bluffView) ? load().settings.bluffView : 'flat';
     this.resize();
-    if (this.mode !== 'flat') this.load3d();
     if (typeof ResizeObserver !== 'undefined') { this.sizeObs = new ResizeObserver(() => { if (!this.destroyed) this.resize(); }); this.sizeObs.observe(this.canvas); }
     this.bind();
     this.loop = this.loop.bind(this);
@@ -296,7 +291,6 @@ export default class BluffView {
     clearTimeout(this.stepTimer);
     clearTimeout(this.freshTimer);
     this.callEl?.remove();
-    this.t3?.dispose();
     this.sim.stop?.(); // online: stop polling
   }
 
@@ -333,7 +327,7 @@ export default class BluffView {
     const handTop = handY - this.ch * 0.5 - this.ch * 0.2 - 22 - this.ch * 0.23; // label + room for a second row
     const above = this.ch * 0.95 + 17, below = this.ch * 0.74 + 52;
     // a leaning table keeps its near half big: sit the pile a little closer to you in 3D
-    const mid = topBottom + (handTop - topBottom - above - below) * (this.mode === '3d' ? 0.68 : 0.5) + above;
+    const mid = topBottom + (handTop - topBottom - above - below) * 0.5 + above;
     this.pileC = { x: W / 2, y: clamp(mid, TH * 0.38, Math.max(TH * 0.38, TH * 0.56)) };
     const side = Math.max(this.R + 10, W * 0.11);
     const sideY = this.pileC.y - this.ch * 0.45;
@@ -350,47 +344,16 @@ export default class BluffView {
     this.woodImg = woodTexture('walnut', 512, 512);
     // the pile keeps its look, re-laid on the new table
     if (this.d?.pile) this.d.pile = this.d.pile.map((k, i) => ({ ...k, ...this.pileSpot(k.c, i) }));
-    this.t3?.layout();
     if (this.callEl && !this.callEl.hidden) this.renderCallChip();
-  }
-
-  /** Switch the table look (flat / 3d) on the fly. */
-  setMode(mode) {
-    if (!VIEW_MODES.includes(mode)) return;
-    this.mode = mode;
-    if (mode === 'flat') { this.t3?.dispose(); this.t3 = null; }
-    else this.load3d();
-    this.resize();
-    if (this.callEl && !this.callEl.hidden) this.renderCallChip();
-  }
-
-  /** Load the WebGL table the first time 3D is picked (the flat table shows meanwhile). */
-  load3d() {
-    if (this.t3) return Promise.resolve();
-    return (this.t3Loading ||= this.make3d().finally(() => { this.t3Loading = null; }));
-  }
-  async make3d() {
-    try {
-      const m = await import('./bluff-3d.js');
-      if (this.destroyed || this.mode === 'flat') return;
-      if (!m.webglOK()) throw new Error('no WebGL');
-      this.t3 = new m.Table3D(this);
-      this.renderCallChip();
-    } catch {
-      // no 3D on this device: stay on the flat table
-      this.failed3d = true;
-      this.mode = 'flat';
-    }
   }
 
   /** Table space → screen space: where a point on the (possibly tilted) table appears, and how big. */
   project(x, y) {
-    return this.t3 && this.mode !== 'flat' ? this.t3.project(x, y) : { x, y, k: 1 };
+    return { x, y, k: 1 };
   }
   /** A seat as seen on screen (your own seat is your hand, which is never tilted). */
   screenSeat(p) {
     if (this.isMe(p)) return { x: this.W / 2, y: this.handY, k: 1 };
-    if (this.t3 && this.mode !== 'flat') return this.t3.seatOnScreen(p);
     return { ...this.seat(p), k: 1 };
   }
 
@@ -895,28 +858,23 @@ export default class BluffView {
 
   draw(now) {
     const ctx = this.ctx, W = this.W, H = this.H;
-    const three = this.t3 && this.mode !== 'flat';
-    if (three) this.t3.render(now);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     let sx = 0;
     if (this.shake && now - this.shake < 300 && !this.reduced) sx = Math.sin((now - this.shake) / 18) * 4 * (1 - (now - this.shake) / 300);
     ctx.save();
     ctx.translate(sx, 0);
-    if (!three) {
-      this.drawTable(ctx, W, H);
-      for (let p = 0; p < this.n; p++) if (p !== this.me) { this.drawFan(ctx, p); this.drawAvatar(ctx, p, now, this.seat(p)); }
-      this.drawPile(ctx, now);
-    }
+    this.drawTable(ctx, W, H);
+    for (let p = 0; p < this.n; p++) if (p !== this.me) { this.drawFan(ctx, p); this.drawAvatar(ctx, p, now, this.seat(p)); }
+    this.drawPile(ctx, now);
     this.drawFront(ctx, now);
     ctx.restore();
   }
 
   /** Everything above the table: cards in flight, your hand, labels, reveals, speech bubbles. */
   drawFront(ctx, now) {
-    const d = this.d, three = this.t3 && this.mode !== 'flat';
-    if (three) this.drawPlaque(ctx, true);
-    else for (const f of this.flying) {
+    const d = this.d;
+    for (const f of this.flying) {
       const t = clamp((now - f.t0) / f.dur, 0, 1);
       const base = f.small ? 0.55 : 1;
       if (t <= 0) { this.drawCard(ctx, f.c, f.from.x, f.from.y, f.from.rot || 0, { scale: base }); continue; }
@@ -1276,5 +1234,4 @@ export const HOW = `<div class="tip">🃏 <b>Tap 1–4 cards</b> and play them <
 <div class="tip">🚨 <b>BLUFF!</b> Tap <b>Call bluff</b> under the pile. Anyone can call it – on their turn or not, even after passing – any time after a play, until the next cards go down on top of it. Only that last play is turned over: a liar picks up the whole pile, but if it was true, the caller does. Whoever was proved right leads next.</div>
 <div class="tip">🏆 Empty your hand and survive any call on that last play, and you're out: 🥇, then 🥈, 🥉… The last player still holding cards loses. <b>League:</b> finish 1st or 2nd to reach a table of sharper bots; 3rd or 4th ends the run. Bonus points for every liar you catch and every lie you get away with.</div>
 <div class="tip">👥 <b>Pass & play:</b> 2–4 people (plus bots if you like) share one phone. A <b>“pass the phone”</b> screen hides the cards between turns, and everyone's BLUFF button stays on screen. Optional house rule: holding all four of a rank, you discard them.</div>
-<div class="tip">🧊 <b>Table view:</b> the button next to ⏸ switches between the normal table and a <b>3D</b> table – real perspective, with the other players holding up their cards.</div>
 <div class="tip">🌐 <b>Online:</b> create a table, share the 5-letter code, and friends join on their own phones (bots can fill empty seats). The server deals and keeps every hand secret – you only ever see your own cards. The first BLUFF to reach the table counts. Leave, or go quiet on your turn for a while, and a bot takes your seat so the game goes on.</div>`;

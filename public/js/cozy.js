@@ -314,20 +314,45 @@ function thunder(near) {
   if (!audio || !active) return;
   const { ctx } = audio;
   const t = ctx.currentTime;
-  const len = 5 + near * 3;
+  const len = 6 + near * 4;
+  // 1. a close strike starts with a sharp crack (high frequencies die off with distance)
+  if (near > 0.55) {
+    const crack = ctx.createBufferSource();
+    crack.buffer = noiseBuffer(ctx, 0.6, 'white');
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 900;
+    const cg = ctx.createGain();
+    const p = (near - 0.55) * 2.2;
+    cg.gain.setValueAtTime(0.0001, t);
+    cg.gain.exponentialRampToValueAtTime(p, t + 0.01);
+    // a few tearing sub-cracks
+    cg.gain.setValueAtTime(p * 0.3, t + 0.06); cg.gain.setValueAtTime(p * 0.8, t + 0.09);
+    cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    crack.connect(hp); hp.connect(cg); cg.connect(audio.bus);
+    crack.start(t); crack.stop(t + 0.6);
+  }
+  // 2. the rumble: sound arriving from every part of a kilometres-long channel at different
+  //    times, so it rolls – loud bursts and lulls – instead of one smooth swell
   const src = ctx.createBufferSource();
   src.buffer = noiseBuffer(ctx, len, 'brown');
   const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
-  lp.frequency.setValueAtTime(120 + near * 260, t);
-  lp.frequency.exponentialRampToValueAtTime(60, t + len);
+  lp.frequency.setValueAtTime(180 + near * 420, t);
+  lp.frequency.exponentialRampToValueAtTime(55, t + len);
+  const body = ctx.createBiquadFilter(); body.type = 'peaking'; body.frequency.value = 70; body.gain.value = 6; body.Q.value = 0.8;
   const g = ctx.createGain();
-  const peak = 0.8 + near * 0.9; // the bus applies the volume
+  const peak = 0.7 + near * 1.0; // the bus applies the volume
   g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(peak, t + 0.25 + (1 - near) * 0.9);
-  g.gain.setTargetAtTime(peak * 0.55, t + 1.2, 0.5);
-  g.gain.setTargetAtTime(peak * 0.8, t + 1.9, 0.3);
-  g.gain.setTargetAtTime(0.0001, t + 2.6, len / 4);
-  src.connect(lp); lp.connect(g); g.connect(audio.bus);
+  g.gain.exponentialRampToValueAtTime(peak, t + 0.12 + (1 - near) * 0.9);
+  let at = t + 0.5 + (1 - near) * 0.6, level = peak;
+  while (at < t + len * 0.75) {
+    level *= 0.78 + Math.random() * 0.18;
+    const dip = 0.35 + Math.random() * 0.3;
+    g.gain.setTargetAtTime(level * dip, at, 0.12 + Math.random() * 0.2); // lull
+    at += 0.25 + Math.random() * 0.6;
+    g.gain.setTargetAtTime(level, at, 0.06 + Math.random() * 0.1); // next roll
+    at += 0.2 + Math.random() * 0.5;
+  }
+  g.gain.setTargetAtTime(0.0001, at, len / 6);
+  src.connect(lp); lp.connect(body); body.connect(g); g.connect(audio.bus);
   src.start(t); src.stop(t + len);
 }
 

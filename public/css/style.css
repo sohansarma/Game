@@ -713,8 +713,6 @@ button.rv-row { color: inherit; border: 0; text-align: left; font: inherit; curs
 .bluff-clean .arcade-controls { margin-bottom: 0; }
 /* the pause and 2D/3D buttons float over the table's top edge: start the table just below them */
 .bluff-clean .board-wrap { margin-top: 46px; }
-.board-wrap canvas.bluff-3d { pointer-events: none; }
-.bluff-view-btn { font: 800 .95rem system-ui, sans-serif; color: #ffe3a3; }
 .bluff-status { font-weight: 700; color: rgba(255,240,215,0.85); }
 .bluff-hint { flex-basis: 100%; text-align: center; color: rgba(255,240,215,0.75); }
 .bluff-hint.warn { color: #ffcc80; }
