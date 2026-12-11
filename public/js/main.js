@@ -1,3 +1,4 @@
+import { pixelRatio } from './perf.js'; // first: caps frame rate before anything starts drawing
 // Tidepop – app controller: screens, flows, progression, leaderboards.
 
 import { Game, replay, SPECIAL } from './engine.js';
@@ -782,7 +783,7 @@ function showPool(slotId = 'sky') {
   let hits = [];
   const fit = () => {
     const r = canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = pixelRatio(2.5);
     canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   };
@@ -2375,39 +2376,6 @@ function applyTable(el, id) {
   el.style.backgroundImage = on ? tableBackgroundCSS() : '';
   // Android tints its status and navigation bars with the theme colour: match the wooden table
   setThemeColor(on ? TABLE_THEME : undefined);
-  if (id === 'bluff') addBluffViewButton(el);
-}
-
-// Bluff's table look: Normal (flat) ↔ 3D (a real 3D table)
-const BLUFF_VIEWS = { flat: ['2D', 'Normal table'], '3d': ['3D', '3D table'] };
-function addBluffViewButton(el) {
-  const hud = $('.hud', el);
-  if (!hud || $('#bluff-view', hud)) return;
-  const b = document.createElement('button');
-  b.className = 'icon-btn bluff-view-btn';
-  b.id = 'bluff-view';
-  const paint = () => {
-    const m = load().settings.bluffView === 'glasses' ? '3d' : BLUFF_VIEWS[load().settings.bluffView] ? load().settings.bluffView : 'flat';
-    b.textContent = BLUFF_VIEWS[m][0];
-    b.setAttribute('aria-label', `Table view: ${BLUFF_VIEWS[m][1]} – tap to change`);
-  };
-  paint();
-  b.onclick = async () => {
-    sfx.tap();
-    const order = Object.keys(BLUFF_VIEWS);
-    const cur = load().settings.bluffView === 'glasses' ? '3d' : BLUFF_VIEWS[load().settings.bluffView] ? load().settings.bluffView : 'flat';
-    const next = order[(order.indexOf(cur) + 1) % order.length];
-    update((d) => { d.settings.bluffView = next; });
-    view?.setMode?.(next);
-    paint();
-    if (next !== 'flat') {
-      // the 3D table loads on first use; if this device can't draw it, say so and stay flat
-      await view?.load3d?.();
-      if (view?.failed3d) { update((d) => { d.settings.bluffView = 'flat'; }); paint(); toast("This device can't show the 3D table – staying on the normal one"); return; }
-    }
-    toast(BLUFF_VIEWS[next][1]);
-  };
-  $('#ar-pause', hud)?.after(b);
 }
 
 // ------------------------------------------------------------------ play a friend (chess / ludo)

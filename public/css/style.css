@@ -551,6 +551,16 @@ body.cozy .missions, body.cozy .game-card, body.cozy .card, body.cozy .pip-card,
   -webkit-backdrop-filter: blur(7px) saturate(1.15);
   backdrop-filter: blur(7px) saturate(1.15);
 }
+/* phones: re-blurring the moving scene behind every card each frame heats them up, so use solid glass */
+@media (pointer: coarse) {
+  body.cozy .missions, body.cozy .game-card, body.cozy .card, body.cozy .pip-card, body.cozy .account-nudge, body.cozy .hud .box, body.cozy .tide-card, body.cozy .pool-comfort {
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  body.cozy .missions, body.cozy .game-card, body.cozy .card, body.cozy .pip-card, body.cozy .account-nudge, body.cozy .hud .box, body.cozy .tide-card, body.cozy .pool-comfort {
+    background-image: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.02)), linear-gradient(var(--panel), var(--panel)), linear-gradient(rgba(8,10,20,.45), rgba(8,10,20,.45));
+  }
+  .modal { backdrop-filter: none; }
+}
 body.cozy { --panel: rgba(18, 22, 40, 0.5); }
 body.cozy[data-vibe="fire"], body.cozy[data-vibe="rainfire"] { --panel: rgba(40, 22, 14, 0.52); }
 body.cozy[data-vibe="ocean"] { --panel: rgba(4, 28, 48, 0.48); }
@@ -703,8 +713,6 @@ button.rv-row { color: inherit; border: 0; text-align: left; font: inherit; curs
 .bluff-clean .arcade-controls { margin-bottom: 0; }
 /* the pause and 2D/3D buttons float over the table's top edge: start the table just below them */
 .bluff-clean .board-wrap { margin-top: 46px; }
-.board-wrap canvas.bluff-3d { pointer-events: none; }
-.bluff-view-btn { font: 800 .95rem system-ui, sans-serif; color: #ffe3a3; }
 .bluff-status { font-weight: 700; color: rgba(255,240,215,0.85); }
 .bluff-hint { flex-basis: 100%; text-align: center; color: rgba(255,240,215,0.75); }
 .bluff-hint.warn { color: #ffcc80; }

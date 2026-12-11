@@ -1,3 +1,4 @@
+import { pixelRatio } from '../perf.js';
 // Crab Catch renderer + input.
 import { HOLES, GAME_TICKS } from './catch.js';
 import { eighthAt } from './catch.js';
@@ -38,7 +39,7 @@ export default class CatchView {
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = pixelRatio(2.5);
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));

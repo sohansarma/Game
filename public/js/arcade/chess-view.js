@@ -1,3 +1,4 @@
+import { pixelRatio } from '../perf.js';
 // Chess table: wooden board, Staunton pieces, drag & drop or tap-tap,
 // sliding moves, promotion picker, player bars with clocks and captured
 // material, move list, takeback / hint / flip / draw / resign.
@@ -66,7 +67,7 @@ export default class ChessView {
   // ---------------- layout
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = pixelRatio(2.5);
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));

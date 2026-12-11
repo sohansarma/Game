@@ -1,3 +1,4 @@
+import { pixelRatio } from '../perf.js';
 // Ludo table: rotating board (your colour sits bottom-left), a name tag per
 // seat and ONE dice tray that travels to whoever's turn it is – it sits right
 // beside that player's name tag (top row or bottom row, on their side), and
@@ -173,7 +174,7 @@ export default class LudoView {
   // ---------------- layout
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = pixelRatio(2.5);
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));

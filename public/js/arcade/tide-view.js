@@ -1,3 +1,4 @@
+import { pixelRatio } from '../perf.js';
 // Tide of the Day – board + colour buttons.
 import { N, PALETTE, SYMBOLS, COLORS, region } from './tide.js';
 import { sfx, haptic } from '../audio.js';
@@ -33,7 +34,7 @@ export default class TideView {
 
   resize() {
     const r = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = pixelRatio(2.5);
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.round(r.width * dpr));
     this.canvas.height = Math.max(1, Math.round(r.height * dpr));

@@ -1,3 +1,4 @@
+import { pixelRatio } from '../perf.js';
 // Renderer + input for player-made games (all Maker templates).
 import { WW, WH, PALETTES } from './engine.js';
 import { sfx, haptic } from '../audio.js';
@@ -34,7 +35,7 @@ export default class MakerView {
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = pixelRatio(2.5);
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));

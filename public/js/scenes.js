@@ -53,6 +53,72 @@ function cloudSprite(w, h, tint, alpha) {
   });
 }
 
+/** A tile of fine rain: thin vertical streaks, faint tail → brighter head (motion blur). */
+function rainSheet(w, h, n, len, lw, alpha) {
+  return sprite(w, h, (c) => {
+    c.lineCap = 'round';
+    for (let i = 0; i < n; i++) {
+      const x = Math.random() * w, y = Math.random() * h, l = len * rand(0.6, 1.4), a = alpha * rand(0.4, 1);
+      const g = c.createLinearGradient(0, y, 0, y + l);
+      g.addColorStop(0, 'rgba(190,205,230,0)');
+      g.addColorStop(0.75, `rgba(200,214,238,${a * 0.7})`);
+      g.addColorStop(1, `rgba(225,235,250,${a})`);
+      c.strokeStyle = g; c.lineWidth = lw * rand(0.7, 1.2);
+      c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + l); c.stroke();
+      // wrap so the tile repeats seamlessly
+      if (y + l > h) { c.beginPath(); c.moveTo(x, y - h); c.lineTo(x, y + l - h); c.stroke(); }
+    }
+  });
+}
+
+/** One close raindrop: a long, soft, slightly out-of-focus streak with a bright head. */
+function dropStreak(len, lw) {
+  return sprite(lw * 6, len + lw * 6, (c, w, h) => {
+    const g = c.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, 'rgba(200,215,240,0)');
+    g.addColorStop(0.6, 'rgba(205,218,242,0.35)');
+    g.addColorStop(0.97, 'rgba(240,246,255,0.9)');
+    g.addColorStop(1, 'rgba(240,246,255,0)');
+    c.strokeStyle = g; c.lineWidth = lw; c.lineCap = 'round';
+    c.shadowColor = 'rgba(210,225,250,0.6)'; c.shadowBlur = lw * 1.5; // out of focus
+    c.beginPath(); c.moveTo(w / 2, lw * 3); c.lineTo(w / 2, h - lw * 3); c.stroke();
+  });
+}
+
+/** Storm cloud base: many soft puffs, dark heavy undersides, ragged edges. */
+function stormCloud(w, h, rgbTop, rgbBottom, alpha, seed) {
+  let s = seed;
+  const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  return sprite(w, h, (c) => {
+    for (let i = 0; i < 220; i++) {
+      const x = rnd() * w, yk = 0.15 + rnd() * 0.6 + Math.sin((x / w) * TAU * 1.5 + seed) * 0.08;
+      const y = h * yk, r = Math.min((0.03 + rnd() * 0.1) * w * (1.2 - yk * 0.6), y * 0.95, (h - y) * 0.95); // stay inside: no hard edges
+      const col = yk < 0.45 ? rgbTop : rgbBottom;
+      const g = c.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(${col},${alpha})`); g.addColorStop(0.6, `rgba(${col},${alpha * 0.45})`); g.addColorStop(1, `rgba(${col},0)`);
+      c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+    }
+  });
+}
+
+/** A lightning channel: midpoint displacement gives the jagged, self-similar path. */
+function channel(x0, y0, x1, y1, rough, depth, rnd) {
+  let pts = [[x0, y0], [x1, y1]];
+  let off = Math.hypot(x1 - x0, y1 - y0) * rough;
+  for (let d = 0; d < depth; d++) {
+    const next = [pts[0]];
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
+      const len = Math.hypot(bx - ax, by - ay) || 1;
+      const k = (rnd() - 0.5) * 2 * off;
+      next.push([(ax + bx) / 2 + (-(by - ay) / len) * k, (ay + by) / 2 + ((bx - ax) / len) * k], pts[i]);
+    }
+    pts = next;
+    off *= 0.52;
+  }
+  return pts;
+}
+
 /** Pine-forest silhouette strip. */
 function treeLine(w, h, color, density, minH, maxH, seed) {
   let s = seed;
@@ -107,12 +173,19 @@ export class Scene {
     this.build();
   }
 
-  /** Lightning: lights the clouds from inside, then flickers. */
+  /** Lightning: 2–4 return strokes a few tens of ms apart, each lighting the clouds from
+   *  inside, then a slower decay. Strong strikes show the bolt; weak ones stay in the clouds. */
   lightning(strength) {
-    // real lightning flickers: 2–3 fast return strokes, then a slower decay
-    const pulses = 2 + (Math.random() < 0.5 ? 1 : 0);
-    this.pulses = Array.from({ length: pulses }, (_, i) => ({ at: this.t + i * rand(0.06, 0.12), s: strength * (i ? rand(0.5, 0.9) : 1) }));
-    this.bolt = strength > 0.7 && this.W ? { x: rand(0.15, 0.85) * this.W, t: 0.3, seed: Math.random() * 1000 } : this.bolt;
+    const pulses = 2 + Math.floor(Math.random() * 3);
+    let at = this.t;
+    this.pulses = Array.from({ length: pulses }, (_, i) => {
+      if (i) at += rand(0.04, 0.13);
+      return { at, s: strength * (i ? rand(0.45, 0.95) : 1) };
+    });
+    if (!this.W) return;
+    const x = rand(0.15, 0.85) * this.W;
+    this.flashX = x; this.flashY = this.H * rand(0.08, 0.2);
+    if (strength > 0.6 && this.horizon) this.bolt = this.makeBolt(x);
   }
 
   build() {
@@ -125,21 +198,40 @@ export class Scene {
     this.starGlow = glowSprite(16, '255,250,235', 0.2);
     // ---- rain: three depth layers of motion-blurred streak sprites
     if (v === 'rain' || v === 'rainfire') {
-      this.streaks = [0.35, 0.6, 1].map((z) => sprite(4 + z * 3, 40 + z * 70, (c, w, h) => {
-        const g = c.createLinearGradient(0, 0, 0, h);
-        g.addColorStop(0, 'rgba(200,215,240,0)');
-        g.addColorStop(0.7, `rgba(205,220,245,${0.25 + z * 0.35})`);
-        g.addColorStop(1, `rgba(230,240,255,${0.4 + z * 0.4})`);
-        c.fillStyle = g;
-        c.beginPath(); c.ellipse(w / 2, h / 2, (w / 2) * (0.35 + z * 0.3), h / 2, 0, 0, TAU); c.fill();
-      }));
-      const n = Math.round((W * H) / 2600);
+      this.horizon = H * 0.74;
+      this.flashX = W / 2; this.flashY = H * 0.12;
+      // far rain is too fine to see drop by drop: it reads as moving curtains, so it is
+      // pre-drawn into tiles that scroll (cheap) – two depths at different speeds
+      const sw = W + H * 0.6;
+      this.sheets = [
+        { img: rainSheet(sw, H * 1.5, Math.round((W * H) / 700), 16, 0.7, 0.3), v: 700, a: 0.85 },
+        { img: rainSheet(sw, H * 1.5, Math.round((W * H) / 2600), 34, 1.1, 0.34), v: 1150, a: 0.8 },
+      ];
+      // close drops are drawn one by one: long, soft and quick
+      this.streaks = [dropStreak(60, 0.9), dropStreak(95, 1.4)];
+      const n = Math.round((W * H) / 14000);
       this.drops = Array.from({ length: n }, () => this.newDrop(true));
       this.splashes = [];
-      this.clouds = [cloudSprite(W * 1.6, H * 0.45, '58,66,92', 0.55), cloudSprite(W * 1.6, H * 0.4, '40,46,68', 0.6)];
-      this.litClouds = cloudSprite(W * 1.6, H * 0.45, '154,166,200', 0.65);
       this.splashDots = [];
-      this.mist = sprite(W, H * 0.35, (c, w, h) => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, 'rgba(150,170,210,0)'); g.addColorStop(1, 'rgba(150,170,210,0.22)'); c.fillStyle = g; c.fillRect(0, 0, w, h); });
+      // heavy storm clouds; the lit copy shows them glowing from inside when lightning fires
+      this.clouds = [stormCloud(W * 1.8, H * 0.42, '62,70,98', '30,35,54', 0.5, 3), stormCloud(W * 1.8, H * 0.36, '48,54,80', '22,26,42', 0.6, 9)];
+      this.litClouds = stormCloud(W * 1.8, H * 0.42, '205,212,245', '120,130,175', 0.6, 3);
+      this.litBuf = sprite(W, H * 0.5, () => {});
+      this.flashGlow = glowSprite(256, '200,210,255', 0.05);
+      // far hills and a tree line on the horizon: black against the sky, revealed by each flash
+      this.hills = sprite(W * 1.2, H * 0.1, (c, w, h) => {
+        c.fillStyle = '#0c1226'; c.beginPath(); c.moveTo(0, h);
+        for (let x = 0; x <= w; x += 8) c.lineTo(x, h * 0.35 + Math.sin(x / 140) * h * 0.18 + Math.sin(x / 47 + 2) * h * 0.08);
+        c.lineTo(w, h); c.closePath(); c.fill();
+      });
+      this.treeRow = treeLine(W * 1.2, H * 0.09, '#070b18', 9, 0.3, 0.75, 17);
+      // wet ground: a dark band that catches a sheen of sky light
+      this.ground = sprite(W, H - this.horizon, (c, w, h) => {
+        const g = c.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, '#070b18'); g.addColorStop(0.3, '#0b1124'); g.addColorStop(1, '#121a30');
+        c.fillStyle = g; c.fillRect(0, 0, w, h);
+      });
+      this.mist = sprite(W, H * 0.3, (c, w, h) => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, 'rgba(150,170,210,0)'); g.addColorStop(0.5, 'rgba(150,170,210,0.12)'); g.addColorStop(1, 'rgba(150,170,210,0)'); c.fillStyle = g; c.fillRect(0, 0, w, h); });
     }
     // ---- fire: embers with a temperature colour ramp, a pulsing hearth glow
     if (v === 'fire' || v === 'rainfire' || v === 'snow') {
@@ -216,9 +308,8 @@ export class Scene {
   }
 
   newDrop(anywhere) {
-    const z = Math.random() ** 1.6; // more far drops than near ones
-    const layer = z < 0.4 ? 0 : z < 0.8 ? 1 : 2;
-    return { x: rand(-0.1, 1.1) * this.W, y: anywhere ? rand(-0.1, 1) * this.H : rand(-0.3, -0.05) * this.H, z, layer, v: 900 + z * 1500 }; // px/s ~ rain's 9 m/s terminal speed
+    const z = Math.random(); // 0 = the back of the close layer … 1 = right in front of you
+    return { x: rand(-0.1, 1.1) * this.W, y: anywhere ? rand(-0.2, 1) * this.H : rand(-0.4, -0.1) * this.H, z, layer: z < 0.65 ? 0 : 1, v: 1500 + z * 1100, len: rand(0.55, 1.15), land: this.horizon + (0.2 + z * 0.8) * (this.H - this.horizon) };
   }
 
   newFlake(anywhere) {
@@ -262,89 +353,158 @@ export class Scene {
 
   rain(dt, t, wind, still) {
     const { ctx, W, H } = this;
-    // storm clouds drifting; lightning lights them from inside
-    const cx = -((t * 6) % (W * 0.6));
-    ctx.drawImage(this.clouds[1], cx, -H * 0.05);
-    ctx.drawImage(this.clouds[0], cx * 1.6 % (W * 0.6) - W * 0.3, H * 0.02);
-    if (this.flash > 0) {
+    const fl = Math.min(1, this.flash);
+    // sky flash: the whole sky lights up, brightest around the strike
+    if (fl > 0.01) {
+      const g = ctx.createLinearGradient(0, 0, 0, this.horizon);
+      g.addColorStop(0, `rgba(170,180,235,${fl * 0.4})`); g.addColorStop(1, `rgba(120,135,200,${fl * 0.22})`);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, this.horizon);
+    }
+    // storm clouds drifting; when lightning fires, they glow from inside around the strike
+    const cw = this.clouds[0].width;
+    const cx = -((t * 5) % (cw - W)), cx2 = -((t * 9 + cw * 0.3) % (cw - W));
+    ctx.drawImage(this.clouds[0], cx, -H * 0.04);
+    if (fl > 0.01) {
+      const b = this.litBuf, bc = b.getContext('2d');
+      bc.globalCompositeOperation = 'source-over';
+      bc.clearRect(0, 0, b.width, b.height);
+      bc.drawImage(this.litClouds, cx, -H * 0.04);
+      bc.globalCompositeOperation = 'destination-in'; // keep only the part near the strike
+      const r = W * (0.7 + fl * 0.6);
+      bc.drawImage(this.flashGlow, this.flashX - r, this.flashY - r, r * 2, r * 2);
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = Math.min(1, this.flash);
-      ctx.drawImage(this.litClouds, cx, -H * 0.05);
-      // the whole sky brightens a touch
-      ctx.fillStyle = `rgba(180,190,255,${this.flash * 0.18})`; ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = fl;
+      ctx.drawImage(b, 0, 0);
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
     }
-    if (this.bolt && this.bolt.t > 0) this.drawBolt(dt);
-    const slant = 0.1 + wind * 0.12;
-    const ang = Math.atan(slant);
+    ctx.drawImage(this.clouds[1], cx2, H * 0.06);
+    if (this.bolt) this.drawBolt(dt);
+    // the far horizon: hills and trees, black against a flash
+    const hy = this.horizon;
+    ctx.drawImage(this.hills, -((t * 1.5) % (this.hills.width - W)), hy - this.hills.height + 2);
+    ctx.drawImage(this.treeRow, -((t * 2.5) % (this.treeRow.width - W)), hy - this.treeRow.height + 3);
+    ctx.drawImage(this.ground, 0, hy);
+    if (fl > 0.01) { // the wet ground mirrors the flash
+      const g = ctx.createLinearGradient(0, hy, 0, H);
+      g.addColorStop(0, `rgba(160,175,235,${fl * 0.28})`); g.addColorStop(1, `rgba(160,175,235,${fl * 0.06})`);
+      ctx.fillStyle = g; ctx.fillRect(0, hy, W, H - hy);
+    }
+    ctx.drawImage(this.mist, 0, hy - H * 0.15);
+
+    // wind slants the rain; gusts make it come in waves, heavier then lighter
+    const slant = 0.08 + wind * 0.14;
+    const swell = 0.7 + 0.3 * (0.5 + 0.5 * fbm(this.noise, t * 0.35 + 50));
+    const lit = 1 + fl * 1.6; // rain sparkles in the flash
+    ctx.save();
+    ctx.translate(W / 2, H / 2); ctx.transform(1, 0, slant, 1, 0, 0); ctx.translate(-W / 2, -H / 2);
+    for (const sh of this.sheets) {
+      const ih = sh.img.height, oy = still ? 0 : (t * sh.v) % ih;
+      ctx.globalAlpha = Math.min(1, sh.a * swell * lit);
+      const x0 = -H * 0.3;
+      ctx.drawImage(sh.img, x0, oy - ih);
+      ctx.drawImage(sh.img, x0, oy);
+    }
+    ctx.restore();
+    // close drops
+    const ang = Math.atan(slant), ca = Math.cos(ang), sa = Math.sin(ang);
     for (const d of this.drops) {
       if (still) continue;
       d.y += d.v * dt;
       d.x += d.v * slant * dt;
-      if (d.y > H * (0.82 + d.z * 0.2)) {
-        if (d.z > 0.55 && this.splashes.length < 60) {
-          this.splashes.push({ x: d.x, y: d.y, t: 0, s: 2 + d.z * 4 });
-          // a couple of droplets bounce up from the impact
-          for (let k = 0; k < 2 && this.splashDots.length < 150; k++) this.splashDots.push({ x: d.x, y: d.y, vx: rand(-45, 45), vy: rand(-140, -60), t: 0 });
+      if (d.y > d.land) {
+        if (this.splashes.length < 50) {
+          // a ring spreading on the puddle, and a few droplets bouncing up
+          this.splashes.push({ x: d.x, y: d.land, t: 0, s: 3 + d.z * 7 });
+          const k = 1 + Math.round(d.z * 2);
+          for (let i = 0; i < k && this.splashDots.length < 120; i++) this.splashDots.push({ x: d.x, y: d.land, vx: rand(-60, 60) * (0.5 + d.z), vy: rand(-170, -70) * (0.5 + d.z), t: 0, gy: d.land });
         }
         Object.assign(d, this.newDrop(false));
       }
     }
-    // far → near, one rotated frame per layer
-    for (let L = 0; L < 3; L++) {
+    for (let L = 0; L < 2; L++) {
       const sp = this.streaks[L];
       ctx.save();
       ctx.rotate(-ang);
-      const ca = Math.cos(ang), sa = Math.sin(ang);
-      ctx.globalAlpha = [0.4, 0.6, 0.85][L];
       for (const d of this.drops) {
         if (d.layer !== L) continue;
-        // position in the rotated frame
+        ctx.globalAlpha = Math.min(1, (0.18 + d.z * 0.3) * lit);
         const rx = d.x * ca - d.y * sa, ry = d.x * sa + d.y * ca;
-        ctx.drawImage(sp, rx - sp.width / 2, ry - sp.height);
+        const sc = 0.8 + d.z * 0.4, h = sp.height * sc * d.len;
+        ctx.drawImage(sp, rx - (sp.width * sc) / 2, ry - h, sp.width * sc, h);
       }
       ctx.restore();
     }
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = 'rgba(215,228,250,0.7)';
-    for (const p of this.splashDots) {
-      p.t += dt; p.vy += 600 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
-      ctx.globalAlpha = Math.max(0, 1 - p.t / 0.3);
-      ctx.fillRect(p.x, p.y, 1.4, 1.4);
-    }
-    this.splashDots = this.splashDots.filter((p) => p.t < 0.3);
-    ctx.globalAlpha = 1;
-    // little crowns where near drops land
-    ctx.strokeStyle = 'rgba(210,225,250,0.55)';
+    // splashes
     ctx.lineWidth = 1;
     for (const s of this.splashes) {
       s.t += dt;
-      const k = s.t / 0.28;
-      ctx.globalAlpha = Math.max(0, 1 - k);
-      ctx.beginPath(); ctx.ellipse(s.x, s.y, s.s * (0.5 + k * 1.6), s.s * 0.35 * (0.5 + k), 0, Math.PI, TAU); ctx.stroke();
+      const k = s.t / 0.45;
+      ctx.globalAlpha = Math.max(0, 1 - k) * 0.35 * lit;
+      ctx.strokeStyle = 'rgb(190,205,235)';
+      ctx.beginPath(); ctx.ellipse(s.x, s.y, s.s * (0.3 + k * 1.4), s.s * 0.22 * (0.3 + k * 1.4), 0, 0, TAU); ctx.stroke();
     }
-    this.splashes = this.splashes.filter((s) => s.t < 0.28);
+    this.splashes = this.splashes.filter((s) => s.t < 0.45);
+    ctx.fillStyle = 'rgb(215,228,250)';
+    for (const p of this.splashDots) {
+      p.t += dt; p.vy += 900 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+      ctx.globalAlpha = p.y > p.gy ? 0 : Math.max(0, 1 - p.t / 0.35) * 0.7;
+      ctx.fillRect(p.x - 0.6, p.y - 0.6, 1.2, 1.2);
+    }
+    this.splashDots = this.splashDots.filter((p) => p.t < 0.35 && p.y <= p.gy + 1);
     ctx.globalAlpha = 1;
-    ctx.drawImage(this.mist, 0, H * 0.65);
+  }
+
+  /** A real-looking bolt: a jagged main channel to the ground with forking branches. It
+   *  flashes once per return stroke (the main channel re-lights; branches mostly don't). */
+  makeBolt(x) {
+    let s = Math.floor(Math.random() * 1e9) + 1;
+    const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+    const { W } = this;
+    const y0 = this.H * rand(0.08, 0.16), y1 = this.horizon + 2;
+    const main = channel(x, y0, x + (rnd() - 0.5) * W * 0.35, y1, 0.22, 7, rnd);
+    const paths = [{ pts: main, w: 2.2, a: 1, main: true }];
+    const fork = (from, depth, w, a) => {
+      const n = depth === 0 ? 4 + Math.floor(rnd() * 4) : Math.floor(rnd() * 3);
+      for (let i = 0; i < n; i++) {
+        const k = Math.floor((0.05 + rnd() * 0.7) * (from.length - 1));
+        const [ax, ay] = from[k];
+        const dir = (rnd() < 0.5 ? -1 : 1) * (0.35 + rnd() * 0.7);
+        const len = (y1 - ay) * (0.15 + rnd() * 0.4) * (depth ? 0.6 : 1);
+        const pts = channel(ax, ay, ax + Math.sin(dir) * len, ay + Math.cos(dir) * len, 0.28, 5, rnd);
+        paths.push({ pts, w, a });
+        if (depth < 1) fork(pts, depth + 1, w * 0.6, a * 0.6);
+      }
+    };
+    fork(main, 0, 1.1, 0.7);
+    return { paths, glow: 1, age: 0, life: 0.75, x, end: main[main.length - 1] };
   }
 
   drawBolt(dt) {
-    const { ctx, H } = this;
+    const { ctx } = this;
     const b = this.bolt;
-    b.t -= dt;
-    let s = b.seed;
-    const rnd = () => { s = (s * 16807 + 7) % 2147483647; return s / 2147483647; };
+    b.age += dt;
+    if (b.age > b.life) { this.bolt = null; return; }
+    // brightness follows the sky flash (each return stroke), with a dim channel between strokes
+    const k = Math.min(1, this.flash * 1.2), first = Math.max(0, 1 - b.age / 0.18);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = Math.max(0, b.t / 0.25) * 0.8;
-    ctx.strokeStyle = 'rgba(225,235,255,0.9)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    let x = b.x, y = H * 0.1;
-    ctx.moveTo(x, y);
-    while (y < H * 0.45) { x += (rnd() - 0.5) * 26; y += 8 + rnd() * 16; ctx.lineTo(x, y); }
-    ctx.stroke();
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    for (const p of b.paths) {
+      const a = p.a * (p.main ? Math.max(0.12, k) : Math.max(first, k * 0.35));
+      if (a < 0.02) continue;
+      ctx.beginPath();
+      ctx.moveTo(p.pts[0][0], p.pts[0][1]);
+      for (let i = 1; i < p.pts.length; i++) ctx.lineTo(p.pts[i][0], p.pts[i][1]);
+      // wide violet-blue halo → bright blue-white → white-hot core
+      ctx.strokeStyle = `rgba(130,140,255,${a * 0.12})`; ctx.lineWidth = p.w * 9; ctx.stroke();
+      ctx.strokeStyle = `rgba(185,200,255,${a * 0.35})`; ctx.lineWidth = p.w * 3.2; ctx.stroke();
+      ctx.strokeStyle = `rgba(250,252,255,${Math.min(1, a * 1.2)})`; ctx.lineWidth = p.w; ctx.stroke();
+    }
+    // where it hits the ground
+    const [ex, ey] = b.end, r = 60 * Math.max(0.2, k);
+    ctx.globalAlpha = Math.max(0.15, k) * 0.8;
+    ctx.drawImage(this.flashGlow, ex - r, ey - r * 0.6, r * 2, r * 1.2);
     ctx.restore();
   }
 
