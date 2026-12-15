@@ -16,8 +16,9 @@ import eels from './eels.js';
 import quiz from './reefquiz.js';
 import words from './wordwise.js';
 import solitaire from './solitaire.js';
+import wordreef from './wordreef.js';
 
-export const ARCADE = [chess, ludo, bluff, stack, tictac, eels, quiz, words, solitaire];
+export const ARCADE = [chess, ludo, bluff, stack, tictac, eels, quiz, words, solitaire, wordreef];
 
 export const ARCADE_BY_ID = Object.fromEntries(ARCADE.map((g) => [g.id, g]));
 

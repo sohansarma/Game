@@ -1508,6 +1508,7 @@ const VIEWS = {
   quiz: () => import('./arcade/reefquiz-view.js'),
   words: () => import('./arcade/wordwise-view.js'),
   solitaire: () => import('./arcade/solitaire-view.js'),
+  wordreef: () => import('./arcade/wordreef-view.js'),
 };
 
 /** Offline, unranked games on one phone (pass & play) for the simpler arcade games. */

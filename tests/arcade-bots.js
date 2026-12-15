@@ -5,6 +5,10 @@ import { name as chessSq } from '../public/js/arcade/chess.js';
 
 import { aiChoose as ludoAI } from '../public/js/arcade/ludo.js';
 import { autoStep as bluffStep } from '../public/js/arcade/bluff.js';
+import { useDict } from '../public/js/arcade/wordreef.js';
+import WORDREEF_DICT from '../public/js/arcade/wordreef-dict.js';
+
+useDict(WORDREEF_DICT);
 
 function quizBot(sim, rng) {
   const q = sim.q;
@@ -17,6 +21,12 @@ function quizBot(sim, rng) {
 }
 
 export const BOTS = {
+  // Plays the longest word it can see (up to 6 letters), shuffles when stuck.
+  wordreef(sim, rng) {
+    const w = sim.findWord(3, rng.next() < 0.5 ? 4 : 6);
+    if (w) sim.play(w.path);
+    else if (!sim.shuffle().ok) sim.quit();
+  },
   // Greedy: hints first, then draw; gives up after a few passes.
   solitaire(sim) {
     if (sim.moves > 1200 || sim.passes > 3) { sim.quit(); return; }
