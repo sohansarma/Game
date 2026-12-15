@@ -21,6 +21,7 @@ import { SLOTS as POOL_SLOTS, ITEMS as POOL_ITEMS, ITEM as POOL_ITEM, comfortOf,
 import { startCloud, syncNow, cloudAccount, cloudStatus, onCloudChange, signUp, logIn, logOut, recoverAccount, changePassword, deleteAccount, setClaudeSync } from './cloud.js';
 import { configureCozy, cozyActive, cozySleeping, wakeCozy, onSleep, isNightTime, cozySound, VIBES, VIBE } from './cozy.js';
 import * as api from './api.js';
+import { initAds, adsEnabled, noteGameForAds, adBreakPoint, showRewarded, rewardsLeft, rewardShells } from './ads.js';
 import * as live from './liveops.js';
 import { DIVISIONS, PROMOTE, DEMOTE } from './league.js';
 import { ACHIEVEMENTS, checkAchievements } from './achievements.js';
@@ -126,7 +127,8 @@ async function boot() {
     }
   }
   const ch = parseChallenge(location.hash);
-  if (!s.onboarded) await onboarding();
+  if (s.onboarded) initAds(); // needs the age band, so new players load ads after onboarding
+  if (!s.onboarded) { await onboarding(); initAds(); }
   else if (!ch) {
     if (dailyStatus().canClaim) setTimeout(() => toast('🎁 Your daily treasure is ready – tap the gift at the top'), 900);
     maybeSuggestCozy();
@@ -1924,6 +1926,7 @@ function noteGameEnd(id, isBest, kind) {
   const day = dayKey();
   const season = live.seasonAt(day);
   api.track('game', id);
+  noteGameForAds();
   if (kind === 'tide') api.track('tide', 'solved');
   const before = live.tierOfXp(live.passState(load(), season).xp, season);
   let sticker = null;
@@ -2115,6 +2118,44 @@ function showWardrobe() {
   };
 }
 
+/** Top-bar account button: your initial when signed in, otherwise "Log in". */
+function accountBtnHtml() {
+  if (api.inArtifact()) return '';
+  const acc = cloudAccount();
+  if (acc?.mode === 'server') return `<button class="icon-btn account-btn on" id="u-account" aria-label="Account: ${esc(acc.username)}" title="${esc(acc.username)}">${esc(acc.username[0].toUpperCase())}</button>`;
+  if (isKid()) return '';
+  return '<button class="icon-btn login-btn" id="u-account" aria-label="Log in or create an account" title="Log in">👤</button>';
+}
+
+async function accountMenu() {
+  if (cloudAccount()?.mode === 'server') return showSettings();
+  const ok = await api.accountsAvailable();
+  if (!ok) return toast("Accounts need the Tidepop server – this copy isn't connected to one");
+  const r = await modal(`<h2>👤 Your account</h2><p>Log in to keep your levels, scores and shells safe and play on any device. It's free – no email needed.</p>`, {
+    buttons: [{ label: 'Log in', value: 'login', cls: 'blue' }, { label: 'Create a free account', value: 'signup', cls: 'green' }, { label: 'Not now', value: null, cls: 'ghost' }],
+  });
+  if (r === 'login') await openLogIn();
+  else if (r === 'signup') await openSignUp();
+  if (currentScreen() === 'hub') showHub();
+}
+
+function rewardAdHtml() {
+  if (!adsEnabled()) return '';
+  const left = rewardsLeft();
+  return `<button class="card ad-reward-card" id="u-ad-reward" ${left ? '' : 'disabled'}><span class="row" style="gap:10px;width:100%"><span class="emoji" aria-hidden="true">🎬</span><span class="grow" style="text-align:left"><b>${left ? `Watch a short ad · +${rewardShells()} 🐚` : 'Free shells used up today'}</b><span class="sub">${left ? `${left} left today · totally optional` : 'Come back tomorrow for more'}</span></span></span></button>`;
+}
+
+async function watchRewardAd() {
+  const r = await showRewarded('hub-shells');
+  if (r === 'viewed') {
+    update((d) => { d.shells += rewardShells(); });
+    sfx.coin();
+    toast(`+${rewardShells()} 🐚 – thanks for supporting Tidepop!`);
+  } else if (r === 'skipped') toast('No reward – the ad was closed early');
+  else toast('No ad available right now – try again in a bit');
+  if (currentScreen() === 'hub') showHub();
+}
+
 function showHub() {
   leaveGame();
   setBackground(['#4fc3f7', '#283593']);
@@ -2130,6 +2171,7 @@ function showHub() {
       <span class="pill" title="Shells">🐚 ${fmt(s.shells)}</span>
       <span class="pill" title="Login streak">🔥 ${s.daily.streak}</span>
       <span class="spacer"></span>
+      ${accountBtnHtml()}
       <button class="icon-btn" id="u-lb" aria-label="Leaderboards">🏆</button>
       <button class="icon-btn ${st.canClaim ? 'badge-dot' : ''}" id="u-gift" aria-label="Daily treasure">🎁</button>
       <button class="icon-btn ${cozyActive() ? 'on' : ''}" id="u-cozy" aria-label="Choose your vibe" title="Choose your vibe">${cozyActive() ? VIBE[cozySound()]?.icon || '🌙' : '🌙'}</button>
@@ -2156,6 +2198,7 @@ function showHub() {
         ${weeklyHtml()}
       </div>
       ${(() => { const door = live.adventDoor(dayKey()); return door && !load().advent?.[dayKey()] ? `<button class="card pass-card" id="u-advent"><span class="row" style="gap:10px;width:100%"><span class="emoji" aria-hidden="true">🎄</span><span class="grow" style="text-align:left"><b>Advent door ${door.n} is ready!</b><span class="sub">Winter Lights · open one door a day until Dec 24</span></span></span></button>` : ''; })()}
+      ${rewardAdHtml()}
       ${passCardHtml()}
       ${load().settings.leaderboard ? `<button class="card league-card" id="u-league"><span class="row" style="gap:10px;width:100%"><span class="emoji" aria-hidden="true">🏅</span><span class="grow" style="text-align:left"><b>Weekly league</b><span class="sub" id="u-league-sub">Play any game to join a league of up to 30 · top ${PROMOTE} move up</span></span></span></button>` : ''}
       <div class="community-row">
@@ -2168,6 +2211,10 @@ function showHub() {
   const on = (id, fn) => { const b = $(id, el); if (b) b.onclick = () => { sfx.tap(); fn(); }; };
   on('#u-lb', () => showLeaderboard());
   on('#u-settings', showSettings);
+  on('#u-account', () => accountMenu());
+  on('#u-ad-reward', () => watchRewardAd());
+  // a game just ended and we're back home: a natural break for an ad
+  adBreakPoint('home');
   on('#u-cozy', showVibePicker);
   const pipBtn = $('#u-pip', el);
   if (pipBtn) pipBtn.onclick = () => petPip(pipBtn);

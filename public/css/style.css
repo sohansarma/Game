@@ -744,3 +744,16 @@ body.reduced-motion .ach-banner { transition: none; }
 .pre-boosters .pre .pc { font-size: .72rem; opacity: .8; }
 .pre-boosters .pre.on { border-color: #ffd45e; background: rgba(255,212,94,0.2); transform: translateY(-2px); box-shadow: 0 4px 14px rgba(255,212,94,0.35); }
 .pre-boosters .pre:active { transform: scale(.96); }
+
+/* top-bar account button + optional rewarded-ad card */
+.login-btn { position: relative; }
+.login-btn::after { content: ''; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: #7cffb2; box-shadow: 0 0 0 2px rgba(0,0,0,.3); }
+.account-btn.on { font-weight: 900; background: linear-gradient(135deg, #4dd6ff, #1e88e5); color: #fff; }
+.ad-reward-card { margin-top: 12px; width: 100%; display: flex; background: linear-gradient(135deg, rgba(255,214,94,.28), var(--panel)); }
+.ad-reward-card .sub { display: block; }
+.ad-reward-card[disabled] { opacity: .6; }
+/* narrow phones: keep the hub's top bar (now with the 👤 account button) on one row */
+@media (max-width: 440px) {
+  #screen-hub .topbar { column-gap: 4px; }
+  #screen-hub .topbar .pill { padding: 6px 8px; gap: 4px; }
+}

@@ -5,6 +5,8 @@
 The original game: Swap cute sea creatures in an **endless match-3 adventure**, take on a **Daily Dive** where everyone gets the same board, chase a **weekly endless Deep Dive**, or relax with **Reef Blocks**, a block puzzle. Each mode has a **fair leaderboard**: the server replays every submitted game, so scores can't be faked.
 
 - 💸 Free to play: no real-money purchases, no lives or timers. Boosters are bought with shells you earn by playing.
+- 📺 Light, ad-supported (once switched on): an occasional ad between games, never during one, plus opt-in "watch an ad for shells". No ads for under-13s. Setup: [`docs/ads.md`](docs/ads.md).
+- 👤 Optional accounts (the 👤 button on the home screen): username + password, no email, progress synced across devices.
 - 📱 Installable PWA: add it to the home screen on iOS or Android and play offline.
 - 🧒 Built for all ages: colourblind-friendly shapes, reduced-motion mode, free-text names checked by a shared safety filter (with a 🎲 random option), and no personal data needed.
 - 🏆 End-to-end leaderboards: daily, weekly and all-time boards, each score checked by replaying the game on the server.
@@ -21,7 +23,7 @@ Two research agents worked on this. One did market research ([`docs/research/mar
 | **Match-3 earns the most and keeps players for years** | Royal Match ~$1.37B, Candy Crush ~$1.0B (2025). Puzzle is ~44% of casual revenue. | **Adventure**: an endless match-3 saga |
 | **Daily rituals build habits** | NYT Games: 11.2B puzzle plays in 2025, Wordle alone 4.2B | **Daily Dive** (one ranked attempt, a shareable result) and a 7-day reward calendar |
 | **Puzzle suits every age** | Average player is ~41. No reading or reflexes needed. | Original sea-creature theme, no timers, no punishing lives |
-| **Players dislike ads and pay-to-win** | Top block-puzzle apps rely heavily on ads | Nothing is for sale. Every reward is earned through play. |
+| **Players dislike ads and pay-to-win** | Top block-puzzle apps rely heavily on ads | Nothing is for sale and nothing is pay-to-win. Ads (optional, see below) never interrupt a game. |
 
 The design agent scored four concepts (match-3 saga, endless block puzzle, merge, hybrid). The **hybrid**, match-3 plus seeded daily and endless modes, won at 18.5/20. The block-puzzle mode was added because the market research showed it has the biggest audience.
 

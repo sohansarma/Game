@@ -4,3 +4,12 @@
 // If the API can't be reached the game still works fully offline with
 // local best scores, and queued submissions are sent when it comes back.
 window.TIDEPOP_API = window.TIDEPOP_API ?? '';
+
+// Ads (Google AdSense – H5 Games Ads). Off until `client` is your publisher
+// ID from https://adsense.google.com (Account → Settings → Account information).
+// Keep `test: true` until Google approves the site, then set it to false.
+// See docs/ads.md for the full setup.
+window.TIDEPOP_ADS = window.TIDEPOP_ADS ?? {
+  client: '', // e.g. 'ca-pub-1234567890123456'
+  test: true,
+};
