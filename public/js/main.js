@@ -1505,6 +1505,8 @@ const VIEWS = {
   bluff: () => import('./arcade/bluff-view.js'),
   tictac: () => import('./arcade/tictac-view.js'),
   eels: () => import('./arcade/eels-view.js'),
+  quiz: () => import('./arcade/reefquiz-view.js'),
+  words: () => import('./arcade/wordwise-view.js'),
 };
 
 /** Offline, unranked games on one phone (pass & play) for the simpler arcade games. */

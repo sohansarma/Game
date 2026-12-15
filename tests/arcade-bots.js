@@ -6,7 +6,20 @@ import { name as chessSq } from '../public/js/arcade/chess.js';
 import { aiChoose as ludoAI } from '../public/js/arcade/ludo.js';
 import { autoStep as bluffStep } from '../public/js/arcade/bluff.js';
 
+function quizBot(sim, rng) {
+  const q = sim.q;
+  if (!q) { sim.quit(); return; }
+  if (sim.fifty && rng.next() < 0.1) { sim.useFifty(); return; }
+  if (sim.skips && rng.next() < 0.03) { sim.skip(); return; }
+  if (rng.next() < 0.05) { sim.timeout(); return; }
+  const live = [0, 1, 2, 3].filter((i) => !q.removed.includes(i));
+  sim.answer(rng.next() < 0.8 ? q.answer : rng.pick(live), rng.int(q.limit + 1));
+}
+
 export const BOTS = {
+  // Knows the answer about 80% of the time, sometimes uses a lifeline.
+  quiz: quizBot,
+  words: quizBot,
   // Rolls; rerolls away from eels while it has bubbles.
   eels(sim) {
     if (sim.canDecide()) sim.reroll();
