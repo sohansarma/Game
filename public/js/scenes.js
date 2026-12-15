@@ -287,6 +287,8 @@ export class Scene {
       this.glitter = Array.from({ length: 160 }, () => ({ u: Math.random(), v: Math.random(), p: Math.random() * TAU, s: rand(1.5, 4) }));
       this.haze = sprite(W, 60, (c, w, h) => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, 'rgba(120,150,190,0)'); g.addColorStop(0.6, 'rgba(120,150,190,0.2)'); g.addColorStop(1, 'rgba(120,150,190,0)'); c.fillStyle = g; c.fillRect(0, 0, w, h); });
     }
+    // ---- reef (Sunny reef, the daytime look): sunlit water seen from below
+    if (v === 'reef') this.buildReef();
     // ---- forest: three parallax tree lines with fog between, fireflies
     if (v === 'forest') {
       this.trees = [
@@ -328,6 +330,7 @@ export class Scene {
     ctx.clearRect(0, 0, W, H);
     const v = this.vibe;
     const wind = fbm(this.noise, t * 0.15); // -1..1, slow gusts
+    if (v === 'reef') { this.reef(dt, t, still); return; }
     if (v === 'rain' || v === 'rainfire') this.rain(dt, t, wind, still);
     else this.sky(t, v === 'snow' ? 0.3 : 1);
     if (v === 'ocean') this.ocean(t, still);
@@ -683,5 +686,292 @@ export class Scene {
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // ------------------------------------------------------------ reef (daytime)
+  buildReef() {
+    const { W, H } = this;
+    const m = Math.min(W, H);
+    // caustics: a seamless tile of thin bright lines (the light network that waves focus
+    // onto everything underwater). Two copies drift past each other, so the lines
+    // shimmer and re-form like the real thing.
+    const T = 256;
+    this.caustic = sprite(T, T, (c) => {
+      const img = c.createImageData(T, T), d = img.data, k = TAU / T;
+      for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) {
+        const a = Math.sin(x * k * 2 + Math.sin(y * k * 3) * 1.6) + Math.sin(y * k * 2 + Math.sin(x * k * 3 + 1.3) * 1.6) + 0.6 * Math.sin((x + y) * k * 3 + Math.sin((x - y) * k * 2) * 1.2);
+        const v = Math.pow(Math.max(0, 1 - Math.abs(a) * 0.9), 7);
+        const i = (y * T + x) * 4;
+        d[i] = 225; d[i + 1] = 250; d[i + 2] = 255; d[i + 3] = Math.round(v * 255);
+      }
+      c.putImageData(img, 0, 0);
+    });
+    // the sun seen through the surface, and the bright band of the surface itself
+    this.sunGlow = glowSprite(Math.round(m * 1.3), '255,250,215', 0.04);
+    this.sunCore = glowSprite(Math.round(m * 0.32), '255,255,240', 0.25);
+    this.surface = sprite(W, H * 0.2, (c, w, h) => {
+      const g = c.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, 'rgba(210,248,255,0.55)'); g.addColorStop(0.35, 'rgba(160,230,255,0.18)'); g.addColorStop(1, 'rgba(160,230,255,0)');
+      c.fillStyle = g; c.fillRect(0, 0, w, h);
+    });
+    // god rays: long soft wedges fanning down from the sun
+    const rl = H * 1.15;
+    this.rayImg = sprite(120, rl, (c, w, h) => {
+      const g = c.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, 'rgba(255,255,235,0.55)'); g.addColorStop(0.45, 'rgba(230,250,255,0.18)'); g.addColorStop(1, 'rgba(230,250,255,0)');
+      c.fillStyle = g;
+      c.beginPath(); c.moveTo(w * 0.42, 0); c.lineTo(w * 0.58, 0); c.lineTo(w, h); c.lineTo(0, h); c.closePath(); c.fill();
+      // soften the sides
+      const s2 = c.createLinearGradient(0, 0, w, 0);
+      s2.addColorStop(0, 'rgba(0,0,0,1)'); s2.addColorStop(0.3, 'rgba(0,0,0,0)'); s2.addColorStop(0.7, 'rgba(0,0,0,0)'); s2.addColorStop(1, 'rgba(0,0,0,1)');
+      c.globalCompositeOperation = 'destination-out'; c.fillStyle = s2; c.fillRect(0, 0, w, h);
+    });
+    // caustic light is drawn into small buffers first, then faded at the edges
+    this.surfBuf = sprite(W, H * 0.2, () => {});
+    this.floorBuf = sprite(W, H - H * 0.86 + 2, () => {});
+    this.rays = Array.from({ length: 9 }, (_, i) => ({ a: -0.55 + i * 0.14 + rand(-0.04, 0.04), w: rand(0.5, 1.4), ph: rand(0, 50), s: rand(0.3, 0.7) }));
+    // the reef: two silhouette layers fading into the blue haze (aerial perspective)
+    const reefStrip = (h, color, seed, branchy) => sprite(W * 1.4, h, (c, w, hh) => {
+      let r = seed; const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+      c.fillStyle = color; c.strokeStyle = color; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(0, hh);
+      for (let x = 0; x <= w; x += 6) c.lineTo(x, hh * (0.55 + 0.12 * Math.sin(x / 90 + seed) + 0.06 * Math.sin(x / 23 + seed * 2)));
+      c.lineTo(w, hh); c.closePath(); c.fill();
+      // boulders, brain coral domes, sea fans and branching coral on top
+      for (let i = 0; i < w / 40; i++) {
+        const x = rnd() * w, base = hh * (0.55 + 0.12 * Math.sin(x / 90 + seed) + 0.06 * Math.sin(x / 23 + seed * 2)) + 4;
+        const kind = rnd();
+        if (kind < 0.35) { c.beginPath(); c.ellipse(x, base, 14 + rnd() * 30, 10 + rnd() * 22, 0, Math.PI, 0); c.fill(); }
+        else if (kind < 0.6 && branchy) {
+          const branch = (x0, y0, a, len, d) => { const x1 = x0 + Math.cos(a) * len, y1 = y0 + Math.sin(a) * len; c.lineWidth = Math.max(1.5, d * 2.2); c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); if (d > 0) { branch(x1, y1, a - 0.4 - rnd() * 0.3, len * 0.72, d - 1); branch(x1, y1, a + 0.4 + rnd() * 0.3, len * 0.72, d - 1); } };
+          branch(x, base, -Math.PI / 2 + rand(-0.2, 0.2), 14 + rnd() * 18, 3);
+        } else if (kind < 0.8) { // sea fan
+          c.save(); c.globalAlpha = 0.85; c.beginPath(); c.moveTo(x, base);
+          const fr = 16 + rnd() * 26; c.ellipse(x, base - fr * 0.9, fr * 0.8, fr, 0, 0, TAU); c.fill(); c.restore();
+        } else { // tube sponges
+          for (let k = 0; k < 3; k++) { c.lineWidth = 6 + rnd() * 5; const hgt = 14 + rnd() * 34; c.beginPath(); c.moveTo(x + k * 9, base); c.lineTo(x + k * 9 + rand(-3, 3), base - hgt); c.stroke(); }
+        }
+      }
+    });
+    this.reefFar = reefStrip(H * 0.2, 'rgba(30,95,160,0.55)', 5, false);
+    this.reefNear = reefStrip(H * 0.24, 'rgba(10,45,95,0.78)', 23, true);
+    // the sandy floor in front, lit by caustics
+    this.floorY = H * 0.86;
+    this.floor = sprite(W, H - this.floorY + 2, (c, w, h) => {
+      const g = c.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, 'rgba(120,190,215,0.0)'); g.addColorStop(0.25, 'rgba(150,200,205,0.55)'); g.addColorStop(1, 'rgba(110,160,180,0.8)');
+      c.fillStyle = g; c.beginPath(); c.moveTo(0, h);
+      for (let x = 0; x <= w; x += 8) c.lineTo(x, h * 0.2 + Math.sin(x / 80) * h * 0.08 + Math.sin(x / 31) * h * 0.03);
+      c.lineTo(w, h); c.closePath(); c.fill();
+    });
+    // kelp fronds rooted at the edges, swaying in the surge
+    this.kelp = Array.from({ length: 7 }, (_, i) => {
+      const left = i % 2 === 0;
+      return { x: left ? rand(-0.02, 0.22) * W : rand(0.78, 1.02) * W, h: rand(0.35, 0.62) * H, w: rand(7, 13), ph: rand(0, TAU), z: rand(0.3, 1) };
+    });
+    // drifting particles (plankton and silt): near ones big and out of focus
+    this.motes = Array.from({ length: Math.round((W * H) / 9000) }, () => ({ x: Math.random() * W, y: Math.random() * H, z: Math.random() ** 1.6, ph: Math.random() * TAU }));
+    this.moteImg = glowSprite(32, '235,250,255', 0.25);
+    // a school of fish: they follow a slowly wandering leader point, each with its own offset
+    this.school = Array.from({ length: Math.min(46, Math.round(W / 9)) }, () => ({ ox: rand(-1, 1), oy: rand(-1, 1), ph: rand(0, TAU), s: rand(0.8, 1.2), x: W / 2, y: H / 2, a: 0, glint: 0 }));
+    // bubble streams from the reef
+    this.vents = [rand(0.12, 0.3) * W, rand(0.55, 0.9) * W];
+    this.bubbles = [];
+    this.bubbleImg = sprite(32, 32, (c, w) => {
+      const cx = w / 2, r = w / 2 - 1;
+      const g = c.createRadialGradient(cx, cx, r * 0.55, cx, cx, r);
+      g.addColorStop(0, 'rgba(255,255,255,0.05)'); g.addColorStop(0.85, 'rgba(230,250,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = g; c.beginPath(); c.arc(cx, cx, r, 0, TAU); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.9)'; c.beginPath(); c.ellipse(cx - r * 0.35, cx - r * 0.4, r * 0.22, r * 0.14, -0.6, 0, TAU); c.fill();
+    });
+    // a manta ray that glides across now and then
+    this.manta = { t: rand(4, 12), x: 0, y: 0, dir: 1 };
+  }
+
+  reef(dt, t, still) {
+    const { ctx, W, H } = this;
+    const n = this.noise;
+    const sx = W * 0.62, sy = -H * 0.04; // where the sun sits above the surface
+    // ---- the surface from below: bright band, rippling caustic light, the sun
+    ctx.drawImage(this.surface, 0, 0);
+    ctx.globalCompositeOperation = 'lighter';
+    const T = this.caustic.width;
+    this.causticInto(this.surfBuf, t, 1.6, 0.5, [11, -4, -14, 6], 'down');
+    ctx.globalAlpha = 0.5;
+    ctx.drawImage(this.surfBuf, 0, 0);
+    const pulse = 0.85 + 0.15 * fbm(n, t * 0.6 + 40);
+    ctx.globalAlpha = 0.75 * pulse;
+    const g = this.sunGlow.width;
+    ctx.drawImage(this.sunGlow, sx - g / 2, sy - g / 2);
+    ctx.globalAlpha = 0.9;
+    const c2 = this.sunCore.width * (1 + 0.06 * n(t * 1.7));
+    ctx.drawImage(this.sunCore, sx - c2 / 2, sy - c2 / 2, c2, c2);
+    // ---- god rays: each flickers as waves above focus and scatter the light
+    for (const r of this.rays) {
+      const f = Math.max(0, 0.35 + 0.65 * fbm(n, t * r.s + r.ph));
+      ctx.globalAlpha = f * 0.55;
+      ctx.save();
+      ctx.translate(sx + Math.sin(t * 0.15 + r.ph) * 12, sy);
+      ctx.rotate(r.a + Math.sin(t * 0.08 + r.ph) * 0.03);
+      ctx.drawImage(this.rayImg, -60 * r.w, 0, 120 * r.w, this.rayImg.height);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+
+    // ---- the far reef, then the manta passing between the reef layers
+    const drift = still ? 0 : t;
+    ctx.drawImage(this.reefFar, -((drift * 2) % (this.reefFar.width - W)), H - this.reefFar.height - H * 0.07);
+    this.drawManta(dt, t, still);
+    // ---- the school of fish
+    this.drawSchool(dt, t, still);
+    // ---- near reef, sand and the caustic light dancing on the floor
+    ctx.drawImage(this.reefNear, -((drift * 4) % (this.reefNear.width - W)), H - this.reefNear.height - H * 0.02);
+    ctx.drawImage(this.floor, 0, this.floorY);
+    ctx.globalCompositeOperation = 'lighter';
+    this.causticInto(this.floorBuf, t, 1.3, 0.45, [-7, 5, 9, 3], 'up');
+    ctx.globalAlpha = 0.42;
+    ctx.drawImage(this.floorBuf, 0, this.floorY);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+
+    // ---- kelp swaying in the surge (the surge is one slow wave for all fronds)
+    const surge = still ? 0 : Math.sin(t * 0.45) * 0.6 + fbm(n, t * 0.2 + 9) * 0.4;
+    ctx.lineCap = 'round';
+    for (const k of this.kelp) {
+      const base = H + 10;
+      // the stipe: a gently S-curved stem whose tip lags behind the surge
+      const pts = [];
+      for (let j = 0; j <= 12; j++) {
+        const u = j / 12;
+        const sway = (surge * 0.13 * u * u + Math.sin(t * 0.9 + k.ph - u * 2) * 0.035 * u) * k.h;
+        pts.push([k.x + sway + Math.sin(u * 5 + k.ph) * k.w * 0.8, base - k.h * u]);
+      }
+      // farther kelp is bluer and fainter (light scatters in the water between)
+      const z = k.z, r = Math.round(40 + 90 * z), g = Math.round(95 + 55 * z), bl = Math.round(120 - 70 * z);
+      const col = `rgba(${r},${g},${bl},${0.5 + z * 0.4})`;
+      ctx.strokeStyle = col; ctx.fillStyle = col;
+      ctx.lineWidth = 2.5 + z * 2;
+      ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+      ctx.stroke();
+      // long ruffled blades on alternating sides, each pointing up and drooping with the flow
+      const L = k.w * 3.4 * (0.7 + z * 0.5);
+      for (let j = 1; j < 12; j++) {
+        const [x, y] = pts[j], side = j % 2 ? 1 : -1;
+        const flutter = Math.sin(t * 1.6 + k.ph + j) * 0.18 + surge * 0.25;
+        const ang = -Math.PI / 2 + side * (0.75 - j * 0.02) + flutter;
+        const ex = x + Math.cos(ang) * L, ey = y + Math.sin(ang) * L;
+        const nx = -Math.sin(ang) * L * 0.22, ny = Math.cos(ang) * L * 0.22;
+        ctx.beginPath(); ctx.moveTo(x, y);
+        ctx.quadraticCurveTo((x + ex) / 2 + nx, (y + ey) / 2 + ny, ex, ey);
+        ctx.quadraticCurveTo((x + ex) / 2 - nx * 0.4, (y + ey) / 2 - ny * 0.4, x, y);
+        ctx.fill();
+      }
+      // the gas bladders that hold the blades up
+      ctx.globalAlpha = 0.7;
+      for (let j = 2; j < 12; j += 2) { ctx.beginPath(); ctx.arc(pts[j][0], pts[j][1], 1.8 + z * 1.5, 0, TAU); ctx.fill(); }
+      ctx.globalAlpha = 1;
+    }
+
+    // ---- bubbles: rise, wobble and grow as the pressure drops
+    if (!still && Math.random() < dt * 3) {
+      const vx = this.vents[Math.floor(Math.random() * this.vents.length)];
+      this.bubbles.push({ x: vx + rand(-6, 6), y: H * 0.9, r: rand(2, 5), ph: rand(0, TAU) });
+    }
+    for (const b of this.bubbles) {
+      if (!still) { b.y -= (40 + b.r * 14) * dt; b.r += dt * 0.35; b.x += Math.sin(t * 5 + b.ph) * 18 * dt; }
+      const s = b.r * 2;
+      ctx.globalAlpha = Math.min(1, (b.y / H) * 3);
+      ctx.drawImage(this.bubbleImg, b.x - s / 2, b.y - s / 2, s, s);
+    }
+    this.bubbles = this.bubbles.filter((b) => b.y > -10);
+    ctx.globalAlpha = 1;
+
+    // ---- drifting motes, lit by the sun from above
+    ctx.globalCompositeOperation = 'lighter';
+    for (const p of this.motes) {
+      if (!still) {
+        p.x += (Math.sin(t * 0.3 + p.ph) * 4 + surge * 6) * (0.3 + p.z) * dt;
+        p.y += (Math.cos(t * 0.25 + p.ph) * 3 + 2) * (0.3 + p.z) * dt;
+        if (p.y > H + 20) p.y = -20; if (p.x > W + 20) p.x = -20; if (p.x < -20) p.x = W + 20;
+      }
+      const size = 2 + p.z * p.z * 22;
+      const light = 1 - p.y / H * 0.6;
+      ctx.globalAlpha = (p.z > 0.8 ? 0.22 : 0.55) * light * (0.7 + 0.3 * Math.sin(t * 1.3 + p.ph));
+      ctx.drawImage(this.moteImg, p.x - size / 2, p.y - size / 2, size, size);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /** Two caustic layers drifting past each other into buf, faded toward one edge. */
+  causticInto(buf, t, sx, sy, [vx1, vy1, vx2, vy2], fade) {
+    const c = buf.getContext('2d'), w = buf.width, h = buf.height, T = this.caustic.width;
+    const tw = T * sx, th = T * sy;
+    c.globalCompositeOperation = 'source-over';
+    c.clearRect(0, 0, w, h);
+    c.globalCompositeOperation = 'lighter';
+    for (const [vx, vy] of [[vx1, vy1], [vx2, vy2]]) {
+      const ox = (((t * vx) % tw) + tw) % tw, oy = (((t * vy) % th) + th) % th;
+      for (let x = -ox; x < w; x += tw) for (let y = -oy; y < h; y += th) c.drawImage(this.caustic, x, y, tw, th);
+    }
+    // fade the band out so it melts into the water
+    c.globalCompositeOperation = 'destination-in';
+    const g = c.createLinearGradient(0, 0, 0, h);
+    if (fade === 'down') { g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(0.45, 'rgba(0,0,0,0.6)'); g.addColorStop(1, 'rgba(0,0,0,0)'); }
+    else { g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.35, 'rgba(0,0,0,0.7)'); g.addColorStop(1, 'rgba(0,0,0,1)'); }
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+    c.globalCompositeOperation = 'source-over';
+  }
+
+  drawSchool(dt, t, still) {
+    const { ctx, W, H } = this;
+    const n = this.noise;
+    // the leader wanders on a slow, irregular loop through the open water
+    const lx = W * (0.5 + 0.42 * n(t * 0.05 + 3)), ly = H * (0.48 + 0.16 * n(t * 0.04 + 70));
+    const spread = Math.min(W, H) * 0.16;
+    for (const f of this.school) {
+      const tx = lx + f.ox * spread * (1 + 0.3 * Math.sin(t * 0.3 + f.ph)), ty = ly + f.oy * spread * 0.45;
+      const px = f.x, py = f.y;
+      if (!still) { const k = 1 - Math.exp(-dt * 1.4 * f.s); f.x += (tx - f.x) * k; f.y += (ty - f.y) * k; }
+      else { f.x = tx; f.y = ty; }
+      const vx = f.x - px, vy = f.y - py;
+      if (Math.abs(vx) + Math.abs(vy) > 0.02) {
+        const a = Math.atan2(vy, vx);
+        let da = a - f.a; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU;
+        f.glint = Math.min(1, f.glint * 0.92 + Math.abs(da) * 2); // a turn flashes the flank at the sun
+        f.a += da * Math.min(1, dt * 6);
+      }
+      const len = 9 * f.s, tail = Math.sin(t * 12 + f.ph) * 0.35;
+      ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.a);
+      ctx.fillStyle = 'rgba(14,55,105,0.75)';
+      ctx.beginPath(); ctx.ellipse(0, 0, len, len * 0.32, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-len * 0.8, 0); ctx.lineTo(-len * 1.5, -len * 0.4 + tail * len * 0.3); ctx.lineTo(-len * 1.5, len * 0.4 + tail * len * 0.3); ctx.closePath(); ctx.fill();
+      if (f.glint > 0.05) { ctx.fillStyle = `rgba(230,248,255,${Math.min(0.9, f.glint)})`; ctx.beginPath(); ctx.ellipse(0, -len * 0.05, len * 0.8, len * 0.2, 0, 0, TAU); ctx.fill(); }
+      ctx.restore();
+    }
+  }
+
+  drawManta(dt, t, still) {
+    const { ctx, W, H } = this;
+    const m = this.manta;
+    if (still) return;
+    if (m.t > 0) { m.t -= dt; if (m.t <= 0) { m.dir = Math.random() < 0.5 ? 1 : -1; m.x = m.dir > 0 ? -160 : W + 160; m.y = H * rand(0.25, 0.6); m.s = rand(0.7, 1.1); } return; }
+    m.x += m.dir * 34 * dt; m.y += Math.sin(t * 0.4) * 6 * dt;
+    if (m.x < -200 || m.x > W + 200) { m.t = rand(18, 35); return; }
+    const s = Math.min(W, H) * 0.16 * m.s, flap = Math.sin(t * 1.3) * 0.28;
+    ctx.save(); ctx.translate(m.x, m.y); ctx.scale(m.dir, 1);
+    ctx.fillStyle = 'rgba(20,70,125,0.45)';
+    ctx.beginPath();
+    ctx.moveTo(s * 0.55, 0);
+    ctx.quadraticCurveTo(s * 0.2, -s * 0.15, -s * 0.05, -s * (0.85 + flap)); // left wing tip
+    ctx.quadraticCurveTo(-s * 0.15, -s * 0.2, -s * 0.45, 0);
+    ctx.quadraticCurveTo(-s * 0.15, s * 0.2, -s * 0.05, s * (0.85 + flap));
+    ctx.quadraticCurveTo(s * 0.2, s * 0.15, s * 0.55, 0);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(20,70,125,0.45)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-s * 0.45, 0); ctx.lineTo(-s * 1.1, Math.sin(t * 2) * 4); ctx.stroke();
+    ctx.restore();
   }
 }

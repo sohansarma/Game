@@ -412,6 +412,10 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, .scroll::-webkit-scrollbar, .s
 
 /* Cozy rain: rain + lightning glow live in #bg behind the game; night tint */
 #cozy-rain { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#sunny-reef { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity .6s; }
+#sunny-reef.on { opacity: 1; }
+/* let the Sunny reef show through the Arcade's panels a little */
+body:not(.cozy) #screen-hub { --panel: rgba(6, 34, 82, 0.62); }
 body.cozy #bg { --bg-a: #0d1b3d; --bg-b: #142a55; background: linear-gradient(180deg, #08122b 0%, #10224a 55%, #071027 100%); }
 body.cozy #bg .bubbles { opacity: .25; }
 body.cozy .table-mode { box-shadow: inset 0 0 160px rgba(0,8,30,.55); }

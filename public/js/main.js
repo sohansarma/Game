@@ -25,6 +25,7 @@ import { initAds, adsEnabled, noteGameForAds, adBreakPoint, showRewarded, reward
 import { initInstall, installMode, showInstallBanner, snoozeInstall, sawIosSteps, promptInstall, onInstallChange } from './install.js';
 import { initPlaytime, startPlay } from './playtime.js';
 import { reefSceneSVG } from './reefscene.js';
+import { initSunny, configureSunny } from './sunny.js';
 import { mapSectionSVG, nodePos, SECTION_H } from './mapscene.js';
 import * as live from './liveops.js';
 import { DIVISIONS, PROMOTE, DEMOTE } from './league.js';
@@ -79,6 +80,7 @@ addEventListener('orientationchange', () => setTimeout(fitScreen, 300));
 async function boot() {
   initInstall();
   initPlaytime();
+  initSunny(load().settings);
   const s = load();
   applySettings();
   window.addEventListener('pointerdown', unlockAudio, { once: false, passive: true });
@@ -169,6 +171,7 @@ function applySettings() {
   configureVoice(s.settings);
   document.body.classList.toggle('reduced-motion', !!s.settings.reducedMotion);
   configureCozy(s.settings);
+  configureSunny(s.settings);
 }
 
 /** Sleep timer finished: dim, then a gentle good-night card with a reason to come back tomorrow. */
@@ -193,7 +196,7 @@ async function showVibePicker() {
   const r = await modal(`<h2>🌙 Choose your vibe</h2>
     <p class="small muted">Each vibe changes the whole platform – sounds, sky, colours, music and even what Pip is up to.</p>
     <div class="vibe-grid">
-      ${card('off', '☀️', 'Sunny reef', 'Bright and bubbly – the daytime look')}
+      ${card('off', '☀️', 'Sunny reef', 'Sunlit water, light rays and a passing school of fish – the daytime look')}
       ${VIBES.map((v) => card(v.id, v.icon, v.name, v.desc)).join('')}
     </div>
     <div class="range-row"><span>🔈</span><input type="range" id="vp-vol" min="0" max="100" value="${Math.round((st.cozyVol ?? 0.6) * 100)}" aria-label="Ambience volume"><span>🔊</span></div>
@@ -2227,7 +2230,7 @@ function wireInstallBanner(el) {
 
 function showHub() {
   leaveGame();
-  setBackground(['#4fc3f7', '#283593']);
+  setBackground(['#3cc4f0', '#0b4a92']);
   const s = load();
   const games = hubGames();
   const hot = games.find((g) => g.id === hotGameId());
