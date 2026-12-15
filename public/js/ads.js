@@ -13,6 +13,7 @@
 import { load, update } from './storage.js';
 import { pauseAudio } from './audio.js';
 import { inArtifact, track } from './api.js';
+import { isIOS, isStandalone } from './install.js';
 
 const DEFAULTS = {
   client: '',            // 'ca-pub-XXXXXXXXXXXXXXXX' – your AdSense publisher ID
@@ -35,6 +36,9 @@ export function adsEnabled() {
   if (!/^ca-pub-\d{10,20}$/.test(c.client || '')) return false;
   if (inArtifact() || typeof document === 'undefined') return false;
   if (load().ageBand !== '13+') return false; // under 13 or not asked yet: no ads
+  // Installed iPhone/iPad app: the page runs under the status bar, which hides the
+  // close button of Google's full-screen ads – players got stuck. Safari is fine.
+  if (isIOS() && isStandalone()) return false;
   return true;
 }
 
