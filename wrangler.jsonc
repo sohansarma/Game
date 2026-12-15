@@ -23,5 +23,8 @@
   // are attached in the dashboard (Worker → Settings → Domains & Routes →
   // Add → Custom domain) once the domain is active on Cloudflare; deploys keep them.
   "workers_dev": true,
+  // Keep variables added in the Cloudflare dashboard (e.g. ADMIN_KEY) when GitHub
+  // deploys. Secrets are always kept; without this, plain-text ones were wiped.
+  "keep_vars": true,
   "observability": { "enabled": true }
 }
