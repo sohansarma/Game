@@ -517,29 +517,10 @@ body.cozy .logo { text-shadow: 0 0 22px rgba(255,190,110,.25); }
 .pi-state.new { background: #ff9ad5; color: #4a0030; }
 .pi-state.lock { opacity: .75; }
 
-/* ---- Tide of the Day ---- */
-.tide-card { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 10px; border-radius: var(--radius); text-align: left; color: #fff;
-  background: linear-gradient(120deg, #1565c0, #26a6d9 60%, #4dd0e1); box-shadow: 0 6px 18px rgba(21,101,192,.4); border: 2px solid rgba(255,255,255,.35); }
-.tide-card small { display: block; font-weight: 900; letter-spacing: 1px; font-size: .7rem; opacity: .85; }
-.tide-card b { font-size: 1.1rem; display: block; }
-.tide-card .small { display: block; opacity: .9; }
-.tide-card .btn { background: #fff; color: #0d47a1; box-shadow: none; }
-.tide-card.done { background: linear-gradient(120deg, #0d3c7a, #1b6fa8); }
-.tide-wave { font-size: 2rem; animation: bob 2.2s ease-in-out infinite; }
-body.cozy .tide-card { background: linear-gradient(120deg, #1d3557, #2a5d8a); box-shadow: 0 6px 18px rgba(0,0,0,.35); }
-.tide-picks { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
-.tide-pick { width: 50px; height: 50px; border-radius: 14px; background: var(--c); border: 3px solid rgba(255,255,255,.5); color: rgba(0,0,0,.45); font-size: 1.3rem; font-weight: 900; box-shadow: 0 4px 0 rgba(0,0,0,.25); }
-.tide-pick:active { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0,0,0,.25); }
-.tide-pick.cur, .tide-pick:disabled { opacity: .35; }
-.tide-warn { color: var(--coral); font-weight: 800; }
-.tide-grid { font-size: 1.35rem; line-height: 1.35; letter-spacing: 2px; margin: 8px 0; }
+/* stat tiles (chess ladder and puzzle results) */
 .tide-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 10px 0; text-align: center; }
 .tide-stats b { display: block; font-size: 1.4rem; }
 .tide-stats span { font-size: .72rem; color: var(--muted); }
-.tide-dist { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; text-align: left; }
-.tide-bar { display: grid; grid-template-columns: 36px 1fr; align-items: center; gap: 6px; font-size: .8rem; font-weight: 800; }
-.tide-bar .tb i { display: block; font-style: normal; text-align: right; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,.18); font-size: .75rem; }
-.tide-bar .tb i.me { background: var(--mint); color: #063; }
 
 /* ---- Vibes: each re-themes the whole platform ---- */
 body.cozy[data-vibe="fire"] #bg { background: linear-gradient(180deg, #1a0f0c 0%, #2e1a12 55%, #120906 100%); }
@@ -576,7 +557,7 @@ body.cozy[data-vibe="fire"] .modal .sheet, body.cozy[data-vibe="rainfire"] .moda
 .vibe-auto input { width: 20px; height: 20px; accent-color: var(--gold); }
 
 /* Frosted glass in cozy vibes: the scene shows through every card */
-body.cozy .missions, body.cozy .game-card, body.cozy .card, body.cozy .pip-card, body.cozy .account-nudge, body.cozy .hud .box, body.cozy .tide-card, body.cozy .pool-comfort {
+body.cozy .missions, body.cozy .game-card, body.cozy .card, body.cozy .pip-card, body.cozy .account-nudge, body.cozy .hud .box, body.cozy .pool-comfort {
   background-color: transparent;
   background-image: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.02)), linear-gradient(var(--panel), var(--panel));
   -webkit-backdrop-filter: blur(7px) saturate(1.15);
@@ -584,10 +565,10 @@ body.cozy .missions, body.cozy .game-card, body.cozy .card, body.cozy .pip-card,
 }
 /* phones: re-blurring the moving scene behind every card each frame heats them up, so use solid glass */
 @media (pointer: coarse) {
-  body.cozy .missions, body.cozy .game-card, body.cozy .card, body.cozy .pip-card, body.cozy .account-nudge, body.cozy .hud .box, body.cozy .tide-card, body.cozy .pool-comfort {
+  body.cozy .missions, body.cozy .game-card, body.cozy .card, body.cozy .pip-card, body.cozy .account-nudge, body.cozy .hud .box, body.cozy .pool-comfort {
     -webkit-backdrop-filter: none; backdrop-filter: none;
   }
-  body.cozy .missions, body.cozy .game-card, body.cozy .card, body.cozy .pip-card, body.cozy .account-nudge, body.cozy .hud .box, body.cozy .tide-card, body.cozy .pool-comfort {
+  body.cozy .missions, body.cozy .game-card, body.cozy .card, body.cozy .pip-card, body.cozy .account-nudge, body.cozy .hud .box, body.cozy .pool-comfort {
     background-image: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.02)), linear-gradient(var(--panel), var(--panel)), linear-gradient(rgba(8,10,20,.45), rgba(8,10,20,.45));
   }
   .modal { backdrop-filter: none; }
@@ -599,11 +580,6 @@ body.cozy[data-vibe="snow"] { --panel: rgba(30, 36, 62, 0.46); }
 body.cozy[data-vibe="forest"] { --panel: rgba(8, 26, 18, 0.5); }
 body.cozy .home-hero { padding-top: 26px; padding-bottom: 8px; }
 /* the Tide card wears the vibe too */
-body.cozy[data-vibe="fire"] .tide-card, body.cozy[data-vibe="rainfire"] .tide-card { background-image: linear-gradient(120deg, rgba(150,70,30,.7), rgba(200,120,50,.55)); }
-body.cozy[data-vibe="ocean"] .tide-card { background-image: linear-gradient(120deg, rgba(20,80,130,.7), rgba(60,140,180,.5)); }
-body.cozy[data-vibe="snow"] .tide-card { background-image: linear-gradient(120deg, rgba(90,100,160,.65), rgba(160,170,210,.45)); }
-body.cozy[data-vibe="forest"] .tide-card { background-image: linear-gradient(120deg, rgba(30,80,50,.7), rgba(110,140,60,.5)); }
-body.cozy[data-vibe="rain"] .tide-card { background-image: linear-gradient(120deg, rgba(30,55,100,.7), rgba(70,100,150,.5)); }
 
 /* ---- Hub v2: games on the first screen ---- */
 .hub-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; margin: 2px 2px 10px; }

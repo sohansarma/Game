@@ -4,10 +4,9 @@
 
 import { load, update } from './storage.js';
 import { replay } from './engine.js';
-import { replayBlocks } from './blocks.js';
 import { getLevel } from './levels.js';
 import { verifyArcade } from './arcade/index.js';
-import { BOARDS, acceptableKeys, dailyConfig, deepConfig, blocksSeed, dayKey, weekKey } from './modes.js';
+import { BOARDS, acceptableKeys, dailyConfig, deepConfig, dayKey, weekKey } from './modes.js';
 
 const BASE = (typeof window !== 'undefined' && window.TIDEPOP_API !== undefined ? window.TIDEPOP_API : '') + '/api';
 let online = null; // null = unknown
@@ -59,16 +58,10 @@ function verifyLocally(entry) {
     if (typeof entry.score === 'number' && entry.score !== v.score) throw Object.assign(new Error('score mismatch'), { status: 422 });
     return { score: v.score };
   }
-  let g;
-  if (board === 'daily' || board === 'deep') {
-    const r = replay(board === 'daily' ? dailyConfig(entry.key) : deepConfig(entry.key), entry.log, { maxBoosters: 0 });
-    if (!r.ok || r.game.state === 'playing') throw Object.assign(new Error('replay failed'), { status: 422 });
-    g = r.game;
-  } else {
-    const r = replayBlocks(blocksSeed(board, entry.key, entry.seed), entry.log);
-    if (!r.ok || r.game.state !== 'over') throw Object.assign(new Error('replay failed'), { status: 422 });
-    g = r.game;
-  }
+  if (board !== 'daily' && board !== 'deep') throw Object.assign(new Error('unknown board'), { status: 400 });
+  const r = replay(board === 'daily' ? dailyConfig(entry.key) : deepConfig(entry.key), entry.log, { maxBoosters: 0 });
+  if (!r.ok || r.game.state === 'playing') throw Object.assign(new Error('replay failed'), { status: 422 });
+  const g = r.game;
   if (typeof entry.score === 'number' && entry.score !== g.score) throw Object.assign(new Error('score mismatch'), { status: 422 });
   return { score: g.score };
 }
@@ -94,7 +87,7 @@ async function sharedSubmit(sh, entry) {
   const prev = doc.scores[id];
   const keepFirst = entry.board === 'daily' || !!BOARDS[entry.board]?.firstOnly;
   if (!prev || (!keepFirst && score > prev.s)) {
-    doc.scores[id] = { s: score, t: now, ...(entry.board === 'daily' || entry.board === 'deep' || entry.board === 'blocksDaily' ? { log: entry.log } : {}) };
+    doc.scores[id] = { s: score, t: now, ...(entry.board === 'daily' || entry.board === 'deep' ? { log: entry.log } : {}) };
   }
   let weekRank;
   const weekId = BOARDS[entry.board]?.arcade && !BOARDS[entry.board].daily ? `${entry.board}Week:${weekKey()}` : null;

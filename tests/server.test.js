@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTarget, remote } from './_target.js';
 import { Game } from '../public/js/engine.js';
-import { BlockGame } from '../public/js/blocks.js';
+import { ARCADE_BY_ID } from '../public/js/arcade/index.js';
+import { Rng } from '../public/js/rng.js';
+import { BOTS } from './arcade-bots.js';
 import { dailyConfig, deepConfig, dayKey, weekKey, ENGINE_VERSION } from '../public/js/modes.js';
 import { getLevel } from '../public/js/levels.js';
 
@@ -26,17 +28,13 @@ function playMatch(cfg) {
   while (g.state === 'playing') { const m = g.bestHint(); g.swap(m[0], m[1]); }
   return g;
 }
-function playBlocks(seed) {
-  const g = new BlockGame({ seed });
-  while (g.state === 'playing') {
-    let done = false;
-    for (let s = 0; s < 3 && !done; s++) {
-      const t = g.tray[s];
-      if (!t) continue;
-      for (let r = 0; r < 8 && !done; r++) for (let c = 0; c < 8 && !done; c++) if (g.canPlace(t.piece, r, c)) done = g.place(s, r, c).ok;
-    }
-  }
-  return g;
+/** A verified Reef Tower run, played by the test bot. */
+function playTower(seed) {
+  const sim = ARCADE_BY_ID.stack.create(seed);
+  const rng = new Rng(seed);
+  for (let i = 0; i < 200000 && !sim.over; i++) BOTS.stack(sim, rng);
+  if (!sim.over) sim.quit();
+  return sim;
 }
 
 async function register(name = 'Happy Otter 12') {
@@ -114,16 +112,6 @@ test('deep dive keeps best weekly score; ranking order is by score', async () =>
   assert.equal(lb.body.total, 2);
   assert.ok(lb.body.entries[0].score >= lb.body.entries[1].score);
   assert.equal(lb.body.entries[0].name, 'Jolly Whale 50', 'ties go to the earlier score');
-});
-
-test('reef blocks: endless and daily verified', async () => {
-  const me = await register('Lucky Shrimp 77');
-  const g = playBlocks(987654);
-  const r = await post('/api/scores', { board: 'blocks', key: 'all', seed: 987654, log: g.log, score: g.score, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
-  assert.equal(r.status, 200);
-  assert.equal(r.body.verified, g.score);
-  const wrongSeed = await post('/api/scores', { board: 'blocks', key: 'all', seed: 1, log: g.log, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
-  assert.equal(wrongSeed.status, 422);
 });
 
 test('adventure stars: verified level wins add up', async () => {
@@ -243,8 +231,8 @@ test('online ludo: the server rolls the dice; both players rebuild the same game
 });
 
 test('anonymous usage counts: only known events, tallied per day, team-only read', async () => {
-  assert.equal((await post('/api/event', { e: 'game', b: 'puffer' })).status, 200);
-  assert.equal((await post('/api/event', { e: 'game', b: 'puffer' })).status, 200);
+  assert.equal((await post('/api/event', { e: 'game', b: 'stack' })).status, 200);
+  assert.equal((await post('/api/event', { e: 'game', b: 'stack' })).status, 200);
   assert.equal((await post('/api/event', { e: 'whoami', b: 'x' })).status, 400);
   assert.equal((await post('/api/event', { e: 'open', b: '<script>' })).status, 400);
   assert.equal((await get('/api/metrics?key=nope')).status, 403);
@@ -253,7 +241,7 @@ test('anonymous usage counts: only known events, tallied per day, team-only read
   delete process.env.ADMIN_KEY;
   const m = res.metrics;
   assert.ok(res.totals.players > 0, 'platform totals for the team');
-  assert.equal(m[dayKey()].game.puffer, 2);
+  assert.equal(m[dayKey()].game.stack, 2);
   assert.ok(!JSON.stringify(m).includes('playerId'), 'no ids stored');
 });
 
@@ -279,12 +267,12 @@ test('weekly leagues: verified runs earn points, groups of 30 per division, last
   const L = await import('../public/js/league.js');
   const players = [];
   for (let i = 0; i < 12; i++) players.push(await register(`Kind Fish ${10 + i}`));
-  // everyone plays endless Reef Blocks runs (verified by replay)
+  // everyone plays endless Reef Tower runs (verified by replay)
   for (let i = 0; i < players.length; i++) {
     for (let k = 0; k <= i % 3; k++) {
       const seed = 5000 + i * 10 + k;
-      const g = playBlocks(seed);
-      const res = await post('/api/scores', { board: 'blocks', key: 'all', seed, log: g.log, score: g.score, v: ENGINE_VERSION, playerId: players[i].playerId, token: players[i].token });
+      const g = playTower(seed);
+      const res = await post('/api/scores', { board: 'stack', key: 'all', seed, log: g.log, score: g.score, v: ENGINE_VERSION, playerId: players[i].playerId, token: players[i].token });
       assert.equal(res.status, 200, JSON.stringify(res.body));
     }
   }
@@ -304,20 +292,13 @@ test('weekly leagues: verified runs earn points, groups of 30 per division, last
   assert.equal(pts, L.RUN_POINTS * L.RUNS_PER_DAY, 'daily cap');
 });
 
-test('daily ghosts: the #1 Daily Reef run can be fetched and raced', async () => {
+test('daily ghosts: the #1 Daily Dive run can be fetched and raced', async () => {
   const me = await register('Ghost Racer 11');
-  const { BlockGame: BG } = await import('../public/js/blocks.js');
-  const { blocksSeed } = await import('../public/js/modes.js');
   const key = dayKey();
-  const g = new BG({ seed: blocksSeed('blocksDaily', key) });
-  for (let i = 0; i < 500 && g.state === 'playing'; i++) {
-    let ok = false;
-    for (let s = 0; s < 3 && !ok; s++) { const t = g.tray[s]; if (!t) continue; for (let r = 0; r < 8 && !ok; r++) for (let c = 0; c < 8 && !ok; c++) if (g.canPlace(t.piece, r, c)) ok = g.place(s, r, c).ok; }
-    if (!ok) break;
-  }
-  const res = await post('/api/scores', { board: 'blocksDaily', key, log: g.log, score: g.score, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
+  const g = playMatch(dailyConfig(key));
+  const res = await post('/api/scores', { board: 'daily', key, log: g.log, score: g.score, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
   assert.equal(res.status, 200, JSON.stringify(res.body));
-  const gh = await get(`/api/ghost?board=blocksDaily&key=${key}`);
+  const gh = await get(`/api/ghost?board=daily&key=${key}`);
   if (res.body.rank === 1) {
     assert.equal(gh.status, 200);
     assert.equal(gh.body.score, g.score);

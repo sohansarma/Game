@@ -7,8 +7,6 @@ import { arcadeBoards } from './arcade/index.js';
 export const BOARDS = {
   daily: { title: 'Daily Dive', game: 'match', period: 'day' },
   deep: { title: 'Deep Dive', game: 'match', period: 'week' },
-  blocksDaily: { title: 'Reef Blocks Daily', game: 'blocks', period: 'day' },
-  blocks: { title: 'Reef Blocks', game: 'blocks', period: 'all' },
   stars: { title: 'Adventure Stars', game: 'stars', period: 'all' },
   ...arcadeBoards(),
 };
@@ -85,10 +83,6 @@ export function deepConfig(key) {
     stars: [0, 0, 0],
     bonusMoves: true,
   };
-}
-
-export function blocksSeed(board, key, runSeed) {
-  return board === 'blocksDaily' ? hashString('tidepop-blocks-' + key) : runSeed >>> 0;
 }
 
 // Bump when engine rules change in a way that alters replays. The server

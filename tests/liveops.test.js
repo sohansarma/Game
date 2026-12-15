@@ -21,16 +21,15 @@ test('daily missions: 3 different ones, the same for everyone on a day, rotating
 test('mission counters', () => {
   const d = save();
   live.noteMissionGame(d, 'D', 'chess', { kind: 'versus' });
-  live.noteMissionGame(d, 'D', 'puffer', { best: true });
-  live.noteMissionGame(d, 'D', 'tide', { kind: 'tide' });
+  live.noteMissionGame(d, 'D', 'stack', { best: true });
+  live.noteMissionGame(d, 'D', 'bluff');
   assert.equal(d.missions.games, 3);
   assert.equal(d.missions.versus, 1);
   assert.equal(d.missions.best, 1);
-  assert.equal(d.missions.tide, 1);
-  assert.deepEqual(d.missions.ids, ['chess', 'puffer', 'tide']);
-  const arcade = live.MISSION_POOL.find((m) => m.id === 'arcade');
-  assert.equal(arcade.cur(d.missions), 1);
-  live.noteMissionGame(d, 'E', 'merge');
+  assert.deepEqual(d.missions.ids, ['chess', 'stack', 'bluff']);
+  assert.equal(live.MISSION_POOL.find((m) => m.id === 'tower').cur(d.missions), 1);
+  assert.equal(live.MISSION_POOL.find((m) => m.id === 'bluff').cur(d.missions), 1);
+  live.noteMissionGame(d, 'E', 'ludo');
   assert.equal(d.missions.games, 1, 'a new day resets');
 });
 

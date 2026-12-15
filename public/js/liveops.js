@@ -15,12 +15,11 @@ export const MISSION_POOL = [
   { id: 'best', text: () => 'Beat one of your personal bests', goal: 1, cur: (m) => m.best || 0 },
   { id: 'hot', text: (ctx) => `Play today's hot game: ${ctx.hot.icon} ${ctx.hot.title}`, goal: 1, cur: (m) => m.hot || 0 },
   { id: 'variety', text: () => 'Play 3 different games', goal: 3, cur: (m) => (m.ids || []).length },
-  { id: 'tide', text: () => 'Solve Tide of the Day', goal: 1, cur: (m) => m.tide || 0 },
   { id: 'friends', text: () => 'Play a game of Chess or Ludo', goal: 1, cur: (m) => m.versus || 0 },
   { id: 'swap', text: () => 'Play 2 Shell Swap levels', goal: 2, cur: (m) => m.levels || 0 },
-  { id: 'blocks', text: () => 'Play a round of Reef Blocks', goal: 1, cur: (m) => ((m.ids || []).includes('reef') ? 1 : 0) },
+  { id: 'bluff', text: () => 'Play a round of Bluff', goal: 1, cur: (m) => ((m.ids || []).includes('bluff') ? 1 : 0) },
+  { id: 'tower', text: () => 'Build a Reef Tower', goal: 1, cur: (m) => ((m.ids || []).includes('stack') ? 1 : 0) },
   { id: 'cove', text: () => 'Visit your Cozy Cove', goal: 1, cur: (m) => m.cove || 0 },
-  { id: 'arcade', text: () => 'Play 2 different arcade games', goal: 2, cur: (m) => (m.ids || []).filter((i) => !['tidepop', 'reef', 'chess', 'ludo', 'tide'].includes(i)).length },
 ];
 
 /** The 3 missions for a day: one easy, two rotating (same for everyone). */
@@ -33,7 +32,7 @@ export function pickMissions(day) {
   return [a, pool[0], pool[1]];
 }
 
-/** Counters for a finished game. kind: 'versus' | 'level' | 'tide' | undefined */
+/** Counters for a finished game. kind: 'versus' | 'level' | undefined */
 export function noteMissionGame(d, day, id, { best = false, hot = false, kind } = {}) {
   if (d.missions?.day !== day) d.missions = { day, best: 0, hot: 0, claimed: false };
   const m = d.missions;
@@ -42,7 +41,6 @@ export function noteMissionGame(d, day, id, { best = false, hot = false, kind } 
   if (hot) m.hot = (m.hot || 0) + 1;
   if (kind === 'versus' || id === 'chess' || id === 'ludo') m.versus = (m.versus || 0) + 1;
   if (kind === 'level') m.levels = (m.levels || 0) + 1;
-  if (id === 'tide' && kind === 'tide') m.tide = 1;
   m.ids = [...new Set([...(m.ids || []), id])];
 }
 
@@ -50,7 +48,7 @@ export function noteMissionGame(d, day, id, { best = false, hot = false, kind } 
 // d.week = { week, chests, ids: [], tideDays, games, claimed }
 export const WEEKLY = [
   { id: 'chests', text: 'Open the daily mission chest on 4 days', goal: 4, cur: (w) => w.chests || 0 },
-  { id: 'variety', text: 'Play 6 different games', goal: 6, cur: (w) => (w.ids || []).length },
+  { id: 'variety', text: 'Play 4 different games', goal: 4, cur: (w) => (w.ids || []).length },
   { id: 'games', text: 'Finish 25 games', goal: 25, cur: (w) => w.games || 0 },
 ];
 export const WEEKLY_REWARD = { shells: 250, packs: 2, xp: 250 };
@@ -79,7 +77,7 @@ export const tierXp = (season) => (season?.id === 's0' ? 120 : XP_PER_TIER);
 /** Which scripted season's decor & stickers a season uses ("Open Sea" quarters cycle through them). */
 export const decorSeason = (season) => season?.decor || season?.id;
 export const PACK_PRICE = 300;
-export const XP = { game: 10, gameCapPerDay: 30, chest: 60, tide: 30, weekly: 250 };
+export const XP = { game: 10, gameCapPerDay: 30, chest: 60, weekly: 250 };
 
 export function seasonAt(day) {
   const s = SEASONS.find((x) => day >= x.from && day <= x.to);
@@ -151,19 +149,10 @@ export function claimTiers(d, season, rollPack) {
 export const STICKERS = [
   // page 1 – the games (earned by playing)
   { id: 'g-tidepop', icon: '🐚', name: 'Shell Swap', page: 0, game: 'tidepop' },
-  { id: 'g-reef', icon: '🧱', name: 'Reef Blocks', page: 0, game: 'reef' },
   { id: 'g-chess', icon: '♟️', name: 'Chess', page: 0, game: 'chess' },
   { id: 'g-ludo', icon: '🎲', name: 'Ludo', page: 0, game: 'ludo' },
-  { id: 'g-cube', icon: '🧊', name: 'Cube Twist', page: 0, game: 'cube' },
-  { id: 'g-miner', icon: '⛏️', name: 'Deep Miner', page: 0, game: 'miner' },
-  { id: 'g-puffer', icon: '🐡', name: 'Puffer Dash', page: 0, game: 'puffer' },
-  { id: 'g-serpent', icon: '🐍', name: 'Sea Serpent', page: 0, game: 'serpent' },
-  { id: 'g-merge', icon: '🐳', name: 'Shell Merge', page: 0, game: 'merge' },
+  { id: 'g-bluff', icon: '🃏', name: 'Bluff', page: 0, game: 'bluff' },
   { id: 'g-stack', icon: '🗼', name: 'Reef Tower', page: 0, game: 'stack' },
-  { id: 'g-sort', icon: '🧪', name: 'Sort Splash', page: 0, game: 'sort' },
-  { id: 'g-breaker', icon: '💥', name: 'Coral Breaker', page: 0, game: 'breaker' },
-  { id: 'g-catch', icon: '🦀', name: 'Crab Catch', page: 0, game: 'catch' },
-  { id: 'g-tide', icon: '🌊', name: 'Tide of the Day', page: 0, game: 'tide' },
   // page 2 – shallows (common)
   ...[['🐟', 'Minnow'], ['🐠', 'Clownfish'], ['🦐', 'Shrimp'], ['🐌', 'Sea snail'], ['🦀', 'Hermit crab'], ['⭐', 'Starfish'], ['🪼', 'Moon jelly'], ['🐚', 'Conch'], ['🪸', 'Brain coral'], ['🦆', 'Sea duck'], ['🐸', 'Tide-pool frog'], ['🦞', 'Lobster']]
     .map(([icon, name], i) => ({ id: `s${i}`, icon, name, page: 1, rarity: 'common' })),
