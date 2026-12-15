@@ -38,11 +38,7 @@ export const ACHIEVEMENTS = [
   { id: 'daily_7', icon: '🗓️', name: 'Regular', desc: 'Finish Daily Dives on 7 different days', goal: 7, reward: 60, get: (s) => Object.values(s.dailyDive).filter((d) => d && d.best !== undefined).length },
   { id: 'streak_7', icon: '🔥', name: 'On Fire', desc: 'Reach a 7-day login streak', goal: 7, reward: 50, get: (s) => s.daily.streak },
   { id: 'deep_50k', icon: '🐋', name: 'Deep Sea', desc: 'Score 50,000 in Deep Dive', goal: 50000, reward: 40, get: (s) => Math.max(0, ...Object.values(s.deep)) },
-  { id: 'blocks_500', icon: '🧱', name: 'Reef Builder', desc: 'Score 500 in Reef Blocks', goal: 500, reward: 20, get: (s) => s.blocks.best },
-  { id: 'blocks_2000', icon: '🏰', name: 'Reef Architect', desc: 'Score 2,000 in Reef Blocks', goal: 2000, reward: 60, get: (s) => s.blocks.best },
-  { id: 'blocks_combo', icon: '⚡', name: 'Combo Crafter', desc: 'Reach a x5 combo in Reef Blocks', goal: 5, reward: 30, get: (s) => s.stats.bestCombo },
-  { id: 'perfect', icon: '✨', name: 'Spotless', desc: 'Clear the whole Reef Blocks board', goal: 1, reward: 40, get: (s) => s.stats.perfectClears },
-  { id: 'arcade_all', icon: '🕹️', name: 'Arcade Explorer', desc: `Play all ${ARCADE.length + 2} games`, goal: ARCADE.length + 2, reward: 100, get: (s) => Object.keys(s.played || {}).length },
+  { id: 'arcade_all', icon: '🕹️', name: 'Arcade Explorer', desc: `Play all ${ARCADE.length + 1} games`, goal: ARCADE.length + 1, reward: 100, get: (s) => ['tidepop', ...ARCADE.map((g) => g.id)].filter((id) => s.played?.[id]).length },
   ...ARCADE.map((g) => ({ id: `${g.id}_pro`, icon: g.icon, name: `${g.title} Pro`, desc: `Score ${g.milestone.toLocaleString('en-US')} in ${g.title}`, goal: g.milestone, reward: 50, get: (s) => s.arcade?.[g.id]?.best || 0 })),
 ];
 

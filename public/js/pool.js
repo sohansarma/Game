@@ -28,11 +28,11 @@ export const ITEMS = [
   // rocks
   { id: 'shellLamp', slot: 'rockL', icon: '🐚', name: 'Shell lamp', price: 90, comfort: 3, glow: '#ffd9a0' },
   { id: 'lighthouse', slot: 'rockL', icon: '🗼', name: 'Tiny lighthouse', price: 420, comfort: 8, glow: '#fff1b0' },
-  { id: 'crab', slot: 'rockL', icon: '🦀', name: 'Crab friend', price: 0, comfort: 4, find: { game: 'catch', text: 'Play Crab Catch' } },
+  { id: 'crab', slot: 'rockL', icon: '🦀', name: 'Crab friend', price: 0, comfort: 4, find: { game: 'stack', text: 'Play Reef Tower' } },
   { id: 'flag', slot: 'rockR', icon: '🚩', name: 'Little flag', price: 50, comfort: 1 },
   { id: 'telescope', slot: 'rockR', icon: '🔭', name: 'Telescope', price: 300, comfort: 6 },
-  { id: 'gem', slot: 'rockR', icon: '💎', name: 'Miner\'s gem', price: 0, comfort: 5, find: { game: 'miner', text: 'Play Deep Miner' } },
-  { id: 'cube', slot: 'rockR', icon: '🧊', name: 'Puzzle cube', price: 0, comfort: 4, find: { game: 'cube', text: 'Play Cube Twist' } },
+  { id: 'gem', slot: 'rockR', icon: '💎', name: 'Miner\'s gem', price: 0, comfort: 5, find: { game: 'bluff', text: 'Play Bluff' } },
+  { id: 'cube', slot: 'rockR', icon: '🧊', name: 'Puzzle cube', price: 120, comfort: 4 },
   // plants
   { id: 'palm', slot: 'plantL', icon: '🌴', name: 'Palm', price: 80, comfort: 3 },
   { id: 'cactus', slot: 'plantL', icon: '🌵', name: 'Cactus', price: 50, comfort: 2 },
@@ -44,7 +44,7 @@ export const ITEMS = [
   { id: 'duck', slot: 'pool', icon: '🦆', name: 'Rubber duck', price: 70, comfort: 3 },
   { id: 'fish', slot: 'pool', icon: '🐠', name: 'Tropical fish', price: 140, comfort: 4 },
   { id: 'boat', slot: 'pool', icon: '⛵', name: 'Toy boat', price: 200, comfort: 5 },
-  { id: 'puffer', slot: 'pool', icon: '🐡', name: 'Puffer pal', price: 0, comfort: 5, find: { game: 'puffer', text: 'Play Puffer Dash' } },
+  { id: 'puffer', slot: 'pool', icon: '🐡', name: 'Puffer pal', price: 0, comfort: 5, find: { games: 3, text: 'Play 3 different games' } },
   // Pip's bed
   { id: 'basket', slot: 'bed', icon: '🧺', name: 'Basket bed', price: 100, comfort: 4 },
   { id: 'cushion', slot: 'bed', icon: '🛏️', name: 'Comfy bed', price: 350, comfort: 8 },
@@ -107,7 +107,7 @@ export function found(item, save) {
   const arcade = save.arcade || {};
   if (f.game) return (arcade[f.game]?.games || 0) > 0;
   if (f.games) {
-    const played = Object.values(arcade).filter((g) => (g.games || 0) > 0).length + ((save.stats?.levelsWon || 0) > 0 ? 1 : 0) + ((save.blocks?.games || 0) > 0 ? 1 : 0);
+    const played = Object.values(arcade).filter((g) => (g.games || 0) > 0).length + ((save.stats?.levelsWon || 0) > 0 ? 1 : 0);
     return played >= f.games;
   }
   return false;

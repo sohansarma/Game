@@ -4,9 +4,8 @@
 
 import { createHash, randomBytes, randomUUID, randomInt } from 'node:crypto';
 import { replay } from '../public/js/engine.js';
-import { replayBlocks } from '../public/js/blocks.js';
 import { getLevel, MAX_LEVEL } from '../public/js/levels.js';
-import { BOARDS, acceptableKeys, dayKey, weekKey, dailyConfig, deepConfig, blocksSeed, ENGINE_VERSION } from '../public/js/modes.js';
+import { BOARDS, acceptableKeys, dayKey, weekKey, dailyConfig, deepConfig, ENGINE_VERSION } from '../public/js/modes.js';
 import { cleanName, nameProblem } from '../public/js/storage.js';
 import { createAccounts, MAX_SAVE_BYTES } from './accounts.js';
 import { createBluffOnline } from './bluff.js';
@@ -15,7 +14,7 @@ import * as L from '../public/js/league.js';
 
 const MAX_BODY = 64 * 1024;
 // a vote needs a real play: 10+ seconds, some input and a score (an empty throwaway run doesn't earn one)
-const LIMITS = { daily: 60, deep: 600, blocksDaily: 3000, blocks: 5000, stars: 400 };
+const LIMITS = { daily: 60, deep: 600, stars: 400 };
 const TOP_N = 50;
 const KEEP_PER_BOARD = 1000;
 
@@ -101,14 +100,7 @@ export function verifyScore(body, now = new Date()) {
     if (!r.ok) throw failS(422, 'replay failed: ' + r.reason);
     if (r.game.state === 'playing') throw failS(422, 'game not finished');
     score = r.game.score;
-  } else {
-    const seed = Number(body.seed);
-    if (board === 'blocks' && (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)) throw failS(400, 'bad seed');
-    const r = replayBlocks(blocksSeed(board, key, seed), log);
-    if (!r.ok) throw failS(422, 'replay failed: ' + r.reason);
-    if (r.game.state !== 'over') throw failS(422, 'game not finished');
-    score = r.game.score;
-  }
+  } else throw failS(400, 'unknown board');
   if (typeof body.score === 'number' && body.score !== score) throw failS(422, 'score mismatch');
   return { score };
 }
@@ -408,8 +400,8 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
     // Daily Dive: only the first finished attempt of the day is ranked.
     const res = record(boardId(board, key), body.playerId, score, { keepFirst: board === 'daily' || !!BOARDS[board].firstOnly });
     addLeaguePoints(body.playerId, res.improved);
-    // daily ghosts: the current #1 run of Daily Dive / Daily Reef, for everyone to race
-    if ((board === 'daily' || board === 'blocksDaily') && res.rank === 1) {
+    // daily ghosts: the current #1 run of Daily Dive, for everyone to race
+    if (board === 'daily' && res.rank === 1) {
       db.ghosts ||= {};
       for (const k of Object.keys(db.ghosts)) if (k.split(':')[1] < dayKey(new Date(now().getTime() - 3 * 86400000))) delete db.ghosts[k];
       db.ghosts[boardId(board, key)] = { pid: body.playerId, score, log, seed: Number(body.seed) || 0 };

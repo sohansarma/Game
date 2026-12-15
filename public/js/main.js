@@ -2,9 +2,8 @@ import { pixelRatio } from './perf.js'; // first: caps frame rate before anythin
 // Tidepop – app controller: screens, flows, progression, leaderboards.
 
 import { Game, replay, SPECIAL } from './engine.js';
-import { BlockGame, replayBlocks, RESCUE_LEVELS, RESCUE_SEEDS, rescueLevel } from './blocks.js';
 import { getLevel, LEVEL_COUNT, MAX_LEVEL, worldOf, difficultyOf } from './levels.js';
-import { dailyConfig, deepConfig, dayKey, weekKey, blocksSeed, ENGINE_VERSION, BOARDS } from './modes.js';
+import { dailyConfig, deepConfig, dayKey, weekKey, ENGINE_VERSION, BOARDS } from './modes.js';
 import { ARCADE, ARCADE_BY_ID, arcadeSeed, tierOf, challengeHash, parseChallenge } from './arcade/index.js';
 import { hashString } from './rng.js';
 import { ChessVersus, ChessCasual, LudoVersus, TIME_CONTROLS, newCode, validCode, rebuild, describe } from './versus.js';
@@ -12,11 +11,9 @@ import { CASUAL_LEVELS, Chess } from './arcade/chess.js';
 import { tableBackgroundCSS } from './arcade/table.js';
 import { load, update, save, totalStars, highestUnlocked, exportSave, importSave, resetSave, randomNickname, cleanName, nameProblem, NAME_MIN, NAME_MAX, ADJECTIVES, ANIMALS } from './storage.js';
 import { MatchView } from './matchview.js';
-import { BlocksView } from './blocksview.js';
 import { iconURL, PALETTE, clearSpriteCache } from './creatures.js';
 import { sfx, unlockAudio, configureAudio, haptic, purr } from './audio.js';
 import { configureVoice, say, unlockVoice } from './voice.js';
-import { tideNumber, shareText as tideShareText, moveSquare, tideKey, hardSeed, TideSim } from './arcade/tide.js';
 import { SLOTS as POOL_SLOTS, ITEMS as POOL_ITEMS, ITEM as POOL_ITEM, comfortOf, comfortBonus, found as poolFound, newlyFound, drawPool, POLISH, MAX_STARS, itemComfort } from './pool.js';
 import { startCloud, syncNow, cloudAccount, cloudStatus, onCloudChange, signUp, logIn, logOut, recoverAccount, changePassword, deleteAccount, setClaudeSync } from './cloud.js';
 import { configureCozy, cozyActive, cozySleeping, wakeCozy, onSleep, isNightTime, cozySound, VIBES, VIBE } from './cozy.js';
@@ -32,7 +29,7 @@ import { DIVISIONS, PROMOTE, DEMOTE } from './league.js';
 import { ACHIEVEMENTS, checkAchievements } from './achievements.js';
 import { $, $$, esc, fmt, showScreen, currentScreen, modal, closeModal, isModalOpen, toast, starsHtml, setBackground, setThemeColor } from './ui.js';
 
-let view = null; // active MatchView/BlocksView
+let view = null; // active game view
 let reloadPending = false;
 
 const DAILY_REWARDS = [
@@ -142,13 +139,6 @@ async function boot() {
     maybeSuggestCozy();
   }
   if (ch) acceptChallenge(ch);
-  else if (s.onboarded && new URLSearchParams(location.search).has('tide')) {
-    const n = Number(new URLSearchParams(location.search).get('tide'));
-    try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* sandboxed */ }
-    const today = tideNumber(dayKey());
-    if (Number.isInteger(n) && n >= 1 && n < today) { toast(`That link was Tide #${n} – playing it as practice. Today's is #${today}!`); playTide({ key: tideKey(n) }); }
-    else playTide();
-  }
 }
 
 try {
@@ -404,365 +394,6 @@ async function playChessPuzzle({ daily }) {
     else if (r === 'menu') arcadeMenu('chess');
   };
   refresh();
-}
-
-// ------------------------------------------------------------------ Cube Twist free solve
-const ao = (times, n) => {
-  if (times.length < n) return null;
-  const last = times.slice(-n).sort((a, b) => a - b);
-  const mid = last.slice(1, -1); // drop best & worst, like official averages
-  return mid.reduce((a, b) => a + b, 0) / mid.length;
-};
-
-// A solve entry: a number (seconds) or { t, p: '+2' | 'dnf' }.
-const solveSecs = (e) => (typeof e === 'number' ? e : e.p === 'dnf' ? Infinity : e.t + (e.p === '+2' ? 2 : 0));
-const solveText = (e) => (typeof e === 'number' ? e.toFixed(2) : e.p === 'dnf' ? `DNF (${e.t.toFixed(2)})` : `${(e.t + (e.p === '+2' ? 2 : 0)).toFixed(2)}${e.p === '+2' ? '+' : ''}`);
-/** WCA average: drop best and worst; more than one DNF = DNF. */
-function aoN(list, n) {
-  if (list.length < n) return null;
-  const xs = list.slice(-n).map(solveSecs).sort((a, b) => a - b);
-  const mid = xs.slice(1, -1);
-  return mid.some((x) => x === Infinity) ? Infinity : mid.reduce((a, b) => a + b, 0) / mid.length;
-}
-const fmtAvg = (x) => (x === null ? '–' : x === Infinity ? 'DNF' : x.toFixed(2));
-
-async function playCubeFree(n, { daily = false } = {}) {
-  leaveGame();
-  try { history.pushState({ g: 1 }, ''); } catch { /* sandboxed */ }
-  const mod = await VIEWS.cube();
-  const { CubeFree, CubeDaily } = await import('./arcade/cube.js');
-  const key = dayKey();
-  if (daily && load().cubeDaily?.[key]) {
-    const r = load().cubeDaily[key];
-    toast(`You've done today's scramble: ${r.solved ? `${r.moves} moves` : 'not solved'} – a new one at reset`);
-    return showLeaderboard('scrambleDaily');
-  }
-  const sim = daily ? new CubeDaily(arcadeSeed('scramble', true, key, 0)) : new CubeFree(randSeed(), n);
-  // one try: the daily counts as used the moment it starts (a reload can't fish for a second go)
-  if (daily) update((d) => { d.cubeDaily = { ...(d.cubeDaily || {}), [key]: { solved: false, moves: 0, started: true } }; });
-  const run = { kind: 'free', id: 'cube', sim, daily };
-  currentRun = run;
-  setBackground(ARCADE_BY_ID.cube.color);
-  const el = showScreen('arcade', `
-    <div class="hud">
-      <button class="icon-btn" id="ar-pause" aria-label="Menu">⏸</button>
-      <div class="box grow arcade-hud" id="ar-hud"></div>
-    </div>
-    <div class="board-wrap"><canvas id="ar-canvas" aria-label="Cube"></canvas></div>
-    <div id="ar-controls" class="arcade-controls"></div>
-    <div class="mode-label" id="ar-label">${daily ? `📅 Daily Scramble ${key} · same for everyone · fewest moves wins · one try` : `⏱️ Free solve · ${n}×${n} · not ranked`}</div>`);
-  applyTable(el, 'cube');
-  const refresh = () => { const box = $('#ar-hud', el); if (box) box.innerHTML = mod.hud(sim).map((h) => `<div class="hstat ${h.big ? 'big' : ''}"><span class="lbl">${esc(String(h.label))}</span><b>${h.value}</b></div>`).join(''); };
-  const tkey = 'n' + n;
-  const record = (entry) => update((d) => { d.cubeTimes = { ...(d.cubeTimes || {}) }; d.cubeTimes[tkey] = [...(d.cubeTimes[tkey] || []), entry].slice(-100); });
-  const finishDaily = async () => {
-    update((d) => { d.cubeDaily = { ...(d.cubeDaily || {}), [key]: { solved: sim.solved && sim.score > 0, moves: sim.htm } }; });
-    noteGameEnd('cube', false);
-    const res = sim.solved ? await submitRun({ board: 'scrambleDaily', key, seed: 0, log: sim.log, score: sim.score }).catch(() => null) : null;
-    const r = await modal(`<h2>📅 Daily Scramble</h2>${sim.solved && sim.reversedScramble ? '<p>That was the scramble played backwards – nice memory, but it doesn\'t count. Solve the state your own way tomorrow!</p>' : ''}${sim.solved && !sim.reversedScramble ? `<div class="big-score">${sim.htm} moves</div><p class="muted">${(view?.lastTime || 0).toFixed(2)} s${res?.rank ? ` · today's rank <b>#${res.rank}</b>` : ''}</p>` : '<p>Not solved this time – tomorrow brings a new one.</p>'}
-      <p class="small muted">Everyone gets the same scramble; the fewest moves wins (score = 1000 − moves). The server replays every move.</p>`, {
-      buttons: [{ label: '🏆 Leaderboard', value: 'lb', cls: 'blue' }, { label: '⏱️ Free solve', value: 'free', cls: 'ghost' }, { label: '🕹️ Arcade', value: null, cls: 'ghost' }],
-    });
-    if (r === 'lb') showLeaderboard('scrambleDaily');
-    else if (r === 'free') playCubeFree(3);
-    else showHub();
-  };
-  const session = async (entry) => {
-    const times = () => load().cubeTimes?.[tkey] || [];
-    const show = async () => {
-      const list = times();
-      if (!list.length) { toast('Session cleared'); return playCubeFree(n); }
-      const valid = list.map(solveSecs);
-      const best = Math.min(...valid);
-      const last = list[list.length - 1];
-      const pb = solveSecs(last) <= best && solveSecs(last) !== Infinity;
-      const r = await modal(`<h2>🧊 ${last && typeof last === 'object' && last.p === 'dnf' ? 'DNF' : 'Solved!'}</h2><div class="big-score">${last ? solveText(last) : '–'} s</div>
-        <p class="muted">${sim.cubeMoves} moves${pb && list.length > 1 ? ' · 🎉 new personal best!' : ''}</p>
-        <div class="tide-stats"><div><b>${best === Infinity ? '–' : best.toFixed(2)}</b><span>Best</span></div><div><b>${fmtAvg(aoN(list, 5))}</b><span>ao5</span></div><div><b>${fmtAvg(aoN(list, 12))}</b><span>ao12</span></div><div><b>${list.length}</b><span>Solves</span></div></div>
-        <div class="row" style="gap:8px;justify-content:center;margin:8px 0"><button class="btn sm ghost" data-p="ok">OK</button><button class="btn sm ghost" data-p="+2">+2</button><button class="btn sm ghost" data-p="dnf">DNF</button><button class="btn sm ghost" data-p="del">🗑 Delete</button></div>
-        <p class="small muted">Session: ${list.slice(-12).map(solveText).join(' · ') || '–'}</p>`, {
-        buttons: [{ label: '↻ Next scramble', value: 'again', cls: 'green' }, { label: '🕹️ Arcade', value: null, cls: 'ghost' }],
-        onOpen: (sheet) => {
-          for (const b of $$('[data-p]', sheet)) b.onclick = () => {
-            update((d) => {
-              const L = d.cubeTimes[tkey];
-              const e = L[L.length - 1];
-              const t = typeof e === 'number' ? e : e.t;
-              if (b.dataset.p === 'del') L.pop();
-              else L[L.length - 1] = b.dataset.p === 'ok' ? t : { t, p: b.dataset.p };
-            });
-            sfx.tap();
-            closeModal('edit');
-          };
-        },
-      });
-      if (r === 'edit') return show();
-      if (r === 'again') playCubeFree(n);
-      else showHub();
-    };
-    record(entry);
-    if (solveSecs(entry) !== Infinity && solveSecs(entry) <= Math.min(...times().map(solveSecs))) sfx.win();
-    show();
-  };
-  startPlay('cube');
-  view = new mod.default({
-    canvas: $('#ar-canvas', el), controls: $('#ar-controls', el), sim, reducedMotion: load().settings.reducedMotion,
-    hooks: {
-      onChange: refresh,
-      onQuit: () => {
-        const started = !!view?.t0;
-        const elapsed = started ? (performance.now() - view.t0) / 1000 : 0;
-        view?.freeze?.();
-        sim.quit();
-        if (daily) return finishDaily();
-        // stopping a started solve records a DNF instead of throwing it away
-        if (started) session({ t: elapsed, p: 'dnf' });
-        else showHub();
-      },
-      onOver: async () => {
-        if (daily) return finishDaily();
-        if (!sim.solved) return showHub();
-        const t = Math.round((view?.lastTime || 0) * 100) / 100;
-        session(view?.penalty ? { t, p: view.penalty } : t);
-      },
-    },
-  });
-  if (load().settings.cubeInspect && !daily) view.inspectT0 = performance.now();
-  $('#ar-pause', el).onclick = async () => {
-    sfx.tap();
-    view?.pause();
-    const insp = !!load().settings.cubeInspect;
-    const r = await modal(`<h2>⏸ ${daily ? 'Daily Scramble' : 'Free solve'}</h2><p class="small muted">The timer is paused.</p>`, { buttons: [{ label: '▶ Keep solving', value: null, cls: 'green' }, ...(daily ? [] : [{ label: '↻ New scramble', value: 'new', cls: 'blue' }, { label: insp ? '👀 Inspection: on (15 s)' : '👀 Inspection: off', value: 'insp', cls: 'ghost' }]), { label: '🕹️ Arcade', value: 'hub', cls: 'ghost' }] });
-    view?.resume();
-    if (r === 'new') playCubeFree(n);
-    else if (r === 'insp') { update((d) => { d.settings.cubeInspect = !insp; }); toast(`Inspection ${!insp ? 'on – from your next scramble' : 'off'}`); }
-    else if (r === 'hub') showHub();
-  };
-  refresh();
-}
-
-// ------------------------------------------------------------------ Tide of the Day
-function tideDays() {
-  return load().tide?.days || {};
-}
-
-/** Played, win %, current & best streak (consecutive solved days), distribution vs par. */
-function tideStats() {
-  const days = tideDays();
-  const keys = Object.keys(days).sort();
-  const solved = keys.filter((k) => days[k].solved);
-  const dayAfter = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10); };
-  let best = 0, run = 0, prev = null;
-  for (const k of keys) {
-    if (days[k].solved && prev && dayAfter(prev) === k && days[prev].solved) run++;
-    else run = days[k].solved ? 1 : 0;
-    best = Math.max(best, run);
-    prev = k;
-  }
-  // current streak: ends today or yesterday
-  let cur = 0;
-  const today = dayKey();
-  let k = days[today]?.solved ? today : null;
-  if (!k) { const y = new Date(Date.now() - 86400000).toISOString().slice(0, 10); if (days[y]?.solved && !days[today]) k = y; }
-  while (k && days[k]?.solved) { cur++; const [y, m, d] = k.split('-').map(Number); k = new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10); }
-  const dist = { P: 0, 0: 0, 1: 0, 2: 0, X: 0 };
-  for (const kk of keys) {
-    const r = days[kk];
-    if (!r.solved) dist.X++;
-    else dist[tideBucket(r)]++;
-  }
-  return { played: keys.length, wins: solved.length, pct: keys.length ? Math.round((solved.length / keys.length) * 100) : 0, cur, best, dist };
-}
-
-const tideParCache = {};
-/** 'P' (perfect 💎), '0' (par), '1' / '2' (over par) */
-function tideBucket(r) {
-  const perfect = r.perfect ?? r.par - 1;
-  const n = r.moves.length;
-  if (n <= perfect) return 'P';
-  return String(Math.max(0, Math.min(2, n - (r.par ?? perfect + 1))));
-}
-
-function tidePar(key) {
-  return (tideParCache[key] ??= ARCADE_BY_ID.tide.create(arcadeSeed('tide', true, key, 0)).par);
-}
-
-function tideCardHtml() {
-  const key = dayKey();
-  const r = tideDays()[key];
-  const n = tideNumber(key);
-  const st = tideStats();
-  const sub = r
-    ? `${r.solved ? `✅ Solved in ${r.moves.length}${r.moves.length <= (r.perfect ?? r.par - 1) ? ' 💎' : r.moves.length <= r.par ? ' ⛳' : ''}` : '🌫️ Not this time'}${r.solved && !load().tide?.hard?.[key] ? ' · 🔥 Hard tide unlocked' : ''} · next ${localReset()}`
-    : `Same puzzle for everyone · par ${tidePar(key)} · 💎 ${tidePar(key) - 1} · ${st.cur ? `🔥 ${st.cur}-day tide streak` : 'start a tide streak'}`;
-  return `<button class="tide-card ${r ? 'done' : ''}" id="u-tide">
-    <span class="tide-wave">🌊</span>
-    <span class="grow"><small>TIDE OF THE DAY · #${n}</small><b>${r ? 'See your result & share' : "Play today's puzzle"}</b><span class="small">${sub}</span></span>
-    <span class="btn sm">${r ? 'Share' : 'Play'}</span></button>`;
-}
-
-/** When the next daily puzzles arrive, in the player's own time. */
-function localReset() {
-  const t = new Date(Date.now() + msToReset());
-  return `at ${t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} your time`;
-}
-
-/** opts: { key } an earlier day = practice from the archive · { hard } = today's hard tide */
-async function playTide(opts = {}) {
-  const today = dayKey();
-  const key = opts.key || today;
-  const practice = key !== today;
-  const hard = !!opts.hard;
-  if (!practice && !hard && tideDays()[key]) return showTideResult(key);
-  if (hard && load().tide?.hard?.[key]) { toast("You've played today's hard tide – a new one tomorrow"); return showTideResult(key); }
-  leaveGame();
-  try { history.pushState({ g: 1 }, ''); } catch { /* sandboxed */ }
-  const g = ARCADE_BY_ID.tide;
-  const mod = await VIEWS.tide();
-  if (!load().tide?.seenHow) { await arcadeHow('tide'); update((d) => { d.tide = { ...(d.tide || { days: {} }), seenHow: true }; }); }
-  const playSeed = hard ? hardSeed(arcadeSeed('tide', true, key, 0)) : arcadeSeed('tide', true, key, 0);
-  const sim = hard ? new TideSim(playSeed, true) : g.create(playSeed);
-  const slot = hard ? 'hard' : 'main';
-  const saved = !practice && load().tide?.live?.[slot];
-  if (saved && saved.key === key) { for (const c of saved.moves) sim.pick(c); if (saved.moves.length) toast('🌊 Picking up where you left off'); }
-  const run = { kind: 'arcade', id: 'tide', daily: true, key, seed: 0, playSeed, sim, tide: true, practice, hard };
-  const saveLive = () => { if (!practice) update((d) => { d.tide = { ...(d.tide || {}), live: { ...(d.tide?.live || {}), [slot]: { key, moves: sim.moves.slice() } } }; }); };
-  currentRun = run;
-  setBackground(g.color);
-  const el = showScreen('arcade', `
-    <div class="hud">
-      <button class="icon-btn" id="ar-pause" aria-label="Menu">⏸</button>
-      <div class="box grow arcade-hud" id="ar-hud"></div>
-    </div>
-    <div class="board-wrap"><canvas id="ar-canvas" aria-label="Tide of the Day board"></canvas></div>
-    <div id="ar-controls" class="arcade-controls"></div>
-    <div class="mode-label" id="ar-label">${hard ? `🔥 Hard tide #${tideNumber(key)} · no spare moves – find the perfect line` : practice ? `📚 Tide #${tideNumber(key)} from the archive · practice, not ranked` : `🌊 Tide #${tideNumber(key)} · only your first try counts`}</div>`);
-  applyTable(el, 'tide');
-  const refresh = () => {
-    const box = $('#ar-hud', el);
-    if (box) box.innerHTML = mod.hud(sim).map((h) => `<div class="hstat ${h.big ? 'big' : ''}"><span class="lbl">${esc(String(h.label))}</span><b>${h.value}</b></div>`).join('');
-  };
-  startPlay('tide');
-  view = new mod.default({
-    canvas: $('#ar-canvas', el), controls: $('#ar-controls', el), sim, reducedMotion: load().settings.reducedMotion,
-    hooks: { onChange: () => { refresh(); saveLive(); }, onOver: () => endTide(run) },
-  });
-  if (sim.over) setTimeout(() => endTide(run), 50);
-  $('#ar-pause', el).onclick = async () => {
-    sfx.tap();
-    const r = await modal('<h2>🌊 Tide of the Day</h2><p class="small muted">Only your first try counts, so giving up now ends today\'s tide.</p>', {
-      buttons: [{ label: '▶ Keep playing', value: null, cls: 'green' }, { label: '❓ How to play', value: 'how', cls: 'ghost' }, { label: '🏳️ Give up for today', value: 'quit', cls: 'ghost' }],
-    });
-    if (r === 'how') arcadeHow('tide');
-    if (r === 'quit') { sim.quit(); endTide(run); }
-  };
-  refresh();
-}
-
-async function endTide(run) {
-  if (run.ended) return;
-  run.ended = true;
-  const { sim, key } = run;
-  update((d) => { if (d.tide?.live) delete d.tide.live[run.hard ? 'hard' : 'main']; });
-  if (run.practice || run.hard) {
-    // archive & hard tides: recorded for you, not ranked
-    update((d) => {
-      d.tide = { ...(d.tide || {}), days: { ...(d.tide?.days || {}) } };
-      const rec = { moves: sim.moves.length, solved: sim.solved, perfect: sim.perfect, limit: sim.limit, gains: sim.gains.slice() };
-      if (run.hard) d.tide.hard = { ...(d.tide.hard || {}), [key]: rec };
-      else d.tide.archive = { ...(d.tide.archive || {}), [key]: rec };
-      if (run.hard && sim.solved) d.shells += 40;
-    });
-    noteGameEnd('tide', false);
-    leaveGame();
-    showHub();
-    const n = tideNumber(key), today = tideNumber(dayKey());
-    const r = await modal(`<h2>${run.hard ? '🔥 Hard tide' : '📚 Archive'} #${n}</h2><div class="big-score">${sim.solved ? `${sim.moves.length}/${sim.limit}` : `X/${sim.limit}`}</div>
-      <p class="muted">${sim.solved ? (sim.moves.length <= sim.perfect ? '💎 The perfect line!' : 'Solved!') : `The tide reached ${sim.covered}% – the perfect line was ${sim.perfect}.`}${run.hard && sim.solved ? ' +40 🐚' : ''}</p>
-      ${run.practice ? `<p class="small muted">This was Tide #${n} – practice, not ranked. Today's is #${today}.</p>` : '<p class="small muted">Hard tides are just for you (and your share text).</p>'}`, {
-      buttons: [...(run.hard ? [{ label: '📤 Share', value: 'share', cls: 'green' }] : [...(tideDays()[dayKey()] ? [] : [{ label: `▶ Play today's Tide #${today}`, value: 'today', cls: 'green' }]), { label: '📚 Archive', value: 'arch', cls: 'blue' }]), { label: '🕹️ Arcade', value: null, cls: 'ghost' }],
-    });
-    if (r === 'today') return playTide();
-    if (r === 'arch') showTideArchive();
-    if (r === 'share') shareText(tideShareText(key, sim, `${location.origin}${location.pathname}?tide=${n}&ref=share`).replace('Tidepop Tide', 'Tidepop 🔥 Hard tide'));
-    return;
-  }
-  const shells = sim.solved ? 20 + 10 * (sim.limit - sim.moves.length) : 10;
-  update((d) => {
-    d.tide = { ...(d.tide || {}), days: { ...(d.tide?.days || {}) } };
-    if (!d.tide.days[key]) d.tide.days[key] = { moves: sim.moves.slice(), gains: sim.gains.slice(), solved: sim.solved, par: sim.par, perfect: sim.perfect, limit: sim.limit, score: sim.score, covered: sim.covered };
-    d.shells += shells;
-    d.arcade = { ...(d.arcade || {}), tide: { ...(d.arcade?.tide || { best: 0, games: 0, daily: {} }) } };
-    const a = d.arcade.tide;
-    a.games = (a.games || 0) + 1;
-    a.best = Math.max(a.best || 0, sim.score);
-    a.daily = { ...(a.daily || {}), [key]: sim.score };
-  });
-  noteGameEnd('tide', false, sim.solved ? 'tide' : undefined);
-  const sub = submitRun({ board: 'tideDaily', key, seed: 0, log: sim.log, score: sim.score }).catch(() => null);
-  leaveGame();
-  showHub();
-  await showTideResult(key, { shells, sub });
-}
-
-async function showTideResult(key, { shells, sub } = {}) {
-  const r = tideDays()[key];
-  if (!r) return;
-  const st = tideStats();
-  const fake = { moves: r.moves, gains: r.gains || [], solved: r.solved, limit: r.limit, par: r.par, perfect: r.perfect ?? r.par - 1, covered: r.covered ?? 0 };
-  const rows = [];
-  const gains = r.gains || [];
-  for (let i = 0; i < gains.length; i += 8) rows.push(gains.slice(i, i + 8).map(moveSquare).join(''));
-  const max = Math.max(1, ...Object.values(st.dist));
-  const labels = { P: '💎', 0: 'Par', 1: '+1', 2: '+2', X: '✗' };
-  const mine = r.solved ? tideBucket(r) : 'X';
-  const bars = ['P', '0', '1', '2', 'X'].map((k) => `<div class="tide-bar"><span>${labels[k]}</span><div class="tb"><i style="width:${Math.max(6, (st.dist[k] / max) * 100)}%" class="${k === mine ? 'me' : ''}">${st.dist[k]}</i></div></div>`).join('');
-  const res = await modal(`<h2>🌊 Tide #${tideNumber(key)}</h2>
-    <div class="big-score">${r.solved ? `${r.moves.length}/${r.limit}` : `X/${r.limit}`}</div>
-    <p class="muted">${r.solved ? (r.moves.length <= fake.perfect ? '💎 Perfect – the best line there is!' : r.moves.length <= r.par ? `⛳ On par! The perfect line was ${fake.perfect}.` : `Par was ${r.par}, perfect ${fake.perfect} – so close!`) : `The tide reached ${r.covered ?? '?'}% of the board.`}</p>
-    <p class="small muted">🌊 big flood · 🟩 good · 🟦 small · ⬛ no gain</p>
-    <div class="tide-grid">${rows.join('<br>')}</div>
-    ${shells ? `<div class="reward">+${shells} 🐚</div>` : ''}
-    <p class="small muted" id="t-rank">${sub ? 'Checking today’s ranking…' : ''}</p>
-    <div class="tide-stats"><div><b>${st.played}</b><span>Played</span></div><div><b>${st.pct}</b><span>Win %</span></div><div><b>${st.cur}</b><span>Streak</span></div><div><b>${st.best}</b><span>Best</span></div></div>
-    <div class="tide-dist">${bars}</div>
-    ${load().tide?.hard?.[key] ? `<p class="small">🔥 Hard tide: <b>${load().tide.hard[key].solved ? `${load().tide.hard[key].moves}/${load().tide.hard[key].limit} 💎` : 'not this time'}</b></p>` : ''}
-    <p class="small center">Next tide in <b id="t-next">${hms(msToReset())}</b> (${localReset()})</p>`, {
-    buttons: [{ label: '📤 Share result', value: 'share', cls: 'green' }, ...(key === dayKey() && r.solved && !load().tide?.hard?.[key] ? [{ label: '🔥 Hard tide – no spare moves', value: 'hard', cls: 'blue' }] : []), { label: '🏆 Today’s ranking', value: 'lb', cls: 'blue' }, { label: '📚 Archive', value: 'arch', cls: 'ghost' }, { label: '🕹️ Arcade', value: null, cls: 'ghost' }],
-    onOpen: (sheet) => {
-      const t = setInterval(() => { const el = $('#t-next', sheet); if (!el) return clearInterval(t); el.textContent = hms(msToReset()); }, 1000);
-      sub?.then((x) => {
-        const el = $('#t-rank', sheet);
-        if (!el) return;
-        el.innerHTML = x?.rank ? `Today's rank: <b>#${x.rank}</b> of everyone's first tries` : x?.queued ? "Offline – we'll submit it later" : x?.skipped ? 'Leaderboard is off in settings' : esc(x?.error || '');
-      });
-    },
-  });
-  if (res === 'share') {
-    await shareText(tideShareText(key, fake, `${st.cur > 1 ? `🔥 ${st.cur}-day tide streak\n` : ''}${location.origin}${location.pathname}?tide=${tideNumber(key)}&ref=share`));
-    showTideResult(key);
-  } else if (res === 'lb') showLeaderboard('tideDaily');
-  else if (res === 'hard') playTide({ hard: true });
-  else if (res === 'arch') showTideArchive();
-  else if (currentScreen() !== 'hub') showHub();
-}
-
-/** The last two weeks of tides: replay any of them as practice. */
-async function showTideArchive() {
-  const today = tideNumber(dayKey());
-  const days = tideDays(), arch = load().tide?.archive || {};
-  const rows = [];
-  for (let n = today - 1; n >= Math.max(1, today - 14); n--) {
-    const k = tideKey(n), mine = days[k], a = arch[k];
-    const st = mine ? (mine.solved ? `✅ ${mine.moves.length}/${mine.limit}` : '🌫️ missed') : a ? (a.solved ? `📚 ${a.moves}/${a.limit}` : '📚 tried') : '–';
-    rows.push(`<button class="btn ghost wide" data-n="${n}" style="justify-content:space-between;display:flex"><span>🌊 Tide #${n}</span><span class="small">${st}</span></button>`);
-  }
-  const r = await modal(`<h2>📚 Tide archive</h2><p class="small muted">Play any of the last two weeks for practice – it doesn't change your streak or ranks.</p>
-    <div class="col" style="gap:6px">${rows.join('') || '<p class="muted">The archive fills up as the days go by.</p>'}</div>`, {
-    buttons: [{ label: 'Close', value: null, cls: 'ghost' }],
-    onOpen: (sheet) => { for (const b of $$('[data-n]', sheet)) b.onclick = () => closeModal(Number(b.dataset.n)); },
-  });
-  if (Number.isInteger(r)) playTide({ key: tideKey(r) });
 }
 
 // ------------------------------------------------------------------ Tide Pool home
@@ -1278,7 +909,6 @@ function goHome() {
   const dd = s.dailyDive[dKey];
   const dailyTag = dd?.best !== undefined ? `<span class="tag done">✓ ${fmt(dd.best)}</span>` : dd?.log ? '<span class="tag">Resume</span>' : '<span class="tag">New!</span>';
   const deepBest = s.deep[weekKey()];
-  const bd = s.blocksDaily[dKey];
   const st = dailyStatus();
   const creatures = PALETTE.map((_, i) => `<img alt="" src="${iconURL(i, 76)}">`).join('');
   const el = showScreen('home', `
@@ -1301,7 +931,6 @@ function goHome() {
         <button class="card" id="h-map"><span class="emoji">🗺️</span><b>Adventure</b><span class="sub">Endless levels · new worlds every 10</span></button>
         <button class="card" id="h-daily">${dailyTag}<span class="emoji">📅</span><b>Daily Dive</b><span class="sub">Same board for everyone today</span></button>
         <button class="card" id="h-deep">${deepBest ? `<span class="tag done">${fmt(deepBest)}</span>` : ''}<span class="emoji">🐋</span><b>Deep Dive</b><span class="sub">Endless weekly challenge</span></button>
-        <button class="card" id="h-blocks">${bd !== undefined ? `<span class="tag done">${fmt(bd)}</span>` : ''}<span class="emoji">🧱</span><b>Reef Blocks</b><span class="sub">Block puzzle · best ${fmt(s.blocks.best)}</span></button>
         <button class="card" id="h-lb"><span class="emoji">🏆</span><b>Leaderboards</b><span class="sub">Verified, fair scores</span></button>
         <button class="card" id="h-ach"><span class="emoji">🎖️</span><b>Achievements</b><span class="sub">${Object.keys(s.achievements).length}/${ACHIEVEMENTS.length} unlocked</span></button>
         <button class="card" id="h-shop"><span class="emoji">🛍️</span><b>Shell Shop</b><span class="sub">Boosters for shells – never real money</span></button>
@@ -1315,7 +944,6 @@ function goHome() {
   on('#h-map', showMap);
   on('#h-daily', startDaily);
   on('#h-deep', startDeep);
-  on('#h-blocks', blocksMenu);
   on('#h-lb', () => showLeaderboard());
   on('#h-ach', showAchievements);
   on('#h-shop', showShop);
@@ -1660,7 +1288,7 @@ async function pauseMenu() {
     <div class="setting"><span>🎵 Music</span><button class="switch" role="switch" data-k="music" aria-checked="${s.settings.music}"></button></div>`, {
     buttons: [
       { label: '▶ Resume', value: 'resume', cls: 'green' },
-      ...(run?.kind === 'level' || run?.kind === 'deep' || run?.practice || run?.kind === 'blocks' || run?.kind === 'arcade' || run?.kind === 'bluffParty' ? [{ label: run?.kind === 'bluffParty' ? '🔀 New deal' : '↻ Restart', value: 'restart', cls: 'blue' }] : []),
+      ...(run?.kind === 'level' || run?.kind === 'deep' || run?.practice || run?.kind === 'arcade' || run?.kind === 'bluffParty' ? [{ label: run?.kind === 'bluffParty' ? '🔀 New deal' : '↻ Restart', value: 'restart', cls: 'blue' }] : []),
       ...(run?.kind === 'arcade' && (run.id === 'ludo' || run.id === 'bluff') ? [{ label: '🏳️ Leave table (save score)', value: 'leave', cls: 'blue' }] : []),
       ...(run?.kind === 'bluffOnline' ? [{ label: '🚪 Leave the table (a bot takes your seat)', value: 'leave', cls: 'blue' }] : []),
       { label: '❓ How to play', value: 'help', cls: 'ghost' },
@@ -1672,14 +1300,13 @@ async function pauseMenu() {
     if (run.kind === 'level') startLevel(run.n);
     else if (run.kind === 'deep') playMatch({ kind: 'deep', key: run.key, cfg: deepConfig(run.key) });
     else if (run.kind === 'daily') playMatch({ kind: 'daily', key: run.key, cfg: run.cfg, practice: true });
-    else if (run.kind === 'blocks') { update((d) => { d.blocksRun = null; }); playBlocks({ daily: run.daily }); }
     else if (run.kind === 'arcade') playArcade(run.id, { daily: run.daily });
     else if (run.kind === 'bluffParty') bluffParty(run.conf);
   } else if (r === 'leave') view?.hooks.onQuit?.();
   else if (r === 'help') { if (run?.kind === 'arcade' || run?.kind === 'bluffParty' || run?.kind === 'bluffOnline') await arcadeHow(run.id); else await howToPlay(); pauseMenu(); }
   else if (r === 'quit') {
     if (run?.kind === 'level') showMap(run.n);
-    else if (run?.kind === 'blocks' || run?.kind === 'arcade') showHub();
+    else if (run?.kind === 'arcade') showHub();
     else if (run?.kind === 'bluffParty') arcadeMenu('bluff');
     else if (run?.kind === 'bluffOnline') arcadeMenu('bluff'); // the seat stays yours: come back from Bluff → Play online
     else goHome();
@@ -1870,19 +1497,10 @@ async function endLevel(run) {
 
 // ------------------------------------------------------------------ arcade hub
 const VIEWS = {
-  miner: () => import('./arcade/miner-view.js'),
-  puffer: () => import('./arcade/puffer-view.js'),
-  serpent: () => import('./arcade/serpent-view.js'),
-  merge: () => import('./arcade/merge-view.js'),
   stack: () => import('./arcade/stack-view.js'),
-  sort: () => import('./arcade/sort-view.js'),
-  breaker: () => import('./arcade/breaker-view.js'),
-  catch: () => import('./arcade/catch-view.js'),
   chess: () => import('./arcade/chess-view.js'),
   ludo: () => import('./arcade/ludo-view.js'),
   bluff: () => import('./arcade/bluff-view.js'),
-  tide: () => import('./arcade/tide-view.js'),
-  cube: () => import('./arcade/cube-view.js'),
 };
 
 function arcadeStats(id) {
@@ -1894,7 +1512,6 @@ function hubGames() {
   const s = load();
   return [
     { id: 'tidepop', title: 'Shell Swap', icon: '🐚', tagline: 'Match-3 adventure · endless levels', best: `⭐ ${totalStars(s)}`, played: s.dailyDive[dayKey()]?.best !== undefined, everPlayed: (s.stats.gamesPlayed || 0) > 0 || Object.keys(s.levels || {}).length > 0, dailyBoard: 'daily', open: goHome },
-    { id: 'reef', title: 'Reef Blocks', icon: '🧱', tagline: 'Drag blocks, clear lines, chain combos', best: fmt(s.blocks.best), played: s.blocksDaily[dayKey()] !== undefined, everPlayed: (s.blocks.games || 0) > 0, dailyBoard: 'blocksDaily', open: blocksMenu },
     ...ARCADE.filter((g) => !g.special).map((g) => {
       const st = arcadeStats(g.id);
       const t = tierOf(g, st.best).tier;
@@ -1906,7 +1523,7 @@ function hubGames() {
 /** Shell Swap first, then the games you play most (or a good starter set), at most 6 + the hot game. */
 function featuredGames(games, hot) {
   const s = load();
-  const starters = ['tidepop', 'reef', 'chess', 'ludo', 'bluff', 'miner'];
+  const starters = ['tidepop', 'chess', 'ludo', 'bluff', 'stack'];
   const score = (g) => (s.played?.[g.id] || 0) * 10 + (starters.includes(g.id) ? 6 - starters.indexOf(g.id) : 0);
   const pick = [games.find((g) => g.id === 'tidepop'), ...games.filter((g) => g.id !== 'tidepop').sort((a, b) => score(b) - score(a))].filter(Boolean).slice(0, 6);
   if (hot && !pick.includes(hot)) pick[pick.length - 1] = hot;
@@ -1928,7 +1545,7 @@ function missions() {
   const m = missionState();
   const games = hubGames();
   const hot = games.find((g) => g.id === hotGameId());
-  const dailies = games.filter((g) => g.played).length + (load().tide?.days?.[dayKey()] ? 1 : 0);
+  const dailies = games.filter((g) => g.played).length;
   const ctx = { hot, dailies };
   return {
     claimed: m.claimed,
@@ -1944,7 +1561,7 @@ function weekly() {
 /**
  * Records a finished game for missions, the weekly tier, Tide Pass XP and
  * game stickers; returns true if it was the hot game (2x shells).
- * kind: 'level' (Shell Swap), 'tide' (Tide of the Day solved), 'versus'.
+ * kind: 'level' (Shell Swap), 'versus'.
  */
 function noteGameEnd(id, isBest, kind) {
   const hot = id === hotGameId();
@@ -1952,14 +1569,12 @@ function noteGameEnd(id, isBest, kind) {
   const season = live.seasonAt(day);
   api.track('game', id);
   noteGameForAds();
-  if (kind === 'tide') api.track('tide', 'solved');
   const before = live.tierOfXp(live.passState(load(), season).xp, season);
   let sticker = null;
   update((d) => {
     live.noteMissionGame(d, day, id, { best: isBest, hot, kind });
     live.noteWeekGame(d, weekKey(), id);
     live.addXp(d, season, day, live.XP.game, { game: true });
-    if (kind === 'tide') live.addXp(d, season, day, live.XP.tide);
     sticker = live.grantGameSticker(d, id);
     d.played ||= {};
     d.played[id] = (d.played[id] || 0) + 1;
@@ -2060,7 +1675,7 @@ function showPass() {
     <div class="scroll">
       <div class="card" style="text-align:left">
         <b>Season: ${esc(season.name)}</b>
-        <p class="small muted">${live.seasonDaysLeft(season, day)} days left · always free – there is no paid track. Earn XP by playing anything: +${live.XP.game} per game (up to ${live.XP.gameCapPerDay} games a day), +${live.XP.tide} for solving Tide of the Day, +${live.XP.chest} for the daily mission chest, +${live.XP.weekly} for the weekly chest.</p>
+        <p class="small muted">${live.seasonDaysLeft(season, day)} days left · always free – there is no paid track. Earn XP by playing anything: +${live.XP.game} per game (up to ${live.XP.gameCapPerDay} games a day), +${live.XP.chest} for the daily mission chest, +${live.XP.weekly} for the weekly chest.</p>
         ${tier > p.claimed ? `<button class="btn wide green" id="ps-claim">🎁 Claim ${tier - p.claimed} reward${tier - p.claimed > 1 ? 's' : ''}</button>` : ''}
       </div>
       <div class="pass-list" role="list">${Array.from({ length: live.TIERS }, (_, i) => {
@@ -2252,7 +1867,6 @@ function showHub() {
     <div class="scroll">
       <div class="hub-head"><div class="logo small-logo">Tide<span>pop</span></div><div class="hub-timer" aria-live="off">New challenges in <b id="u-timer">${hms(msToReset())}</b></div></div>
       <div id="u-install-slot">${installBannerHtml()}</div>
-      ${tideCardHtml()}
       <h3 class="hub-h">🎮 Games</h3>
       <div class="game-grid">${featuredGames(games, hot).map((g) => {
         const rk = ranks[g.dailyBoard + ':' + dayKey()];
@@ -2279,7 +1893,7 @@ function showHub() {
         <button class="card" id="u-album"><span class="emoji" aria-hidden="true">📒</span><b>Sticker album</b><span class="sub">${albumCount(load())} / ${live.STICKERS.length} collected</span></button>
         <button class="card" id="u-wardrobe"><span class="emoji" aria-hidden="true">${live.OUTFIT[load().pipOutfit]?.icon || '🧣'}</span><b>Pip's wardrobe</b><span class="sub">Dress up your otter</span></button>
       </div>
-      <p class="center small muted" style="margin-top:14px">${games.length + 1} games · free to play · playing as <b>${esc(s.name)}</b></p>
+      <p class="center small muted" style="margin-top:14px">${games.length} games · free to play · playing as <b>${esc(s.name)}</b></p>
     </div>`);
   const on = (id, fn) => { const b = $(id, el); if (b) b.onclick = () => { sfx.tap(); fn(); }; };
   on('#u-lb', () => showLeaderboard());
@@ -2330,7 +1944,6 @@ function showHub() {
     sfx.win();
     showRewards('🗓️ Weekly chest', [`+${R.shells} 🐚`, `+${R.xp} Tide Pass XP`, ...got.map((g) => g.label)]);
   });
-  on('#u-tide', () => playTide());
   on('#u-chest', () => {
     if (!missions().list.every((m) => m.cur >= m.goal)) { toast('Finish all 3 missions first'); return; }
     const freeze = (load().daily.freezes || 0) < MAX_FREEZES;
@@ -2352,8 +1965,6 @@ function showHub() {
     if (!t || currentScreen() !== 'hub') { clearInterval(hubTimer); return; }
     const left = msToReset();
     t.textContent = hms(left);
-    const tt = $('#u-tide-next');
-    if (tt) tt.textContent = hms(left);
     if (left < 3600000 && !(cozyActive() && isNightTime())) t.closest('.hub-timer')?.classList.add('urgent');
   }, 1000);
   checkRankAlerts(games);
@@ -2462,7 +2073,6 @@ async function arcadeMenu(id) {
       ...(id === 'ludo' ? [{ label: '👥 Pass & play · 2–4 players (offline)', value: 'party', cls: 'blue' }, { label: '🤖 Quick game vs computer', value: 'cpu', cls: 'blue' }] : []),
       ...(id === 'chess' ? [{ label: `🧩 Daily puzzle${load().chessPuzzles?.days?.[dayKey()] ? ' ✓' : ''}`, value: 'pz-daily', cls: 'green' }, { label: '🧩 Practice puzzles', value: 'pz-more', cls: 'blue' }, { label: '🤖 Play a sea-creature bot', value: 'cpu', cls: 'blue' }, { label: '👥 Pass & play · 2 players (offline)', value: 'party', cls: 'blue' }] : []),
       ...(id === 'bluff' ? [{ label: '🌐 Play online with friends', value: 'online', cls: 'blue' }, { label: '👥 Pass & play · 2–4 players (offline)', value: 'party', cls: 'blue' }] : []),
-      ...(id === 'cube' ? [{ label: `📅 Daily Scramble – fewest moves${load().cubeDaily?.[dayKey()] ? ' ✓' : ''}`, value: 'dscr', cls: 'blue' }, { label: '⏱️ Free solve · 3×3 (timer, no limit)', value: 'free3', cls: 'blue' }, { label: '⏱️ Free solve · 2×2', value: 'free2', cls: 'blue' }] : []),
       ...(g.board ? [{ label: '👥 Play a friend', value: 'friend', cls: 'blue' }] : []),
       { label: `📅 Daily challenge${today === undefined ? ' (new!)' : ''}`, value: 'daily', cls: 'blue' },
       { label: '🏆 Leaderboard', value: 'lb', cls: 'ghost' },
@@ -2477,8 +2087,6 @@ async function arcadeMenu(id) {
   else if (r === 'online') bluffOnlineMenu();
   else if (r === 'cpu') (id === 'chess' ? chessSetup() : ludoVsComputer());
   else if (r === 'party') (id === 'chess' ? chessParty() : id === 'bluff' ? bluffParty() : ludoParty());
-  else if (r === 'free3' || r === 'free2') playCubeFree(r === 'free3' ? 3 : 2);
-  else if (r === 'dscr') playCubeFree(3, { daily: true });
   else if (r === 'pz-daily' || r === 'pz-more') playChessPuzzle({ daily: r === 'pz-daily' });
 }
 
@@ -3619,9 +3227,7 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
     colour = await pickLudoColour(daily ? "Today's league – pick your colour" : 'League – pick your colour');
     if (colour === null) return arcadeMenu(id);
   }
-  // Puffer Dash & Sea Serpent: the endless course stays the same all week, so your ghost has a course to race on
-  const weeklyCourse = !daily && forcedSeed === undefined && (id === 'puffer' || id === 'serpent');
-  const runSeed = forcedSeed !== undefined ? forcedSeed : weeklyCourse ? hashString(`${id}-course-${weekKey()}`) : randSeed();
+  const runSeed = forcedSeed !== undefined ? forcedSeed : randSeed();
   const playSeed = forcedSeed !== undefined ? forcedSeed : arcadeSeed(id, daily, key, runSeed);
   const sim = g.create(playSeed);
   if (colour !== null && sim.setColour) sim.setColour(colour);
@@ -3746,209 +3352,9 @@ async function endArcade(run) {
   else showHub();
 }
 
-// ------------------------------------------------------------------ Reef Blocks
-async function blocksMenu() {
-  const s = load();
-  const key = dayKey();
-  const r = await modal(`<h2>🧱 Reef Blocks</h2>
-    <p>Drag pieces onto the reef. Fill a <b>row or column</b> to clear it. Clear several at once or keep clearing turn after turn for <b>combos</b>!</p>
-    <p class="muted small">Best: <b>${fmt(s.blocks.best)}</b> · Today's daily: <b>${s.blocksDaily[key] !== undefined ? fmt(s.blocksDaily[key]) : '–'}</b></p>`, {
-    buttons: [
-      ...(s.blocksRun ? [{ label: '▶ Continue run', value: 'continue', cls: 'green' }] : []),
-      { label: s.blocksRun ? 'New endless run' : '▶ Endless', value: 'endless', cls: s.blocksRun ? 'blue' : 'green' },
-      { label: '📅 Daily Reef (same pieces for all)', value: 'daily', cls: 'blue' },
-      { label: `🐠 Rescue – free the trapped fish (${Object.keys(s.blocksRescue || {}).length}/${RESCUE_LEVELS})`, value: 'rescue', cls: 'blue' },
-      { label: '🏆 Leaderboard', value: 'lb', cls: 'ghost' },
-    ],
-  });
-  if (r === 'continue') playBlocks({ resume: true });
-  else if (r === 'endless') { update((d) => { d.blocksRun = null; }); playBlocks({}); }
-  else if (r === 'daily') playBlocks({ daily: true });
-  else if (r === 'rescue') rescueMap();
-  else if (r === 'lb') showLeaderboard('blocks');
-}
-
-async function rescueMap() {
-  const done = load().blocksRescue || {};
-  const next = Math.min(RESCUE_LEVELS, Object.keys(done).length + 1);
-  const r = await modal(`<h2>🐠 Reef Rescue</h2><p class="small">Fish are stuck in the coral. Finish the row or column a fish is in to set it free – before you run out of pieces. From level 5 the <b>tide</b> pushes a new row up every few pieces: don't let a fish get swept off the top!</p>
-    <div class="rescue-grid">${Array.from({ length: RESCUE_LEVELS }, (_, i) => {
-      const n = i + 1, st = done[n] || 0, open = n <= next;
-      return `<button class="rescue-lv ${st ? 'done' : ''}" data-n="${n}" ${open ? '' : 'disabled'} aria-label="Level ${n}${st ? `, ${st} stars` : open ? '' : ', locked'}"><b>${n}</b><small>${st ? '★'.repeat(st) : open ? '🐠'.repeat(Math.min(3, rescueLevel(n).fish)) : '🔒'}</small></button>`;
-    }).join('')}</div>`, {
-    buttons: [{ label: `▶ Level ${next}`, value: next, cls: 'green' }, { label: 'Back', value: null, cls: 'ghost' }],
-    onOpen: (sheet) => { for (const b of $$('[data-n]', sheet)) b.onclick = () => closeModal(Number(b.dataset.n)); },
-  });
-  if (Number.isInteger(r)) playBlocks({ rescue: r });
-  else blocksMenu();
-}
-
-function playBlocks(opts) {
-  leaveGame();
-  try { history.pushState({ g: 1 }, ''); } catch { /* sandboxed */ }
-  setBackground(['#4be3c0', '#0b6e8a']);
-  const s = load();
-  const key = dayKey();
-  let seed, game;
-  if (opts.resume && s.blocksRun) {
-    seed = s.blocksRun.seed;
-    const r = replayBlocks(seed, s.blocksRun.log);
-    game = r.ok ? r.game : new BlockGame({ seed });
-  } else if (opts.rescue) {
-    seed = RESCUE_SEEDS[opts.rescue - 1];
-    game = new BlockGame({ seed, rescue: opts.rescue });
-  } else {
-    seed = opts.daily ? blocksSeed('blocksDaily', key) : randSeed();
-    game = new BlockGame({ seed });
-  }
-  const run = { kind: 'blocks', daily: !!opts.daily, rescue: opts.rescue || 0, seed, key, game };
-  // Daily: race today's #1 run as a ghost
-  if (run.daily) api.ghost('blocksDaily', key).then((gh) => {
-    if (!gh || gh.me || currentRun !== run) return;
-    const r = replayBlocks(seed, []);
-    const g2 = r.game, scores = [0];
-    for (const a of gh.log) { if (a[0] === 'p') { g2.place(a[1], a[2], a[3]); scores.push(g2.score); } else if (a[0] === 'u') { g2.undo(); scores.pop(); } }
-    run.ghost = { name: gh.name, score: gh.score, scores };
-    refresh();
-  });
-  currentRun = run;
-  const best = () => (run.daily ? load().blocksDaily[key] || 0 : load().blocks.best);
-  const el = showScreen('blocks', `
-    <div class="hud">
-      <button class="icon-btn" id="b-pause" aria-label="Pause">⏸</button>
-      <div class="box grow"><span class="lbl">Score</span><span class="n" id="b-score" style="font-size:1.6rem;font-weight:900">0</span></div>
-      ${run.rescue ? `<div class="box"><span class="lbl">Fish</span><b id="b-fish">🐠 0/${game.fish.size}</b></div><div class="box"><span class="lbl">Pieces</span><b id="b-left">${game.piecesLeft}</b></div>` : `<div class="box"><span class="lbl">${run.daily ? 'Today best' : 'Best'}</span><b id="b-best">${fmt(best())}</b></div>`}
-      ${run.daily ? '<div class="box" id="b-ghost-box" hidden><span class="lbl" id="b-ghost-name">👻</span><b id="b-ghost">–</b></div>' : ''}
-    </div>
-    <div class="board-wrap"><canvas id="b-canvas" aria-label="Reef Blocks board. Press 1, 2 or 3 to pick a piece, arrows to move, Enter to place."></canvas></div>
-    <div class="boosters">
-      <button class="booster" id="b-undo" aria-label="Undo last move">↶<span class="cnt">${game.undosLeft}</span></button>
-      <div class="mode-label" style="align-self:center">${run.rescue ? `🐠 Rescue ${run.rescue}${game.rescue.tideEvery ? ` · 🌊 tide every ${game.rescue.tideEvery}` : ''}` : run.daily ? '📅 Daily Reef' : '🧱 Endless'} · combo <b id="b-combo">–</b></div>
-    </div>`);
-  const totalFish = game.fish.size;
-  function refresh() {
-    $('#b-score', el).textContent = fmt(game.score);
-    if (run.rescue) { $('#b-fish', el).textContent = `🐠 ${game.freed}/${totalFish}`; $('#b-left', el).textContent = game.piecesLeft; }
-    else $('#b-best', el).textContent = fmt(Math.max(best(), game.score));
-    if (run.ghost) {
-      const gs = run.ghost.scores[Math.min(game.placed, run.ghost.scores.length - 1)];
-      $('#b-ghost-box', el).hidden = false;
-      $('#b-ghost-name', el).textContent = `👻 #1 ${run.ghost.name}`;
-      $('#b-ghost', el).textContent = `${fmt(gs)}${game.score >= gs ? ' ✓' : ''}`;
-    }
-    $('#b-combo', el).textContent = game.combo > 1 ? `x${game.combo}` : '–';
-    $('#b-undo .cnt', el).textContent = game.undosLeft;
-    $('#b-undo', el).disabled = !(game.undosLeft > 0 && game.prev);
-  }
-  startPlay('reef');
-  view = new BlocksView($('#b-canvas', el), game, {
-    reducedMotion: s.settings.reducedMotion,
-    onPlaced: async (res) => {
-      refresh();
-      if (!run.daily && !run.rescue) update((d) => { d.blocksRun = game.state === 'playing' ? { seed, log: game.log } : null; });
-      if (res.perfect) update((d) => { d.stats.perfectClears++; });
-      if (res.freed?.length) { sfx.win(); view?.popup?.(`🐠 ${res.freed.length > 1 ? `${res.freed.length} fish` : 'Fish'} free!`, '#7CFFB2', 0.6); }
-      if (res.tide) { sfx.zap(); view?.popup?.('🌊 Tide pushed up!', '#7FD4FF', 0.9); }
-      if (game.state === 'won') return setTimeout(() => endRescue(run), 700);
-      if (game.state === 'over') {
-        // an unused undo is offered before the run ends
-        if (game.undosLeft > 0 && game.prev && !run.rescue) {
-          const u = await modal('<h2>Out of room!</h2><p>You still have an undo – take back your last piece?</p>', { buttons: [{ label: '↶ Undo last piece', value: 'undo', cls: 'green' }, { label: 'End the run', value: 'end', cls: 'ghost' }], dismissable: false });
-          if (u === 'undo' && game.undo()) { sfx.swap(); refresh(); view?.sync?.(); return; }
-        }
-        setTimeout(() => (run.rescue ? endRescue(run) : endBlocks(run)), 600);
-      }
-    },
-  });
-  $('#b-pause', el).onclick = () => { sfx.tap(); pauseMenu(); };
-  $('#b-undo', el).onclick = () => {
-    if (game.undo()) { sfx.swap(); refresh(); if (!run.daily && !run.rescue) update((d) => { d.blocksRun = { seed, log: game.log }; }); }
-  };
-  refresh();
-  if (!load().blocks.games && !opts.resume) toast('Drag a piece from the tray onto the reef!');
-}
-
-async function endRescue(run) {
-  if (run.ended) return;
-  run.ended = true;
-  const game = run.game, n = run.rescue, L = game.rescue;
-  const won = game.state === 'won';
-  const stars = won ? (game.piecesLeft >= L.pieces * 0.3 ? 3 : game.piecesLeft >= L.pieces * 0.12 ? 2 : 1) : 0;
-  const prev = load().blocksRescue?.[n] || 0;
-  const shells = won ? (prev ? Math.max(0, stars - prev) * 10 : 15 + stars * 5) : 2;
-  update((d) => { d.blocksRescue = { ...(d.blocksRescue || {}) }; if (won) d.blocksRescue[n] = Math.max(prev, stars); d.shells += shells; d.blocks.games++; });
-  noteGameEnd('reef', won && stars > prev);
-  won ? sfx.win() : sfx.lose();
-  const r = await modal(`<h2>${won ? '🐠 All fish rescued!' : game.overReason || 'No more room!'}</h2>
-    ${won ? `<div class="big-stars" role="img" aria-label="${stars} of 3 stars">${[0, 1, 2].map((i) => `<span class="${i < stars ? 'star-on' : 'star-off'}" aria-hidden="true">★</span>`).join('')}</div>` : `<p class="muted">${game.freed} of ${game.freed + game.fish.size} fish freed.</p>`}
-    <p class="muted small">${game.piecesLeft} piece${game.piecesLeft === 1 ? '' : 's'} left · ${fmt(game.score)} points</p>
-    ${shells ? `<div class="reward">+${shells} 🐚</div>` : ''}`, {
-    dismissable: false,
-    buttons: [...(won && n < RESCUE_LEVELS ? [{ label: `▶ Level ${n + 1}`, value: 'next', cls: 'green' }] : []), { label: '↻ Try again', value: 'again', cls: won ? 'blue' : 'green' }, { label: '🗺️ Levels', value: 'map', cls: 'ghost' }],
-  });
-  if (r === 'next') playBlocks({ rescue: n + 1 });
-  else if (r === 'again') playBlocks({ rescue: n });
-  else rescueMap();
-}
-
-async function endBlocks(run) {
-  if (run.ended) return;
-  run.ended = true;
-  const game = run.game;
-  const score = game.score;
-  const s = load();
-  const prevBest = run.daily ? s.blocksDaily[run.key] || 0 : s.blocks.best;
-  const isBest = score > prevBest;
-  const hotBonus = noteGameEnd('reef', isBest) ? 2 : 1;
-  const shells = Math.min(40, 3 + Math.floor(score / 100)) * hotBonus;
-  update((d) => {
-    d.blocks.games++;
-    if (score > d.blocks.best) d.blocks.best = score;
-    if (run.daily) d.blocksDaily[run.key] = Math.max(d.blocksDaily[run.key] || 0, score);
-    d.blocksRun = null;
-    d.stats.lines += game.linesCleared;
-    d.stats.bestCombo = Math.max(d.stats.bestCombo, game.bestCombo);
-    d.shells += shells;
-  });
-  isBest ? sfx.win() : sfx.lose();
-  announceAchievements();
-  const board = run.daily ? 'blocksDaily' : 'blocks';
-  const p = modal(`<h2>No more room!</h2>
-    <div class="big-score">${fmt(score)}</div>
-    ${isBest ? '<p>🎉 New best!</p>' : `<p class="muted">Best: ${fmt(prevBest)}</p>`}
-    <p class="muted small">${game.linesCleared} lines · best combo x${game.bestCombo || 0} · ${game.placed} pieces</p>
-    ${run.ghost ? `<p>${score > run.ghost.score ? `👻 You beat today's #1 run by <b>${esc(run.ghost.name)}</b>!` : `👻 Today's #1, <b>${esc(run.ghost.name)}</b>, finished with ${fmt(run.ghost.score)}.`}</p>` : ''}
-    <div class="reward">+${shells} 🐚</div>
-    <p class="muted small" id="r-rank">Checking leaderboard…</p>`, {
-    dismissable: false,
-    buttons: [
-      { label: '↻ Play again', value: 'again', cls: 'green' },
-      ...(run.daily ? [{ label: '📤 Share', value: 'share', cls: 'blue' }] : []),
-      { label: '🏆 Leaderboard', value: 'lb', cls: 'ghost' },
-      { label: '🏠 Home', value: 'home', cls: 'ghost' },
-    ],
-  });
-  let rank = null;
-  submitRun({ board, key: run.daily ? run.key : 'all', seed: run.seed, log: game.log, score }).then((res) => {
-    rank = res?.rank;
-    const el = $('#r-rank');
-    if (!el) return;
-    if (res?.queued) el.textContent = "Offline – we'll submit your score later.";
-    else if (res?.skipped) el.textContent = 'Leaderboard is turned off in settings.';
-    else if (res?.rank) el.innerHTML = `World rank: <b>#${res.rank}</b>`;
-    else el.textContent = res?.error || '';
-  });
-  const r = await p;
-  if (r === 'again') playBlocks({ daily: run.daily });
-  else if (r === 'share') { await shareText(`🧱 Tidepop Daily Reef ${run.key}\nScore: ${fmt(score)}${rank ? ` · Rank #${rank}` : ''}\n${location.origin}${location.pathname}`); showHub(); }
-  else if (r === 'lb') showLeaderboard(board);
-  else showHub();
-}
-
 // ------------------------------------------------------------------ leaderboards
 const LB_GAMES = () => [
   { id: 'tidepop', label: '🐚 Shell Swap', boards: [['daily', '📅 Daily Dive'], ['deep', '🐋 Deep Dive'], ['stars', '⭐ Adventure']] },
-  { id: 'reef', label: '🧱 Reef Blocks', boards: [['blocksDaily', '📅 Today'], ['blocks', '🏆 All-time']] },
   ...ARCADE.map((g) => ({ id: g.id, label: `${g.icon} ${g.title}`, boards: g.special ? [[g.id + 'Daily', '📅 Today']] : [[g.id + 'Daily', '📅 Today'], [g.id + 'Week', '🗓️ This week'], [g.id, '🏆 All-time']] })),
 ];
 const boardKey = (board) => (BOARDS[board].period === 'day' ? dayKey() : BOARDS[board].period === 'week' ? weekKey() : 'all');
@@ -3963,8 +3369,6 @@ function localBest(board) {
   switch (board) {
     case 'daily': return s.dailyDive[dayKey()]?.best;
     case 'deep': return s.deep[weekKey()];
-    case 'blocksDaily': return s.blocksDaily[dayKey()];
-    case 'blocks': return s.blocks.best || undefined;
     case 'stars': return totalStars(s) || undefined;
   }
 }
@@ -4071,8 +3475,7 @@ function howToPlay() {
     <div class="tip"><b>Goals</b> – 🎯 reach a score, collect creatures, 🌿 clean algae (match on top of it), 📦 break crates (match next to them). Leftover moves become a <b>Tidal Finale</b> for bonus points.</div>
     <div class="tip"><b>Blockers</b> – 🪢 <b>Kelp</b> holds a shell in place: match it (or blast it) to cut it free. 🦑 <b>Squid ink</b> blocks a cell like a crate, and <b>spreads to a neighbour after every move that clears none of it</b> – deal with it early!</div>
     <div class="tip"><b>Pre-game boosters</b> (from level ${PRE_BOOSTER_FROM}) – pick them on the level card before you press Play: 🌊 <b>Wave Pair</b> (two Waves), 🫧 <b>Bubble Start</b> (a Bubble Bomb) or 🦪 <b>Pearl Start</b> (a Pearl). Earn them as gifts or buy them with shells in the Shell Shop.</div>
-    <div class="tip"><b>Reef Blocks</b> – drag pieces onto the 8×8 reef. Full rows and columns clear. Keep clearing for combos; one undo per run.</div>
-    <div class="tip"><b>Keyboard</b> – arrows move, Enter selects; in Reef Blocks press 1/2/3 to pick a piece.</div>`,
+    <div class="tip"><b>Keyboard</b> – arrows move, Enter selects.</div>`,
   { buttons: [{ label: 'Got it!', value: true }] });
 }
 

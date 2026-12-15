@@ -7,21 +7,12 @@
 // `<id>Daily` (today's seed, the same for everyone; best of the day).
 
 import { hashString } from '../rng.js';
-import miner from './miner.js';
-import puffer from './puffer.js';
-import serpent from './serpent.js';
-import merge from './merge.js';
 import stack from './stack.js';
-import sort from './sort.js';
-import breaker from './breaker.js';
-import crabCatch from './catch.js';
 import chess from './chess.js';
 import ludo from './ludo.js';
 import bluff from './bluff.js';
-import cube, { scrambleGame } from './cube.js';
-import tide from './tide.js';
 
-export const ARCADE = [chess, ludo, bluff, cube, miner, puffer, serpent, merge, stack, sort, breaker, crabCatch, tide, scrambleGame];
+export const ARCADE = [chess, ludo, bluff, stack];
 
 export const ARCADE_BY_ID = Object.fromEntries(ARCADE.map((g) => [g.id, g]));
 
