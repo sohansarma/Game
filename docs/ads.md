@@ -13,10 +13,9 @@ No ads: players who said they're under 13, inside claude.ai, offline, or while
 
 ## Turn it on
 
-1. **Use your own domain.** AdSense needs an `ads.txt` file at the root of the
-   domain, which you can't do on `sohansarma.github.io/Game` or a shared
-   `*.onrender.com` host. Point a domain you own (for example `tidepop.app`) at
-   GitHub Pages or Render.
+1. **Use your own domain:** the game runs at `tidepop.in` (see
+   `docs/cloudflare.md`). AdSense needs an `ads.txt` file at the domain root,
+   which is `public/ads.txt` here.
 2. Sign up at <https://adsense.google.com>, add the site, and apply for
    **H5 Games Ads** (AdSense → Ads → "H5 games ads"; Google approves games
    separately).
@@ -25,7 +24,7 @@ No ads: players who said they're under 13, inside claude.ai, offline, or while
    window.TIDEPOP_ADS = { client: 'ca-pub-1234567890123456', test: true };
    ```
    With `test: true` Google serves test ads, so you can check the placements.
-4. Add `ads.txt` at your domain root (AdSense shows the exact line):
+4. Create `public/ads.txt` (served at `tidepop.in/ads.txt`; AdSense shows the exact line):
    ```
    google.com, pub-1234567890123456, DIRECT, f08c47fec0942fa0
    ```

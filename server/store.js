@@ -37,5 +37,12 @@ export function createStore(dir) {
       timer.unref?.();
     }
   };
-  return { db, dirty, flush };
+  // cloud saves: kept in the same file here (the Cloudflare store keeps them apart)
+  const saves = {
+    get: (u) => db.saves?.[u] ?? null,
+    put: (u, v) => { (db.saves ||= {})[u] = v; dirty(); },
+    delete: (u) => { if (db.saves) delete db.saves[u]; dirty(); },
+    count: () => Object.keys(db.saves || {}).length,
+  };
+  return { db, dirty, flush, saves };
 }

@@ -12,7 +12,7 @@
 
 import { load, update } from './storage.js';
 import { pauseAudio } from './audio.js';
-import { inArtifact } from './api.js';
+import { inArtifact, track } from './api.js';
 
 const DEFAULTS = {
   client: '',            // 'ca-pub-XXXXXXXXXXXXXXXX' – your AdSense publisher ID
@@ -75,7 +75,11 @@ export function adBreakPoint(name = 'home') {
     if (!started || showing || gamesThisVisit < c.firstAfterGames || Date.now() - lastAdAt < c.minGapSec * 1000 || !navigator.onLine) return resolve(false);
     lastAdAt = Date.now(); // count the attempt even if Google has no ad to show
     try {
-      window.adBreak({ type: 'next', name, ...hooks((info) => resolve(info?.breakStatus === 'viewed')) });
+      window.adBreak({ type: 'next', name, ...hooks((info) => {
+        const viewed = info?.breakStatus === 'viewed';
+        if (viewed) track('ad', 'inter'); // anonymous daily count for the team's stats page
+        resolve(viewed);
+      }) });
     } catch { resolve(false); }
   });
 }
@@ -109,6 +113,7 @@ export function showRewarded(name = 'shells') {
             const day = new Date().toISOString().slice(0, 10);
             update((d) => { d.adRewards = { day, n: (d.adRewards?.day === day ? d.adRewards.n : 0) + 1 }; });
           }
+          track('ad', offered ? (result === 'viewed' ? 'reward' : 'reward-skip') : 'reward-none');
           finish(offered ? result : 'none');
         }),
       });

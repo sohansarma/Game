@@ -3,7 +3,8 @@
 //  'https://my-api.example' → separate API host (e.g. game on GitHub Pages, API on Render/Fly)
 // If the API can't be reached the game still works fully offline with
 // local best scores, and queued submissions are sent when it comes back.
-window.TIDEPOP_API = window.TIDEPOP_API ?? '';
+// The copy on GitHub Pages has no server of its own: it uses the one at tidepop.in.
+window.TIDEPOP_API = window.TIDEPOP_API ?? (location.hostname.endsWith('github.io') ? 'https://tidepop.in' : '');
 
 // Ads (Google AdSense – H5 Games Ads). Off until `client` is your publisher
 // ID from https://adsense.google.com (Account → Settings → Account information).

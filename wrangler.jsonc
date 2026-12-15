@@ -1,0 +1,29 @@
+// Cloudflare deployment (see docs/cloudflare.md).
+//   Frontend: public/ served as static assets at tidepop.in
+//   Backend:  server/worker.js at tidepop.in/api/*
+//   Database: the TidepopStore Durable Object (SQLite storage on Cloudflare)
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "tidepop",
+  "main": "server/worker.js",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // the Worker sees every request: it adds security headers and sends www to the bare domain
+    "run_worker_first": true
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "DB", "class_name": "TidepopStore" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TidepopStore"] }],
+  "routes": [
+    { "pattern": "tidepop.in", "custom_domain": true },
+    { "pattern": "www.tidepop.in", "custom_domain": true }
+  ],
+  // also reachable at tidepop.<your-subdomain>.workers.dev (handy before the domain is ready)
+  "workers_dev": true,
+  "observability": { "enabled": true }
+}
