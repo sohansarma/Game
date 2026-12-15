@@ -566,3 +566,9 @@ if (typeof document !== 'undefined') {
     }
   });
 }
+
+/** Silence every game sound (sfx, music, cozy ambience) while an ad plays. */
+export function pauseAudio(paused) {
+  if (!ctx) return;
+  try { if (paused) ctx.suspend(); else ctx.resume(); } catch { /* ignore */ }
+}
