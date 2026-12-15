@@ -48,7 +48,7 @@ transaction.
    Custom domain → `tidepop.in`, then again for `www.tidepop.in`. Cloudflare
    creates the DNS records and certificates; the Worker sends www to the bare domain.
 8. **Admin key:** Workers & Pages → `tidepop` → Settings → Variables and
-   Secrets → Add → type **Secret**, name `ADMIN_KEY`, a long random value
+   Secrets → Add → type **Secret**, name `ADMIN_KEY`, a long random value. Pick **Secret**, not Text: Text values show in the dashboard, and Cloudflare then suggests copying them into `wrangler.jsonc` – never do that, the repo would publish the key
    (a password manager can make one). Deploys keep it.
 9. **Visitor analytics (free):** Analytics & Logs → Web Analytics → Add a site
    → `tidepop.in` → automatic setup. That gives page views, unique visitors,
