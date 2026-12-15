@@ -1507,6 +1507,7 @@ const VIEWS = {
   eels: () => import('./arcade/eels-view.js'),
   quiz: () => import('./arcade/reefquiz-view.js'),
   words: () => import('./arcade/wordwise-view.js'),
+  solitaire: () => import('./arcade/solitaire-view.js'),
 };
 
 /** Offline, unranked games on one phone (pass & play) for the simpler arcade games. */
