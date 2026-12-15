@@ -7,6 +7,12 @@ import { aiChoose as ludoAI } from '../public/js/arcade/ludo.js';
 import { autoStep as bluffStep } from '../public/js/arcade/bluff.js';
 
 export const BOTS = {
+  // Random legal cells; it soon loses to the ladder.
+  tictac(sim, rng) {
+    const free = sim.g.legal();
+    if (!free.length || sim.log.length > 400) { sim.quit(); return; }
+    sim.place(rng.pick(free));
+  },
   // Plays the human seat with the same logic the table's bots use.
   bluff(sim, rng) {
     if (!bluffStep(sim, rng, 0.6).ok) sim.quit();
