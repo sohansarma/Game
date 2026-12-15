@@ -7,6 +7,12 @@ import { aiChoose as ludoAI } from '../public/js/arcade/ludo.js';
 import { autoStep as bluffStep } from '../public/js/arcade/bluff.js';
 
 export const BOTS = {
+  // Rolls; rerolls away from eels while it has bubbles.
+  eels(sim) {
+    if (sim.canDecide()) sim.reroll();
+    else if (sim.myTurn()) sim.roll();
+    else sim.quit();
+  },
   // Random legal cells; it soon loses to the ladder.
   tictac(sim, rng) {
     const free = sim.g.legal();

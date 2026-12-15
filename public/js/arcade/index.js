@@ -12,8 +12,9 @@ import chess from './chess.js';
 import ludo from './ludo.js';
 import bluff from './bluff.js';
 import tictac from './tictac.js';
+import eels from './eels.js';
 
-export const ARCADE = [chess, ludo, bluff, stack, tictac];
+export const ARCADE = [chess, ludo, bluff, stack, tictac, eels];
 
 export const ARCADE_BY_ID = Object.fromEntries(ARCADE.map((g) => [g.id, g]));
 
