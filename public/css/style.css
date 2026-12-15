@@ -126,6 +126,15 @@ button:focus-visible, [tabindex]:focus-visible { outline: 3px solid var(--gold);
 .card:active { transform: scale(.98); }
 .play-big { margin-top: 6px; }
 .scroll { overflow-y: auto; -webkit-overflow-scrolling: touch; flex: 1; padding-bottom: 20px; }
+/* a list that ends the screen runs right to the bottom edge (behind the home bar)
+   and fades out there, so the last thing in view reads as "scroll for more"
+   instead of being sliced off by a hard line */
+.screen > .scroll:last-child:not(.map-scroll) {
+  margin-bottom: calc(-10px - var(--safe-bottom));
+  padding-bottom: calc(24px + var(--safe-bottom));
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px - var(--safe-bottom)), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px - var(--safe-bottom)), transparent);
+}
 
 /* map: one illustrated reef section per world, a sandy trail through the levels */
 .map-scroll { padding-bottom: 0; margin: 0 -14px calc(-10px - var(--safe-bottom)); }
