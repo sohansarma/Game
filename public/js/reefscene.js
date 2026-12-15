@@ -3,7 +3,7 @@
 // (nothing to download), tinted per world, and animated with CSS so it costs
 // nothing per frame. Reduce motion stops the animations (see style.css).
 
-const SCENES = [
+export const SCENES = [
   // Sunny Shallows, Coral Gardens, Kelp Forest, Shipwreck Bay, Moonlit Lagoon, Abyss Trench
   { coral: ['#ff7aa8', '#ffa24c', '#b67cff'], kelp: 3, sand: ['#ffe7a8', '#f2c46d'], rays: 0.34 },
   { coral: ['#ff5e9c', '#ff8fd0', '#ffb347', '#c86bff'], kelp: 2, sand: ['#ffe1c4', '#f0b28a'], rays: 0.3 },
@@ -14,12 +14,34 @@ const SCENES = [
 ];
 
 // small seeded random so a level always gets the same scene
-function rng(seed) {
+export function rng(seed) {
   let s = (seed >>> 0) || 1;
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
 
 const W = 400, H = 800;
+
+/** One coral: 0 branching, 1 fan, 2 brain. `r` is the scene's seeded random. */
+export function coralShape(r, x, base, color, kind, size) {
+  if (kind === 0) { // branching coral
+    const b = [];
+    const branch = (x0, y0, a, len, depth) => {
+      const x1 = x0 + Math.cos(a) * len, y1 = y0 + Math.sin(a) * len;
+      b.push(`M${x0.toFixed(1)} ${y0.toFixed(1)} L${x1.toFixed(1)} ${y1.toFixed(1)}`);
+      if (depth > 0) { branch(x1, y1, a - 0.45 - r() * 0.2, len * 0.72, depth - 1); branch(x1, y1, a + 0.45 + r() * 0.2, len * 0.72, depth - 1); }
+    };
+    branch(x, base, -Math.PI / 2, 34 * size, 3);
+    return `<path d="${b.join(' ')}" stroke="${color}" stroke-width="${9 * size}" stroke-linecap="round" fill="none"/>`;
+  }
+  if (kind === 1) { // fan coral
+    const rad = 46 * size, lines = [];
+    for (let k = 0; k <= 8; k++) { const a = Math.PI + (k / 8) * Math.PI; lines.push(`M${x} ${base} L${(x + Math.cos(a) * rad).toFixed(1)} ${(base + Math.sin(a) * rad).toFixed(1)}`); }
+    return `<g><path d="M${x - rad} ${base} A ${rad} ${rad} 0 0 1 ${x + rad} ${base} Z" fill="${color}" opacity="0.85"/><path d="${lines.join(' ')}" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2"/></g>`;
+  }
+  // brain / bubble coral
+  const rad = 22 * size;
+  return `<g><circle cx="${x}" cy="${base - rad * 0.7}" r="${rad}" fill="${color}"/><circle cx="${x - rad * 0.3}" cy="${base - rad}" r="${rad * 0.35}" fill="#ffffff" opacity="0.25"/><circle cx="${x + rad * 0.9}" cy="${base - rad * 0.3}" r="${rad * 0.55}" fill="${color}" opacity="0.9"/></g>`;
+}
 
 /** SVG markup for the scene. `water` is the world's [top, bottom] colour pair. */
 export function reefSceneSVG({ world = 0, water = ['#7fd4f5', '#2a8fd6'], seed = 1 } = {}) {
@@ -72,26 +94,7 @@ export function reefSceneSVG({ world = 0, water = ['#7fd4f5', '#2a8fd6'], seed =
   }
 
   // coral clusters on both sides (the middle is behind the board)
-  const coral = (x, base, color, kind, size) => {
-    if (kind === 0) { // branching coral
-      const b = [];
-      const branch = (x0, y0, a, len, depth) => {
-        const x1 = x0 + Math.cos(a) * len, y1 = y0 + Math.sin(a) * len;
-        b.push(`M${x0.toFixed(1)} ${y0.toFixed(1)} L${x1.toFixed(1)} ${y1.toFixed(1)}`);
-        if (depth > 0) { branch(x1, y1, a - 0.45 - r() * 0.2, len * 0.72, depth - 1); branch(x1, y1, a + 0.45 + r() * 0.2, len * 0.72, depth - 1); }
-      };
-      branch(x, base, -Math.PI / 2, 34 * size, 3);
-      return `<path d="${b.join(' ')}" stroke="${color}" stroke-width="${9 * size}" stroke-linecap="round" fill="none"/>`;
-    }
-    if (kind === 1) { // fan coral
-      const rad = 46 * size, lines = [];
-      for (let k = 0; k <= 8; k++) { const a = Math.PI + (k / 8) * Math.PI; lines.push(`M${x} ${base} L${(x + Math.cos(a) * rad).toFixed(1)} ${(base + Math.sin(a) * rad).toFixed(1)}`); }
-      return `<g><path d="M${x - rad} ${base} A ${rad} ${rad} 0 0 1 ${x + rad} ${base} Z" fill="${color}" opacity="0.85"/><path d="${lines.join(' ')}" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2"/></g>`;
-    }
-    // brain / bubble coral
-    const rad = 22 * size;
-    return `<g><circle cx="${x}" cy="${base - rad * 0.7}" r="${rad}" fill="${color}"/><circle cx="${x - rad * 0.3}" cy="${base - rad}" r="${rad * 0.35}" fill="#ffffff" opacity="0.25"/><circle cx="${x + rad * 0.9}" cy="${base - rad * 0.3}" r="${rad * 0.55}" fill="${color}" opacity="0.9"/></g>`;
-  };
+  const coral = (x, base, color, kind, size) => coralShape(r, x, base, color, kind, size);
   const spots = [[30, 0.9], [95, 0.92], [W - 35, 0.9], [W - 100, 0.93], [160, 0.95], [W - 165, 0.96]];
   spots.forEach(([x, y], i) => parts.push(coral(x, H * y, sc.coral[i % sc.coral.length], (i + world) % 3, 0.6 + r() * 0.35)));
 

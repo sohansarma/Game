@@ -25,6 +25,8 @@ import { initAds, adsEnabled, noteGameForAds, adBreakPoint, showRewarded, reward
 import { initInstall, installMode, showInstallBanner, snoozeInstall, sawIosSteps, promptInstall, onInstallChange } from './install.js';
 import { initPlaytime, startPlay } from './playtime.js';
 import { reefSceneSVG } from './reefscene.js';
+import { initSunny, configureSunny } from './sunny.js';
+import { mapSectionSVG, nodePos, SECTION_H } from './mapscene.js';
 import * as live from './liveops.js';
 import { DIVISIONS, PROMOTE, DEMOTE } from './league.js';
 import { ACHIEVEMENTS, checkAchievements } from './achievements.js';
@@ -78,6 +80,7 @@ addEventListener('orientationchange', () => setTimeout(fitScreen, 300));
 async function boot() {
   initInstall();
   initPlaytime();
+  initSunny(load().settings);
   const s = load();
   applySettings();
   window.addEventListener('pointerdown', unlockAudio, { once: false, passive: true });
@@ -168,6 +171,7 @@ function applySettings() {
   configureVoice(s.settings);
   document.body.classList.toggle('reduced-motion', !!s.settings.reducedMotion);
   configureCozy(s.settings);
+  configureSunny(s.settings);
 }
 
 /** Sleep timer finished: dim, then a gentle good-night card with a reason to come back tomorrow. */
@@ -192,7 +196,7 @@ async function showVibePicker() {
   const r = await modal(`<h2>🌙 Choose your vibe</h2>
     <p class="small muted">Each vibe changes the whole platform – sounds, sky, colours, music and even what Pip is up to.</p>
     <div class="vibe-grid">
-      ${card('off', '☀️', 'Sunny reef', 'Bright and bubbly – the daytime look')}
+      ${card('off', '☀️', 'Sunny reef', 'Sunlit water, light rays and a passing school of fish – the daytime look')}
       ${VIBES.map((v) => card(v.id, v.icon, v.name, v.desc)).join('')}
     </div>
     <div class="range-row"><span>🔈</span><input type="range" id="vp-vol" min="0" max="100" value="${Math.round((st.cozyVol ?? 0.6) * 100)}" aria-label="Ambience volume"><span>🔊</span></div>
@@ -1332,15 +1336,23 @@ function showMap(scrollTo) {
     let stars = 0;
     for (let n = w * 10 + 1; n <= w * 10 + 10; n++) stars += s.levels[n]?.stars || 0;
     const info = worldOf(w * 10 + 1);
-    html += `<div class="world-banner" style="background:linear-gradient(90deg,${info.bg[1]}cc,${info.bg[0]}66)"><b>${w + 1}. ${esc(info.name)}</b><span>⭐ ${stars}/30</span></div>`;
+    const worldLocked = w * 10 + 1 > unlocked;
+    let nodes = '';
     for (let n = w * 10 + 1; n <= w * 10 + 10; n++) {
-      const off = Math.round(Math.sin(n * 0.9) * 90);
+      const { x, y } = nodePos(n);
       const lv = s.levels[n];
       const locked = n > unlocked;
-      const cls = ['level-node', n % 10 === 0 ? 'boss' : '', locked ? 'locked' : '', n === unlocked ? 'current' : ''].join(' ');
-      html += `<div class="level-row"><button class="${cls}" data-n="${n}" style="transform:translateX(${off}px)" ${locked ? 'aria-disabled="true"' : ''} aria-label="Level ${n}${locked ? ' locked' : ''}">
-        ${locked ? '🔒' : n}${lv?.stars ? `<span class="stars">${starsHtml(lv.stars)}</span>` : ''}</button></div>`;
+      const cls = ['level-node', n % 10 === 0 ? 'boss' : '', locked ? 'locked' : '', n === unlocked ? 'current' : '', lv?.stars ? 'done' : ''].join(' ');
+      nodes += `<button class="${cls}" data-n="${n}" style="left:${x}px;top:${y}px" ${locked ? 'aria-disabled="true"' : ''} aria-label="Level ${n}${locked ? ', locked' : lv?.stars ? `, ${lv.stars} stars` : ''}">
+        ${lv?.stars ? `<span class="stars" aria-hidden="true">${starsHtml(lv.stars)}</span>` : ''}${n % 10 === 0 ? '<span class="crown" aria-hidden="true">👑</span>' : ''}
+        <span class="num">${n}</span>${locked ? '<span class="lock" aria-hidden="true"></span>' : ''}
+        ${n === unlocked ? '<span class="you" aria-hidden="true">🦦</span>' : ''}</button>`;
     }
+    html += `<section class="map-world ${worldLocked ? 'is-locked' : ''}" style="height:${SECTION_H}px;background:linear-gradient(180deg,${info.bg[0]},${info.bg[1]} 85%)">
+      <div class="map-col">${mapSectionSVG(w, unlocked)}
+        <div class="world-sign" style="--wa:${info.bg[0]};--wb:${info.bg[1]}"><small>World ${w + 1}</small><b>${esc(info.name)}</b><span>⭐ ${stars}/30</span></div>
+        ${nodes}
+      </div></section>`;
   }
   const el = showScreen('map', `
     <div class="topbar">
@@ -1348,7 +1360,7 @@ function showMap(scrollTo) {
       <h2 class="grow">Adventure</h2>
       <span class="pill">⭐ ${totalStars(s)}</span>
     </div>
-    <div class="scroll"><div class="map">${html}<p class="center muted small">🌊 The reef goes on forever – a new world opens every 10 levels!</p></div></div>`);
+    <div class="scroll map-scroll"><div class="map">${html}<p class="map-end">🌊 The reef goes on forever – a new world opens every 10 levels!</p></div></div>`);
   $('#m-back', el).onclick = () => { sfx.tap(); goHome(); };
   for (const b of $$('.level-node', el)) {
     b.onclick = () => {
@@ -2218,7 +2230,7 @@ function wireInstallBanner(el) {
 
 function showHub() {
   leaveGame();
-  setBackground(['#4fc3f7', '#283593']);
+  setBackground(['#3cc4f0', '#0b4a92']);
   const s = load();
   const games = hubGames();
   const hot = games.find((g) => g.id === hotGameId());
