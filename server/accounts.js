@@ -47,6 +47,16 @@ export function createAccounts({ store, now, fail, players }) {
   db.accounts ||= {};
   db.sessions ||= {};
   const DUMMY_SALT = randomBytes(16).toString('hex');
+  // Cloud saves (up to 200 KB each) live outside the in-memory db, in
+  // store.saves (Node: db.saves; Cloudflare: their own SQLite table). Older
+  // data kept them on the account: move those over once.
+  const saves = store.saves;
+  for (const [u, acc] of Object.entries(db.accounts)) {
+    if (!('save' in acc)) continue;
+    if (acc.save) saves.put(u, acc.save);
+    delete acc.save;
+    store.dirty();
+  }
 
   function newSession(username) {
     const token = randomBytes(32).toString('hex');
@@ -108,7 +118,7 @@ export function createAccounts({ store, now, fail, players }) {
     const recovery = recoveryCode();
     db.accounts[u] = {
       display, salt, hash: await hashPassword(body.password, salt), playerId, created: now().getTime(),
-      recSalt: salt, recHash: sha(salt + recovery), fails: 0, lockUntil: 0, save: null, saveRev: 0, saveAt: null,
+      recSalt: salt, recHash: sha(salt + recovery), fails: 0, lockUntil: 0, saveRev: 0, saveAt: null,
     };
     store.dirty();
     return { session: newSession(u), recovery, token, ...view(db.accounts[u]) };
@@ -174,13 +184,14 @@ export function createAccounts({ store, now, fail, players }) {
       }
       case 'save': {
         const { acc } = session(body);
-        if (body.op === 'get') return { save: acc.save, rev: acc.saveRev || 0, at: acc.saveAt };
+        const u = acc.display.toLowerCase();
+        if (body.op === 'get') return { save: saves.get(u), rev: acc.saveRev || 0, at: acc.saveAt };
         if (body.op !== 'put') throw fail(400, 'bad op');
         const save = body.save;
         if (!save || typeof save !== 'object' || Array.isArray(save) || save.v !== 1) throw fail(400, 'not a Tidepop save');
         if (JSON.stringify(save).length > MAX_SAVE_BYTES) throw fail(413, 'save too large');
-        if (Number(body.baseRev) !== (acc.saveRev || 0)) return { conflict: true, save: acc.save, rev: acc.saveRev || 0, at: acc.saveAt };
-        acc.save = save;
+        if (Number(body.baseRev) !== (acc.saveRev || 0)) return { conflict: true, save: saves.get(u), rev: acc.saveRev || 0, at: acc.saveAt };
+        saves.put(u, save);
         acc.saveRev = (acc.saveRev || 0) + 1;
         acc.saveAt = now().getTime();
         store.dirty();
@@ -205,6 +216,7 @@ export function createAccounts({ store, now, fail, players }) {
         for (const [k, s] of Object.entries(db.sessions)) if (s.user === u) delete db.sessions[k];
         const playerId = acc.playerId;
         delete db.accounts[u];
+        saves.delete(u);
         store.dirty();
         return { ok: true, playerId };
       }

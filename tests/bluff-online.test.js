@@ -4,22 +4,19 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createServer } from '../server/server.js';
+import { startTarget, remote } from './_target.js';
 import { aiPlay, aiWantsCall, rankOf } from '../public/js/arcade/bluff.js';
 import { Rng } from '../public/js/rng.js';
 
-let srv, base, dir;
+let target, base;
 before(async () => {
   process.env.TIDEPOP_BLUFF_BOT_MS = '0';
   process.env.TIDEPOP_BLUFF_REACT_MS = '0';
-  dir = mkdtempSync(path.join(tmpdir(), 'tidepop-bluff-'));
-  ({ server: srv } = createServer({ dataDir: dir, rate: { capacity: 100000, refillPerSec: 1000 } }));
-  await new Promise((r) => srv.listen(0, r));
-  base = `http://127.0.0.1:${srv.address().port}`;
+  target = await startTarget('bluff', { rate: { capacity: 100000, refillPerSec: 1000 } });
+  base = target.base;
 });
 after(() => {
-  srv.close();
-  rmSync(dir, { recursive: true, force: true });
+  target.close();
   delete process.env.TIDEPOP_BLUFF_BOT_MS;
   delete process.env.TIDEPOP_BLUFF_REACT_MS;
   delete process.env.TIDEPOP_BLUFF_AWAY_MS;
@@ -132,7 +129,7 @@ test('bluff online: bots fill seats and a whole game plays out to a finishing or
   assert.ok(!again.over);
 });
 
-test('bluff online: a player who goes silent on their turn is handed to a bot; leaving does the same', async () => {
+test('bluff online: a player who goes silent on their turn is handed to a bot; leaving does the same', { skip: remote && 'sets a server timing' }, async () => {
   {
     const { c, ps } = await table({ people: 2 });
     await act(c, ps[0], 'start');

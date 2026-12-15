@@ -92,7 +92,7 @@ Accounts are optional; guests keep playing with progress on their device.
 
 API: `POST /api/account/{signup|login|logout|me|save|password|recover|delete}` (see `server/accounts.js`).
 
-> **Hosting accounts:** cloud saves live in the server's data file, so the server needs **persistent storage**. Render's free plan has no disk (data is lost on redeploy/restart): add a Render disk, or use Fly.io/Railway with a volume, and point `DATA_DIR` at it. For GitHub Pages, host the server somewhere persistent and set `window.TIDEPOP_API` in `public/config.js`.
+> **Hosting accounts:** the live game runs on Cloudflare at **tidepop.in**, with the database in a Durable Object (permanent SQLite storage). See [`docs/cloudflare.md`](docs/cloudflare.md). Self-hosting the Node server also works: give it persistent storage and point `DATA_DIR` at it.
 
 ## Play with and against friends
 
@@ -169,7 +169,7 @@ On your phone, open the URL and choose **Add to Home Screen** to install it.
 
 ### Team stats page
 
-Start the server with an `ADMIN_KEY` (e.g. `ADMIN_KEY=some-long-secret npm start`, or set it in your host's environment), then open **`/stats.html`** and enter that key. It shows which games are played most, games finished per day (all games or one game), app opens (first-day vs returning players), new players and shares, for the last 7, 30 or 90 days, with a table view for every chart. It reads the server's anonymous daily counts only: nothing identifies a player, and nothing per player is ever stored. The key is never saved unless you tick **Remember on this device**.
+Set an `ADMIN_KEY` (on Cloudflare: a Worker secret; locally `ADMIN_KEY=some-long-secret npm start`), then open **`/stats.html`** and enter that key. It shows platform totals (players, accounts, sign-ins this week, today's scores, online games, cloud saves), ads watched, a one-click backup, and which games are played most, games finished per day (all games or one game), app opens (first-day vs returning players), new players and shares, for the last 7, 30 or 90 days, with a table view for every chart. It reads the server's anonymous daily counts only: nothing identifies a player, and nothing per player is ever stored. The key is never saved unless you tick **Remember on this device**.
 
 ## Play it now (hosted, free)
 
@@ -182,7 +182,11 @@ This is a claude.ai Artifact, so hosting costs nothing. Its leaderboard lives in
 
 The page is private until you share it from its Share menu. Players need Contributor access or above to post scores; view-only players can still play, and their scores stay on their own device. `public/js/api.js` picks this backend automatically when it runs inside claude.ai, and uses the Node server everywhere else.
 
-## Deploy for free
+## Deploy
+
+**Production: Cloudflare at tidepop.in** (Workers Paid, $5/month). The game, API and database all run on Cloudflare, and every push to `main` deploys through `.github/workflows/deploy.yml`. Setup and architecture: [`docs/cloudflare.md`](docs/cloudflare.md).
+
+Other ways to run it:
 
 | Option | What you get | How |
 |---|---|---|

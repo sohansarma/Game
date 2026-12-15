@@ -7,7 +7,7 @@
 // a few seconds after any change, and when the app goes to the background.
 
 import { load, save, update, replaceSave, mergeSaves, cloudCopy, onSaveChange, LOCAL_ONLY } from './storage.js';
-import { accountCall, claudeSaveDoc, inArtifact } from './api.js';
+import { accountCall, claudeSaveDoc, inArtifact, track } from './api.js';
 
 const listeners = new Set();
 let timer = null;
@@ -142,6 +142,7 @@ export async function signUp(username, password) {
   const s = load();
   const r = await accountCall('signup', { username, password, playerId: s.playerId, token: s.token, name: s.name });
   applyLogin(r);
+  track('signup'); // anonymous count for the stats page
   await syncNow();
   return r; // includes the one-time recovery code
 }

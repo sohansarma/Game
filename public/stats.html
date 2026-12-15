@@ -108,7 +108,7 @@ td.n, th.n { text-align: right; }
 <body>
 <main>
   <h1>🐚 Tidepop stats</h1>
-  <p class="sub">Which games people play, from the server's anonymous daily counts. No player is identified – nothing per player is ever stored.</p>
+  <p class="sub">How Tidepop is doing: platform totals and which games people play, from the server's anonymous daily counts. No player is identified – nothing per player is ever stored.</p>
 
   <section id="login" class="card">
     <h2>Team key</h2>
@@ -133,9 +133,14 @@ td.n, th.n { text-align: right; }
       <select id="game-filter"><option value="">All games</option></select>
       <span class="grow"></span>
       <button class="btn" id="refresh">↻ Refresh</button>
+      <button class="btn" id="backup" title="Download everything the server stores (except cloud saves) as JSON">⬇ Backup</button>
       <button class="btn" id="logout">Forget key</button>
     </div>
 
+    <section class="card">
+      <div class="chart-head"><div><h2>Right now</h2><div class="muted small" id="totals-sub">Totals on the server</div></div></div>
+      <div class="tiles" id="totals" style="margin-bottom:0;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"></div>
+    </section>
     <div class="tiles" id="tiles"></div>
 
     <section class="card">
@@ -166,6 +171,7 @@ td.n, th.n { text-align: right; }
       <p class="muted small">Shares, referrals, returns and more, in the selected range.</p>
       <div class="tablewrap" id="other-table" style="max-height:none"></div>
     </section>
+    <p class="note">More numbers live in Cloudflare and Google: <b>visitors, page views and countries</b> in Cloudflare → Analytics &amp; Logs → Web Analytics; <b>requests and errors</b> in Cloudflare → Workers &amp; Pages → tidepop → Metrics; <b>ad earnings</b> in Google AdSense → Reports.</p>
     <p class="note">Counts are kept for 120 days. “Games finished” counts each game played to its end (a level, a run, a table…).</p>
   </div>
 </main>
@@ -197,8 +203,9 @@ async function load(k) {
   const r = await fetch(`${API}/api/metrics?key=${encodeURIComponent(k)}`, { cache: 'no-store' });
   if (r.status === 403) throw Object.assign(new Error("That key isn't right (or the server has no ADMIN_KEY set)."), { auth: true });
   if (!r.ok) throw new Error(`The server said ${r.status}.`);
-  return (await r.json()).metrics || {};
+  return r.json();
 }
+let platform = null, fetchedAt = 0;
 
 // ---------------------------------------------------------------- data shaping
 const dayKey = (d) => d.toISOString().slice(0, 10);
@@ -239,15 +246,33 @@ function render() {
     tile('Games finished', sum(cur, 'game'), sum(prev, 'game')),
     tile('App opens', sum(cur, 'open'), sum(prev, 'open')),
     tile('New players', sum(cur, 'onboard'), sum(prev, 'onboard')),
+    tile('Accounts created', sum(cur, 'signup'), sum(prev, 'signup')),
+    tile('Ads watched', sum(cur, 'ad', 'inter') + sum(cur, 'ad', 'reward'), sum(prev, 'ad', 'inter') + sum(prev, 'ad', 'reward')),
     `<div class="tile"><div class="lbl">Most played game</div><div class="val" style="font-size:1.25rem;padding-top:6px">${top ? esc(gameName(top[0])) : '—'}</div><span class="delta muted">${top ? `${fmt(top[1])} games · ${Math.round((top[1] / Math.max(1, sum(cur, 'game'))) * 100)}% of all` : 'no games yet'}</span></div>`,
   ].join('');
 
+  renderTotals();
   renderRank(totals, cur);
   renderDaily(cur);
   renderOpens(cur);
   renderOther(cur);
 }
 
+function renderTotals() {
+  const box = $('#totals');
+  const totals = platform;
+  if (!totals) { box.innerHTML = '<div class="empty">This server doesn\'t report totals yet.</div>'; return; }
+  const T = [
+    ['Players (all time)', totals.players, 'Everyone who has posted to a leaderboard'],
+    ['Accounts', totals.accounts, 'Signed-up usernames'],
+    ['Signed in this week', totals.activeSessions7d, 'Account sessions used in the last 7 days'],
+    ['Scores today', totals.scoresToday, 'Players on today\'s daily boards'],
+    ['Online games now', totals.onlineMatches + totals.bluffTables, 'Chess, Ludo and Bluff tables active in the last hour'],
+    ['Cloud saves', totals.savedGames, 'Accounts with a synced save'],
+  ];
+  box.innerHTML = T.map(([l, v, hint]) => `<div class="tile" title="${esc(hint)}"><div class="lbl">${esc(l)}</div><div class="val">${fmt(v)}</div><span class="delta muted">${esc(hint)}</span></div>`).join('');
+  $('#totals-sub').textContent = `Totals on the server · ${new Date(fetchedAt).toLocaleString()}`;
+}
 function svgEl(tag, attrs, parent) {
   const e = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -393,12 +418,13 @@ function renderOpens(list) {
 function renderOther(list) {
   const LABEL = {
     share: 'Shares', ref: 'Visits from a shared link', ret: 'Players coming back', tide: 'Tide of the Day solved',
-    chest: 'Daily chests opened', signup: 'Accounts created', publish: 'Community games published', onboard: 'New players (how they arrived)',
+    chest: 'Daily chests opened', signup: 'Accounts created', onboard: 'New players (how they arrived)', ad: 'Ads',
   };
   // the game's short codes, in words
   const BUCKET = {
     ret: { d1: 'next day', d3: 'after 3 days', d7: 'after a week', d14: 'after 2 weeks', d30: 'after a month' },
     onboard: { direct: 'came directly', ref: 'from a shared link' },
+    ad: { inter: 'between games', reward: 'watched for shells', 'reward-skip': 'closed early', 'reward-none': 'none available' },
     share: { daily: 'daily result', challenge: 'challenge link', score: 'score', bluff: 'Bluff invite', tide: 'Tide of the Day' },
   };
   const rows = [];
@@ -417,7 +443,10 @@ function renderOther(list) {
 async function open(k, remember) {
   $('#login-err').textContent = '';
   try {
-    metrics = await load(k);
+    const res = await load(k);
+    metrics = res.metrics || {};
+    platform = res.totals || null;
+    fetchedAt = res.at || Date.now();
   } catch (e) {
     $('#login-err').textContent = e.message || "Couldn't reach the server.";
     if (e.auth) store.clear();
@@ -439,6 +468,19 @@ for (const b of document.querySelectorAll('#range button')) b.addEventListener('
 });
 $('#game-filter').addEventListener('change', (e) => { gameFilter = e.target.value; renderDaily(daysBack(days)); });
 $('#refresh').addEventListener('click', () => open(key, false));
+$('#backup').addEventListener('click', async () => {
+  const b = $('#backup');
+  b.disabled = true;
+  try {
+    const r = await fetch(`${API}/api/admin/export`, { headers: { 'x-admin-key': key }, cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    const url = URL.createObjectURL(await r.blob());
+    const a = Object.assign(document.createElement('a'), { href: url, download: `tidepop-backup-${new Date().toISOString().slice(0, 10)}.json` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  } catch (e) { alert(`Backup failed (${e.message})`); }
+  b.disabled = false;
+});
 $('#logout').addEventListener('click', () => { store.clear(); key = ''; metrics = null; $('#key').value = ''; $('#dash').hidden = true; $('#login').hidden = false; });
 for (const t of document.querySelectorAll('.toggle')) t.addEventListener('click', () => {
   const box = $(`#${t.dataset.table}-table`);

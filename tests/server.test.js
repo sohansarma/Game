@@ -3,21 +3,19 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createServer } from '../server/server.js';
+import { startTarget, remote } from './_target.js';
 import { Game } from '../public/js/engine.js';
 import { BlockGame } from '../public/js/blocks.js';
 import { dailyConfig, deepConfig, dayKey, weekKey, ENGINE_VERSION } from '../public/js/modes.js';
 import { getLevel } from '../public/js/levels.js';
 
-let srv, store, base, dir;
+let target, store, base, dir;
 
 before(async () => {
-  dir = mkdtempSync(path.join(tmpdir(), 'tidepop-'));
-  ({ server: srv, store } = createServer({ dataDir: dir, rate: { capacity: 5000 } }));
-  await new Promise((r) => srv.listen(0, r));
-  base = `http://127.0.0.1:${srv.address().port}`;
+  target = await startTarget('srv', { rate: { capacity: 5000 } });
+  ({ store, base, dir } = target);
 });
-after(() => { srv.close(); rmSync(dir, { recursive: true, force: true }); });
+after(() => target.close());
 
 const post = (p, body) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   .then(async (r) => ({ status: r.status, body: await r.json() }));
@@ -55,7 +53,8 @@ test('health and static files', async () => {
   const js = await fetch(base + '/js/engine.js');
   assert.match(js.headers.get('content-type'), /javascript/);
   const trav = await fetch(base + '/..%2f..%2fpackage.json');
-  assert.notEqual(trav.status, 200);
+  // never the file itself (Node refuses; Cloudflare serves the app shell instead)
+  assert.ok(trav.status !== 200 || !(await trav.text()).includes('"scripts"'));
   const spa = await fetch(base + '/some/deep/link');
   assert.equal(spa.status, 200, 'unknown routes fall back to app shell');
 });
@@ -156,6 +155,14 @@ test('rename, forget and persistence', async () => {
   assert.equal((await post('/api/rename', { playerId: me.playerId, token: me.token, name: 'Golden Orca 99' })).status, 200);
   assert.equal((await post('/api/forget', { playerId: me.playerId, token: me.token })).status, 200);
   assert.equal((await post('/api/rename', { playerId: me.playerId, token: me.token, name: 'Golden Orca 98' })).status, 401);
+  if (remote) {
+    const ex = await get('/api/admin/export?key=team-key');
+    assert.equal(ex.status, 200);
+    assert.ok(!ex.body.db.players[me.playerId]);
+    assert.ok(Object.keys(ex.body.db.players).length > 0);
+    assert.ok(!JSON.stringify(ex.body).includes('127.0.0.1'), 'no IPs stored');
+    return;
+  }
   store.flush();
   const db = JSON.parse(readFileSync(path.join(dir, 'db.json'), 'utf8'));
   assert.ok(!db.players[me.playerId]);
@@ -242,8 +249,10 @@ test('anonymous usage counts: only known events, tallied per day, team-only read
   assert.equal((await post('/api/event', { e: 'open', b: '<script>' })).status, 400);
   assert.equal((await get('/api/metrics?key=nope')).status, 403);
   process.env.ADMIN_KEY = 'team-key';
-  const m = (await get('/api/metrics?key=team-key')).body.metrics;
+  const res = (await get('/api/metrics?key=team-key')).body;
   delete process.env.ADMIN_KEY;
+  const m = res.metrics;
+  assert.ok(res.totals.players > 0, 'platform totals for the team');
   assert.equal(m[dayKey()].game.puffer, 2);
   assert.ok(!JSON.stringify(m).includes('playerId'), 'no ids stored');
 });
@@ -345,7 +354,7 @@ test('online ludo for four: everyone joins one code, seats are fixed, all rebuil
   assert.ok(m.seats.every((x) => x.dice.length > 0), 'every person rolled server dice');
 });
 
-test('online ludo: a seat nobody plays any more is handed to a bot after a pause, on every phone', async () => {
+test('online ludo: a seat nobody plays any more is handed to a bot after a pause, on every phone', { skip: remote && 'sets a server timing' }, async () => {
   const { rebuild } = await import('../public/js/versus.js');
   const ps = [await register('Mum Otter 11'), await register('Dad Otter 12'), await register('Kid Otter 13')];
   const call = (who, body) => post('/api/match', { ...body, playerId: who.playerId, token: who.token });

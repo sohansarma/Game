@@ -26,19 +26,21 @@ export function validName(name) {
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
-function send(res, code, body, origin) {
-  res.writeHead(code, {
-    'content-type': 'application/json',
-    'cache-control': 'no-store',
-    'access-control-allow-origin': origin,
-    'access-control-allow-headers': 'content-type',
-    'access-control-allow-methods': 'GET, POST, OPTIONS',
-    'x-content-type-options': 'nosniff',
-  });
+export const apiHeaders = (origin) => ({
+  'content-type': 'application/json',
+  'cache-control': 'no-store',
+  'access-control-allow-origin': origin,
+  'access-control-allow-headers': 'content-type',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'x-content-type-options': 'nosniff',
+});
+
+function sendNode(res, code, body, origin) {
+  res.writeHead(code, apiHeaders(origin));
   res.end(JSON.stringify(body));
 }
 
-function readBody(req, max = MAX_BODY) {
+function readNodeBody(req, max = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -60,6 +62,57 @@ function readBody(req, max = MAX_BODY) {
   });
 }
 
+const failS = (status, error) => Object.assign(new Error(error), { status });
+
+/**
+ * Replays a submitted game and returns what it really scored: { score } or,
+ * for the level-stars board, { stars }. Throws { status, message } if the
+ * game doesn't check out. Needs no stored data, so it can run anywhere.
+ */
+export function verifyScore(body, now = new Date()) {
+  const { board } = body;
+  if (!BOARDS[board]) throw failS(400, 'unknown board');
+  if (body.v !== ENGINE_VERSION) throw failS(409, 'please update the game');
+  const log = body.log;
+  if (!Array.isArray(log) || log.length > LIMITS[board]) throw failS(400, 'bad log');
+
+  if (board === 'stars') {
+    const level = Number(body.level);
+    if (!Number.isInteger(level) || level < 1 || level > MAX_LEVEL) throw failS(400, 'bad level');
+    const seed = Number(body.seed);
+    if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw failS(400, 'bad seed');
+    const r = replay(getLevel(level, seed), log, { maxBoosters: 8 });
+    if (!r.ok) throw failS(422, 'replay failed: ' + r.reason);
+    if (r.game.state !== 'won') throw failS(422, 'level not completed');
+    return { stars: r.game.stars() };
+  }
+
+  const key = String(body.key || '');
+  if (!acceptableKeys(board, now).includes(key)) throw failS(422, 'this board is closed');
+
+  let score;
+  if (BOARDS[board].arcade) {
+    const v = verifyArcade(board, key, Number(body.seed), log);
+    if (!v.ok) throw failS(422, 'replay failed: ' + v.reason);
+    score = v.score;
+  } else if (board === 'daily' || board === 'deep') {
+    const cfg = board === 'daily' ? dailyConfig(key) : deepConfig(key);
+    const r = replay(cfg, log, { maxBoosters: 0 });
+    if (!r.ok) throw failS(422, 'replay failed: ' + r.reason);
+    if (r.game.state === 'playing') throw failS(422, 'game not finished');
+    score = r.game.score;
+  } else {
+    const seed = Number(body.seed);
+    if (board === 'blocks' && (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)) throw failS(400, 'bad seed');
+    const r = replayBlocks(blocksSeed(board, key, seed), log);
+    if (!r.ok) throw failS(422, 'replay failed: ' + r.reason);
+    if (r.game.state !== 'over') throw failS(422, 'game not finished');
+    score = r.game.score;
+  }
+  if (typeof body.score === 'number' && body.score !== score) throw failS(422, 'score mismatch');
+  return { score };
+}
+
 // Per-IP token bucket kept only in memory (IPs are never written to disk).
 function rateLimiter({ capacity = 40, refillPerSec = 0.5 } = {}) {
   const buckets = new Map();
@@ -76,7 +129,15 @@ function rateLimiter({ capacity = 40, refillPerSec = 0.5 } = {}) {
   };
 }
 
-export function createApi(store, { now = () => new Date(), origin = process.env.ALLOWED_ORIGIN || '*', rate = {} } = {}) {
+const processEnv = () => (typeof process !== 'undefined' && process.env) || {};
+
+/**
+ * The whole API, independent of where it runs. `route()` takes a plain
+ * request description and returns { status, body }; server.js (Node) and
+ * worker.js (Cloudflare) adapt their own request objects to it.
+ *   env – settings (ADMIN_KEY, ALLOWED_ORIGIN, TIDEPOP_* timings); defaults to process.env
+ */
+export function createApi(store, { now = () => new Date(), env = processEnv(), origin = env.ALLOWED_ORIGIN || '*', rate = {} } = {}) {
   const { db } = store;
   // community games were removed: drop their stored games and leaderboards
   if (db.creations || Object.keys(db.boards || {}).some((b) => b.startsWith('ugc:'))) {
@@ -84,10 +145,14 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
     for (const b of Object.keys(db.boards || {})) if (b.startsWith('ugc:')) delete db.boards[b];
     store.dirty();
   }
-  const limit = rateLimiter(rate);
+  const limit = rateLimiter({
+    ...(env.TIDEPOP_RATE_CAPACITY ? { capacity: Number(env.TIDEPOP_RATE_CAPACITY) } : {}),
+    ...(env.TIDEPOP_RATE_REFILL ? { refillPerSec: Number(env.TIDEPOP_RATE_REFILL) } : {}),
+    ...rate,
+  });
   const fail = (status, error) => Object.assign(new Error(error), { status });
   const accounts = createAccounts({ store, now, fail, players: db.players });
-  const bluff = createBluffOnline({ db, store, fail, now: () => now().getTime() });
+  const bluff = createBluffOnline({ db, store, fail, now: () => now().getTime(), env });
 
   function auth(body) {
     const p = typeof body.playerId === 'string' && db.players[body.playerId];
@@ -188,7 +253,7 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
   }
 
   // anonymous usage counts the app may send (see /privacy.html)
-  const METRIC_EVENTS = new Set(['open', 'ret', 'onboard', 'game', 'share', 'ref', 'tide', 'chest', 'signup']);
+  const METRIC_EVENTS = new Set(['open', 'ret', 'onboard', 'game', 'share', 'ref', 'tide', 'chest', 'signup', 'ad']);
 
   // ---- online matches (chess / ludo): each player only writes their own moves
   const MATCH_CODE = /^[A-HJ-NP-Z2-9]{5}$/;
@@ -291,7 +356,7 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
         if (seat === seatOfRole(m, role)) throw fail(400, "You can't hand over your own seat");
         m.botFrom ||= {};
         if (m.botFrom[seat] !== undefined) return { ok: true };
-        if (now - m.at < Number(process.env.TIDEPOP_BOTIFY_MS || 45000)) throw fail(409, 'Give them a little longer');
+        if (now - m.at < Number(env.TIDEPOP_BOTIFY_MS || 45000)) throw fail(409, 'Give them a little longer');
         const owner = ROLES.map((r) => [r, seatOfRole(m, r)]).find(([, s]) => s === seat);
         const side = owner && (owner[0] === 'host' ? m.host : owner[0] === 'guest' ? m.guest : (m.extra || [])[ROLES.indexOf(owner[0]) - 2]);
         m.botFrom[seat] = side ? side.moves.length : 0;
@@ -312,23 +377,17 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
     }
   }
 
-  async function handleScore(body) {
+  async function handleScore(body, verified) {
     const p = auth(body);
+    // the replay is the expensive part: the Cloudflare worker runs it before
+    // the request reaches the database (see verifyScore), Node runs it here
+    const v = verified || verifyScore(body, now());
     const { board } = body;
-    if (!BOARDS[board]) throw fail(400, 'unknown board');
-    if (body.v !== ENGINE_VERSION) throw fail(409, 'please update the game');
     const log = body.log;
-    if (!Array.isArray(log) || log.length > LIMITS[board]) throw fail(400, 'bad log');
 
     if (board === 'stars') {
       const level = Number(body.level);
-      if (!Number.isInteger(level) || level < 1 || level > MAX_LEVEL) throw fail(400, 'bad level');
-      const seed = Number(body.seed);
-      if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw fail(400, 'bad seed');
-      const r = replay(getLevel(level, seed), log, { maxBoosters: 8 });
-      if (!r.ok) throw fail(422, 'replay failed: ' + r.reason);
-      if (r.game.state !== 'won') throw fail(422, 'level not completed');
-      const stars = r.game.stars();
+      const stars = v.stars;
       p.levels ||= {};
       p.levels[level] = Math.max(p.levels[level] || 0, stars);
       const total = Object.values(p.levels).reduce((a, b) => a + b, 0);
@@ -343,28 +402,7 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
     }
 
     const key = String(body.key || '');
-    if (!acceptableKeys(board, now()).includes(key)) throw fail(422, 'this board is closed');
-
-    let score;
-    if (BOARDS[board].arcade) {
-      const v = verifyArcade(board, key, Number(body.seed), log);
-      if (!v.ok) throw fail(422, 'replay failed: ' + v.reason);
-      score = v.score;
-    } else if (board === 'daily' || board === 'deep') {
-      const cfg = board === 'daily' ? dailyConfig(key) : deepConfig(key);
-      const r = replay(cfg, log, { maxBoosters: 0 });
-      if (!r.ok) throw fail(422, 'replay failed: ' + r.reason);
-      if (r.game.state === 'playing') throw fail(422, 'game not finished');
-      score = r.game.score;
-    } else {
-      const seed = Number(body.seed);
-      if (board === 'blocks' && (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)) throw fail(400, 'bad seed');
-      const r = replayBlocks(blocksSeed(board, key, seed), log);
-      if (!r.ok) throw fail(422, 'replay failed: ' + r.reason);
-      if (r.game.state !== 'over') throw fail(422, 'game not finished');
-      score = r.game.score;
-    }
-    if (typeof body.score === 'number' && body.score !== score) throw fail(422, 'score mismatch');
+    const score = v.score;
     // Daily Dive: only the first finished attempt of the day is ranked.
     const res = record(boardId(board, key), body.playerId, score, { keepFirst: board === 'daily' || !!BOARDS[board].firstOnly });
     addLeaguePoints(body.playerId, res.improved);
@@ -382,9 +420,40 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
     return { ok: true, ...res, verified: score };
   }
 
-  async function handle(req, res, url) {
+  /** Totals for the team's stats page (counts only – nothing per player). */
+  function totals() {
+    const t = now().getTime();
+    const today = dayKey(now());
+    let scoresToday = 0;
+    for (const [id, b] of Object.entries(db.boards)) if (id.endsWith(':' + today)) scoresToday += Object.keys(b).length;
+    return {
+      players: Object.keys(db.players).length,
+      accounts: Object.keys(db.accounts || {}).length,
+      activeSessions7d: Object.values(db.sessions || {}).filter((x) => t - x.last < 7 * 86400000).length,
+      onlineMatches: Object.values(db.matches || {}).filter((m) => t - m.at < 3600000).length,
+      bluffTables: Object.values(db.bluff || {}).filter((m) => t - m.at < 3600000).length,
+      scoresToday,
+      leaderboards: Object.keys(db.boards).length,
+      savedGames: store.saves?.count?.() ?? 0,
+    };
+  }
+  const isAdmin = (q, headers) => {
+    const k = headers?.['x-admin-key'] || q.get('key') || '';
+    return !!env.ADMIN_KEY && typeof k === 'string' && k.length === env.ADMIN_KEY.length && sha(k) === sha(env.ADMIN_KEY);
+  };
+
+  /**
+   * One API request. req = { method, path, query: URLSearchParams, ip,
+   * headers (lower-case names), readBody(max) → parsed JSON, verified? }.
+   * Returns { status, body }.
+   */
+  async function route(req) {
+    const url = { pathname: req.path, searchParams: req.query };
+    const ip = req.ip || 'x';
+    const readBody = (_r, max = MAX_BODY) => req.readBody(max);
+    const send = (_res, status, body) => ({ status, body });
+    const res = null;
     if (req.method === 'OPTIONS') return send(res, 204, {}, origin);
-    const ip = req.socket.remoteAddress || 'x';
     try {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return send(res, 200, { ok: true, v: ENGINE_VERSION }, origin);
@@ -399,8 +468,14 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
       }
       if (req.method === 'GET' && url.pathname === '/api/metrics') {
         // daily tallies for the team (needs ADMIN_KEY); nothing per player is ever stored
-        if (!process.env.ADMIN_KEY || url.searchParams.get('key') !== process.env.ADMIN_KEY) throw fail(403, 'team only');
-        return send(res, 200, { metrics: db.metrics || {} }, origin);
+        if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
+        return send(res, 200, { metrics: db.metrics || {}, totals: totals(), at: now().getTime() }, origin);
+      }
+      if (req.method === 'GET' && url.pathname === '/api/admin/export') {
+        // full backup for the team: everything except the cloud saves' contents
+        if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
+        const { saves: _saves, ...rest } = db; // eslint-disable-line no-unused-vars
+        return send(res, 200, { exportedAt: now().toISOString(), db: rest, saves: store.saves?.count?.() ?? 0 }, origin);
       }
       if (req.method === 'GET' && url.pathname === '/api/leaderboard') {
         const board = url.searchParams.get('board');
@@ -488,14 +563,24 @@ export function createApi(store, { now = () => new Date(), origin = process.env.
           return send(res, 200, bluff.handle({ ...body, name: p.name }), origin);
         }
         case '/api/scores':
-          return send(res, 200, await handleScore(body), origin);
+          return send(res, 200, await handleScore(body, req.verified), origin);
         default:
           throw fail(404, 'not found');
       }
     } catch (e) {
+      if (!e.status) console.error(e);
       return send(res, e.status || 500, { error: e.status ? e.message : 'server error' }, origin);
     }
   }
 
-  return { handle };
+  /** Node adapter: http.IncomingMessage / ServerResponse. */
+  async function handle(req, res, url) {
+    const out = await route({
+      method: req.method, path: url.pathname, query: url.searchParams, ip: req.socket.remoteAddress || 'x',
+      headers: req.headers, readBody: (max) => readNodeBody(req, max),
+    });
+    sendNode(res, out.status, out.body, origin);
+  }
+
+  return { handle, route, origin };
 }

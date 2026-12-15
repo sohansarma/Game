@@ -3,17 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createServer } from '../server/server.js';
+import { startTarget, remote } from './_target.js';
 import { mergeSaves, defaultSave } from '../public/js/storage.js';
 
-let srv, base, dir, store;
+let target, base, dir, store;
 before(async () => {
-  dir = mkdtempSync(path.join(tmpdir(), 'tidepop-acc-'));
-  ({ server: srv, store } = createServer({ dataDir: dir, rate: { capacity: 1000 } }));
-  await new Promise((r) => srv.listen(0, r));
-  base = `http://127.0.0.1:${srv.address().port}`;
+  target = await startTarget('acc', { rate: { capacity: 1000 } });
+  ({ base, dir, store } = target);
 });
-after(() => { srv.close(); rmSync(dir, { recursive: true, force: true }); });
+after(() => target.close());
 const post = (p, body) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }));
 const acc = (op, body) => post('/api/account/' + op, body);
 
@@ -43,8 +41,9 @@ test('sign up links this device, log in elsewhere, scores land on one player', a
   const me = await acc('me', { session: l.body.session });
   assert.equal(me.body.name, 'Sleepy Sohan');
   // passwords are never stored in clear
-  store.flush();
-  const raw = readFileSync(path.join(dir, 'db.json'), 'utf8');
+  let raw;
+  if (remote) raw = JSON.stringify((await fetch(base + '/api/admin/export?key=team-key').then((r) => r.json())).db);
+  else { store.flush(); raw = readFileSync(path.join(dir, 'db.json'), 'utf8'); }
   assert.ok(!raw.includes('rainy-nights-42') && !raw.includes(l.body.session) && !raw.includes(s.body.recovery));
 });
 

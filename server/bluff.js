@@ -21,7 +21,7 @@ const TTL = 24 * 3600000; // tables idle this long are cleared
 const MAX_TABLES = 2000;
 const NAME_MAX = 20;
 
-export function createBluffOnline({ db, store, fail, now = () => Date.now(), env = process.env }) {
+export function createBluffOnline({ db, store, fail, now = () => Date.now(), env = (typeof process !== 'undefined' && process.env) || {} }) {
   const ms = (k, d) => Number(env[k] ?? d);
   const BOT_MS = () => ms('TIDEPOP_BLUFF_BOT_MS', 1300); // a bot "thinks" this long before its move
   const REACT_MS = () => ms('TIDEPOP_BLUFF_REACT_MS', 450); // bots' chance to shout after a play
