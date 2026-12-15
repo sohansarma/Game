@@ -1281,6 +1281,7 @@ let currentRun = null;
 async function pauseMenu() {
   if (!view) return;
   if (currentRun?.kind === 'versus') return versusPause(currentRun);
+  if (currentRun?.kind === 'bubbles') { showHub(); return; }
   const s = load();
   const run = currentRun;
   const r = await modal(`<h2>Paused</h2>
@@ -1512,6 +1513,27 @@ const VIEWS = {
   carrom: () => import('./arcade/carrom-view.js'),
 };
 
+/** The stress buster: an endless sheet of bubble wrap. No score, no timer. */
+async function playBubbles() {
+  leaveGame();
+  try { history.pushState({ g: 1 }, ''); } catch { /* sandboxed */ }
+  const { default: BubbleWrap } = await import('./arcade/bubblewrap.js');
+  const run = { kind: 'bubbles' };
+  currentRun = run;
+  setBackground(['#80deea', '#3949ab']);
+  const el = showScreen('arcade', `
+    <div class="hud">
+      <button class="icon-btn" id="ar-pause" aria-label="Back to games">←</button>
+      <div class="box grow arcade-hud"><div class="hstat big"><span class="lbl">Stress buster</span><b>🫧 Bubble Wrap</b></div></div>
+    </div>
+    <div class="board-wrap"><canvas id="ar-canvas" aria-label="Bubble wrap: tap or swipe to pop"></canvas></div>
+    <div id="ar-controls" class="arcade-controls"></div>
+    <div class="mode-label">Tap or swipe to pop · nothing to win, nothing to lose</div>`);
+  const save = (pops) => update((d) => { d.bubblePops = pops; });
+  view = new BubbleWrap({ canvas: $('#ar-canvas', el), controls: $('#ar-controls', el), reducedMotion: load().settings.reducedMotion, pops: load().bubblePops || 0, hooks: { onSave: save } });
+  $('#ar-pause', el).onclick = () => { sfx.tap(); save(view?.pops || 0); showHub(); };
+}
+
 /** Offline, unranked games on one phone (pass & play) for the simpler arcade games. */
 async function playLocal(id, makeSim, title) {
   leaveGame();
@@ -1564,12 +1586,12 @@ function hubGames() {
   ];
 }
 
-/** Shell Swap first, then the games you play most (or a good starter set), at most 6 + the hot game. */
+/** Shell Swap first, then the games you play most (or a good starter set), at most 8 incl. the hot game. */
 function featuredGames(games, hot) {
   const s = load();
-  const starters = ['tidepop', 'chess', 'ludo', 'bluff', 'stack'];
-  const score = (g) => (s.played?.[g.id] || 0) * 10 + (starters.includes(g.id) ? 6 - starters.indexOf(g.id) : 0);
-  const pick = [games.find((g) => g.id === 'tidepop'), ...games.filter((g) => g.id !== 'tidepop').sort((a, b) => score(b) - score(a))].filter(Boolean).slice(0, 6);
+  const starters = ['tidepop', 'wordreef', 'carrom', 'quiz', 'ludo', 'chess', 'solitaire', 'eels'];
+  const score = (g) => (s.played?.[g.id] || 0) * 10 + (starters.includes(g.id) ? 9 - starters.indexOf(g.id) : 0);
+  const pick = [games.find((g) => g.id === 'tidepop'), ...games.filter((g) => g.id !== 'tidepop').sort((a, b) => score(b) - score(a))].filter(Boolean).slice(0, 8);
   if (hot && !pick.includes(hot)) pick[pick.length - 1] = hot;
   return pick;
 }
@@ -1911,6 +1933,7 @@ function showHub() {
     <div class="scroll">
       <div class="hub-head"><div class="logo small-logo">Tide<span>pop</span></div><div class="hub-timer" aria-live="off">New challenges in <b id="u-timer">${hms(msToReset())}</b></div></div>
       <div id="u-install-slot">${installBannerHtml()}</div>
+      <button class="card relax-card" id="u-bubbles" aria-label="Bubble Wrap: stress buster. Pop bubbles to relax"><span class="relax-bubbles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="emoji" aria-hidden="true">🫧</span><span class="grow"><b>Need a break? Bubble Wrap</b><span class="sub">Stress buster · pop, breathe, relax${s.bubblePops ? ` · ${fmt(s.bubblePops)} popped` : ''}</span></span><span class="relax-go" aria-hidden="true">▶</span></button>
       <h3 class="hub-h">🎮 Games</h3>
       <div class="game-grid">${featuredGames(games, hot).map((g) => {
         const rk = ranks[g.dailyBoard + ':' + dayKey()];
@@ -1954,6 +1977,7 @@ function showHub() {
   on('#u-nudge-x', () => { update((d) => { d.nudgeHiddenUntil = Date.now() + 3 * 86400000; }); showHub(); });
   on('#u-gift', () => (dailyStatus().canClaim ? maybeDailyReward() : toast('Already claimed today – see you tomorrow! 🔥')));
   on('#u-pool', () => showPool());
+  on('#u-bubbles', () => playBubbles());
   on('#u-pass', () => showPass());
   on('#u-advent', () => {
     let res = null;

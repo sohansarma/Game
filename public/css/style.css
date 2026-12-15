@@ -901,3 +901,23 @@ body.reduced-motion .rs-fish { display: none; }
 
 /* ---- Carrom ---- */
 .cr-ctl { line-height: 1.5; }
+
+/* ---- Bubble Wrap (stress buster) ---- */
+.relax-card { position: relative; overflow: hidden; display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; margin: 4px 0 10px; padding: 14px 16px; background: linear-gradient(120deg, rgba(128,222,234,.35), rgba(179,157,219,.35)); border: 2px solid rgba(255,255,255,.4); }
+.relax-card .emoji { font-size: 2rem; animation: relax-bob 2.4s ease-in-out infinite; }
+.relax-card .sub { display: block; }
+.relax-go { font-size: 1.2rem; opacity: .8; }
+.relax-bubbles { position: absolute; inset: 0; pointer-events: none; }
+.relax-bubbles i { position: absolute; bottom: -20px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,.55); animation: relax-rise 6s linear infinite; }
+.relax-bubbles i:nth-child(1) { left: 12%; animation-delay: 0s; }
+.relax-bubbles i:nth-child(2) { left: 34%; width: 9px; height: 9px; animation-delay: 1.8s; }
+.relax-bubbles i:nth-child(3) { left: 58%; animation-delay: 3.1s; }
+.relax-bubbles i:nth-child(4) { left: 76%; width: 10px; height: 10px; animation-delay: 4.2s; }
+.relax-bubbles i:nth-child(5) { left: 90%; width: 7px; height: 7px; animation-delay: 2.5s; }
+@keyframes relax-rise { to { translate: 0 -110px; opacity: 0; } }
+@keyframes relax-bob { 50% { translate: 0 -4px; } }
+.bw-ctl { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.bw-count { font-weight: 800; }
+@media (prefers-reduced-motion: reduce) { .relax-card .emoji, .relax-bubbles i { animation: none; } .relax-bubbles { display: none; } }
+.card.relax-card { flex-direction: row; justify-content: flex-start; min-height: 0; }
+.relax-card .grow { display: flex; flex-direction: column; align-items: flex-start; }
