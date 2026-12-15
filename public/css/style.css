@@ -593,6 +593,8 @@ body.cozy .btn, body.cozy .game-card .tag, body.cozy .seg-btn.on { filter: none;
 .lr-row { position: absolute; top: 40px; left: 0; display: flex; gap: 4px; padding: 6px; border-radius: 999px; background: rgba(20,12,6,.92); border: 1px solid rgba(255,214,94,.3); }
 .ludo-react.up .lr-row { top: auto; bottom: 40px; }
 .lr-row[hidden] { display: none; }
+.ludo-autoroll { position: absolute; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: rgba(20,12,6,.75); border: 1px solid rgba(255,214,94,.35); color: #fff; font-size: .85rem; font-weight: 700; white-space: nowrap; cursor: pointer; user-select: none; }
+.ludo-autoroll input { width: 20px; height: 20px; margin: 0; accent-color: var(--gold); }
 .lr-e { width: 44px; height: 44px; font-size: 1.4rem; border-radius: 50%; background: transparent; border: 0; }
 .modal .sheet .rule { flex-direction: row; align-items: flex-start; text-align: left; }
 .modal .sheet .rule > span { flex: 1; align-items: flex-start; text-align: left; }

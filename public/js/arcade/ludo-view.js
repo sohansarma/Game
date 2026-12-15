@@ -8,7 +8,7 @@ import { pixelRatio } from '../perf.js';
 //                  move(t) -> {ok, events, end?}, labelOf?(seat), isLocal?(seat) }
 import { COLORS, START, SAFE, HOME, abs } from './ludo.js';
 import { sfx, haptic } from '../audio.js';
-import { load } from '../storage.js';
+import { load, update } from '../storage.js';
 
 const REACTIONS = ['😂', '😎', '😤', '😭', '🎉', '🙏'];
 import { woodTexture, softShadow, drawDie as drawDie3D, throwPose } from './table.js';
@@ -67,6 +67,7 @@ export default class LudoView {
     this.bind();
     this.renderControls();
     this.mountReactionButton();
+    this.mountAutoRoll();
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
   }
@@ -136,6 +137,36 @@ export default class LudoView {
     this.placeReactions();
   }
 
+  /** The "Auto-roll" checkbox, under the bottom row of name tags. */
+  mountAutoRoll() {
+    const wrap = this.canvas.parentElement;
+    if (!wrap) return;
+    wrap.querySelectorAll('.ludo-autoroll').forEach((n) => n.remove());
+    if (!this.game.players.some((pl, seat) => pl && this.isLocal(seat))) return;
+    const box = document.createElement('label');
+    box.className = 'ludo-autoroll';
+    box.innerHTML = `<input type="checkbox" ${load().settings.ludoAutoRoll ? 'checked' : ''}><span>🎲 Auto-roll while no token is out</span>`;
+    wrap.appendChild(box);
+    const cb = box.querySelector('input');
+    cb.onchange = () => {
+      update((d) => { d.settings.ludoAutoRoll = cb.checked; });
+      haptic(8);
+      if (cb.checked) this.maybeAutoRoll();
+      else { clearTimeout(this.autoTimer); this.maybeAutoMove(); }
+    };
+    this.autoRollBox = box;
+    this.placeAutoRoll();
+  }
+
+  placeAutoRoll() {
+    const box = this.autoRollBox;
+    if (!box) return;
+    // under the message banner that flashes below the table row (see draw())
+    const banner = this.oy + this.size + this.frame + 8 + this.slab + this.panelH + 12;
+    box.style.left = `${this.canvas.offsetLeft + this.W / 2}px`;
+    box.style.top = `${this.canvas.offsetTop + Math.min(banner + 48, this.H - 38)}px`;
+  }
+
   /** Pin each 😊 to its seat's tag: on the outer edge (away from the board),
    *  at the end nearest the middle of the table. */
   placeReactions() {
@@ -153,6 +184,7 @@ export default class LudoView {
 
   destroy() {
     for (const r of this.reactBtns || []) r.box.remove();
+    this.autoRollBox?.remove();
     this.destroyed = true;
     clearTimeout(this.autoTimer);
     cancelAnimationFrame(this.raf);
@@ -193,6 +225,7 @@ export default class LudoView {
     this.ox = snap((rect.width - size) / 2);
     this.oy = snap(this.badge + this.panelH + 10 + this.frame + Math.max(0, (rect.height - this.panelH * 2 - 20 - 60 - this.badge * 2 - 10 - (size + this.frame * 2)) / 2));
     this.placeReactions?.();
+    this.placeAutoRoll?.();
   }
 
   /** The 3D look (raised board, cube-shaped resting die) – a per-phone setting, on by default. */
@@ -456,6 +489,9 @@ export default class LudoView {
   loop(now) {
     if (this.destroyed) return;
     if (now >= this.wait) {
+      // anything to play back means the board isn't settled – check before the
+      // queue is drained, or a lone roll event would never trigger auto-move
+      if (this.anim || this.queue.length) this.settled = false;
       if (this.anim) {
         const a = this.anim;
         const stepMs = a.ms;
@@ -486,6 +522,7 @@ export default class LudoView {
         this.hooks.onChange?.(this.sim);
         if (this.sim.over && !this.overSent) { this.overSent = true; setTimeout(() => this.hooks.onOver?.(this.sim), 700); }
         this.maybeAutoMove();
+        this.maybeAutoRoll();
       }
       if (this.anim || this.queue.length) this.settled = false;
     }
@@ -495,13 +532,43 @@ export default class LudoView {
     this.raf = requestAnimationFrame(this.loop);
   }
 
-  // Like real Ludo apps: if there's only one sensible move, make it.
+  // Like real Ludo apps: if there's only one sensible move, make it. That's
+  // when every legal token is on the same square – e.g. only one token is
+  // out and the roll can't bring another one out (anything but a 6).
   maybeAutoMove() {
-    if (!this.sim.canMove()) return;
+    if (!this.sim.canMove() || !this.isLocal(this.game.turn)) return;
     const g = this.game, seat = g.turn;
     const legal = g.legal();
     const distinct = new Set(legal.map((t) => g.tokens[seat][t]));
-    if (distinct.size === 1) this.autoTimer = setTimeout(() => { if (!this.busy() && this.sim.canMove()) this.doMove(legal[0]); }, this.reduced ? 120 : 380);
+    if (distinct.size !== 1) return;
+    clearTimeout(this.autoTimer);
+    const go = () => {
+      if (this.destroyed || !this.sim.canMove() || g !== this.game) return;
+      if (this.busy()) { this.autoTimer = setTimeout(go, 120); return; }
+      this.doMove(legal[0]);
+    };
+    this.autoTimer = setTimeout(go, this.reduced ? 120 : 380);
+  }
+
+  /** Tokens of `seat` still to play: none out on the board, at least one in base. */
+  allInBase(seat) {
+    const ts = this.game.tokens[seat];
+    return ts.some((p) => p < 0) && ts.every((p) => p < 0 || p === HOME);
+  }
+
+  // Optional (checkbox under the board): roll for me while none of my tokens
+  // are out – there's nothing to decide until a 6 brings one out.
+  maybeAutoRoll() {
+    if (!load().settings.ludoAutoRoll) return;
+    const g = this.game, seat = g.turn;
+    if (!this.sim.canRoll() || !this.isLocal(seat) || !this.allInBase(seat)) return;
+    clearTimeout(this.autoTimer);
+    const go = () => {
+      if (this.destroyed || g !== this.game || g.turn !== seat || !this.sim.canRoll() || !load().settings.ludoAutoRoll) return;
+      if (this.busy()) { this.autoTimer = setTimeout(go, 120); return; }
+      this.doRoll();
+    };
+    this.autoTimer = setTimeout(go, this.reduced ? 250 : 650);
   }
 
   renderControls() {
@@ -518,6 +585,7 @@ export default class LudoView {
       ${s.resign ? `<button class="btn sm ghost" data-a="resign" ${s.over ? 'disabled' : ''}>🏳️ ${s.resignLabel || 'Leave table'}</button>` : ''}</div>`;
     const b = this.controls.querySelector('[data-a="resign"]');
     if (b) b.onclick = () => this.hooks.onQuit?.();
+
   }
 
   // ---------------- drawing
@@ -880,7 +948,8 @@ export function hud(sim) {
   ];
 }
 
-export const HOW = `<div class="tip">🎲 <b>Tap the dice</b> (bottom centre) to roll, then <b>tap a glowing token</b> to move it. If there's only one possible move, it moves by itself.</div>
+export const HOW = `<div class="tip">🎲 <b>Tap the dice</b> (bottom centre) to roll, then <b>tap a glowing token</b> to move it. If there's only one possible move (say only one token is out and you didn't roll a 6), it moves by itself.</div>
+<div class="tip">🎲 Tick <b>Auto-roll</b> under the board and the dice roll for you while none of your tokens are out.</div>
 <div class="tip">6️⃣ You need a <b>6</b> to bring a token out. A 6, a capture or getting a token home gives you <b>another roll</b> – but three 6s in a row lose your turn!</div>
 <div class="tip">💥 Land on an opponent to send it back to base – except on ★ safe squares. Reach home with the exact number.</div>
 <div class="tip">🏆 <b>League:</b> pick your colour and face 3 bots. Finish 1st or 2nd to move to a tougher table; 3rd or 4th ends your run.</div>`;
