@@ -767,3 +767,6 @@ body.reduced-motion .ach-banner { transition: none; }
 .install-card .install-x { flex: none; width: 32px; height: 32px; font-size: 14px; opacity: .75; }
 .install-steps { text-align: left; padding-left: 1.3em; line-height: 1.5; }
 .install-steps li { margin: 6px 0; }
+/* iPhone Safari zooms the whole page into any text box under 16px – keep them all at 16px or more */
+input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=color]), select, textarea,
+.auth-input input, .modal .sheet input:not([type=range]):not([type=checkbox]):not([type=radio]) { font-size: max(16px, 1em); }
