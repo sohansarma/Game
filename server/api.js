@@ -253,7 +253,7 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
   }
 
   // anonymous usage counts the app may send (see /privacy.html)
-  const METRIC_EVENTS = new Set(['open', 'ret', 'onboard', 'game', 'share', 'ref', 'tide', 'chest', 'signup', 'ad']);
+  const METRIC_EVENTS = new Set(['open', 'ret', 'onboard', 'game', 'share', 'ref', 'tide', 'chest', 'signup', 'ad', 'install']);
 
   // ---- online matches (chess / ludo): each player only writes their own moves
   const MATCH_CODE = /^[A-HJ-NP-Z2-9]{5}$/;

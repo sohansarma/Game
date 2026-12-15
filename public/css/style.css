@@ -757,3 +757,16 @@ body.reduced-motion .ach-banner { transition: none; }
   #screen-hub .topbar { column-gap: 4px; }
   #screen-hub .topbar .pill { padding: 6px 8px; gap: 4px; }
 }
+/* "Play Tidepop as an app" banner on the hub */
+.install-card { min-height: 0; display: flex; flex-direction: row; justify-content: flex-start; align-items: center; gap: 10px; width: 100%; margin: 0 0 12px; padding: 10px 10px 10px 14px; background: linear-gradient(135deg, rgba(102,187,106,.30), var(--panel)); text-align: left; }
+.install-card .emoji { font-size: 26px; margin: 0; }
+.install-card .grow { min-width: 0; flex: 1; display: block; }
+.install-card b { display: block; }
+.install-card .sub { display: block; }
+.install-card .btn { flex: none; }
+.install-card .install-x { flex: none; width: 32px; height: 32px; font-size: 14px; opacity: .75; }
+.install-steps { text-align: left; padding-left: 1.3em; line-height: 1.5; }
+.install-steps li { margin: 6px 0; }
+/* iPhone Safari zooms the whole page into any text box under 16px – keep them all at 16px or more */
+input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=color]), select, textarea,
+.auth-input input, .modal .sheet input:not([type=range]):not([type=checkbox]):not([type=radio]) { font-size: max(16px, 1em); }
