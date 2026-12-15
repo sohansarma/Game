@@ -22,7 +22,7 @@ import { startCloud, syncNow, cloudAccount, cloudStatus, onCloudChange, signUp, 
 import { configureCozy, cozyActive, cozySleeping, wakeCozy, onSleep, isNightTime, cozySound, VIBES, VIBE } from './cozy.js';
 import * as api from './api.js';
 import { initAds, adsEnabled, noteGameForAds, adBreakPoint, showRewarded, rewardsLeft, rewardShells } from './ads.js';
-import { initInstall, installMode, showInstallBanner, snoozeInstall, promptInstall, onInstallChange } from './install.js';
+import { initInstall, installMode, showInstallBanner, snoozeInstall, sawIosSteps, promptInstall, onInstallChange } from './install.js';
 import * as live from './liveops.js';
 import { DIVISIONS, PROMOTE, DEMOTE } from './league.js';
 import { ACHIEVEMENTS, checkAchievements } from './achievements.js';
@@ -2180,6 +2180,7 @@ async function installApp() {
       </ol>
       <p class="small muted">Using Chrome on iPhone? Tap the Share button next to the address bar, then <b>Add to Home Screen</b>.</p>`, { buttons: [{ label: 'Got it', value: true }] });
     api.track('install', 'ios-help');
+    sawIosSteps();
     return;
   }
   const r = await promptInstall();

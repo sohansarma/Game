@@ -66,8 +66,8 @@ export function showInstallBanner() {
   return !(s.installSnoozeUntil > Date.now());
 }
 
-function snooze() {
-  update((d) => { d.installSnoozeUntil = Date.now() + SNOOZE_DAYS * 86400000; });
+function snooze(days = SNOOZE_DAYS) {
+  update((d) => { d.installSnoozeUntil = Date.now() + days * 86400000; });
   changed();
 }
 
@@ -75,6 +75,12 @@ function snooze() {
 export function snoozeInstall() {
   track('install', 'later');
   snooze();
+}
+
+/** iPhone: Safari can't tell us if Tidepop is already on the Home Screen, so once
+ *  the player has seen the steps we assume they used them and stay quiet longer. */
+export function sawIosSteps() {
+  snooze(30);
 }
 
 /** Opens the browser's install dialog. Resolves 'accepted', 'dismissed' or 'unavailable'. */
