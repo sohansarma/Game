@@ -253,7 +253,9 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
   }
 
   // anonymous usage counts the app may send (see /privacy.html)
-  const METRIC_EVENTS = new Set(['open', 'ret', 'onboard', 'game', 'share', 'ref', 'tide', 'chest', 'signup', 'ad', 'install']);
+  const METRIC_EVENTS = new Set(['open', 'ret', 'onboard', 'game', 'share', 'ref', 'tide', 'chest', 'signup', 'ad', 'install', 'play', 'visit']);
+  // timed events also add seconds (n, at most 4 hours a report) into metrics[day][event + 'Secs']
+  const TIMED_EVENTS = new Set(['play', 'visit']);
 
   // ---- online matches (chess / ludo): each player only writes their own moves
   const MATCH_CODE = /^[A-HJ-NP-Z2-9]{5}$/;
@@ -524,7 +526,10 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
         for (const k of Object.keys(db.metrics)) if (k < dayKey(new Date(now().getTime() - 120 * 86400000))) delete db.metrics[k];
         const d = (db.metrics[day] ||= {});
         const ev = (d[e] ||= {});
-        ev[b] = (ev[b] || 0) + 1;
+        const timed = TIMED_EVENTS.has(e) && Number.isInteger(body.n) && body.n >= 0 && body.n <= 4 * 3600;
+        if (TIMED_EVENTS.has(e) && !timed) throw fail(400, 'bad event');
+        if (!(timed && body.c === 0)) ev[b] = (ev[b] || 0) + 1;
+        if (timed && body.n) { const t = (d[e + 'Secs'] ||= {}); t[b] = (t[b] || 0) + body.n; }
         store.dirty();
         return send(res, 200, { ok: true }, origin);
       }

@@ -240,10 +240,14 @@ export async function leaguePoints(improved) {
 }
 
 /** Anonymous usage count (no ids, no cookies). Server mode only; off if the player opted out. */
-export function track(e, b = '-') {
+/** Anonymous daily tally: event `e` in bucket `b`. Timed events (play, visit) add `n`
+ *  seconds; `c: 0` adds time without counting another round. */
+export function track(e, b = '-', n, c) {
   try {
     if (inArtifact() || load().settings.analytics === false) return;
-    const body = JSON.stringify({ e, b: String(b).toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 16) || '-' });
+    const ev = { e, b: String(b).toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 16) || '-' };
+    if (Number.isFinite(n)) { ev.n = Math.max(0, Math.round(n)); if (c === 0) ev.c = 0; }
+    const body = JSON.stringify(ev);
     if (navigator.sendBeacon) navigator.sendBeacon(BASE + '/event', new Blob([body], { type: 'application/json' }));
     else fetch(BASE + '/event', { method: 'POST', body, headers: { 'content-type': 'application/json' }, keepalive: true }).catch(() => {});
   } catch { /* never let counting break the game */ }
