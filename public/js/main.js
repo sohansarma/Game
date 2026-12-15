@@ -22,6 +22,7 @@ import { startCloud, syncNow, cloudAccount, cloudStatus, onCloudChange, signUp, 
 import { configureCozy, cozyActive, cozySleeping, wakeCozy, onSleep, isNightTime, cozySound, VIBES, VIBE } from './cozy.js';
 import * as api from './api.js';
 import { initAds, adsEnabled, noteGameForAds, adBreakPoint, showRewarded, rewardsLeft, rewardShells } from './ads.js';
+import { initInstall, installMode, showInstallBanner, snoozeInstall, promptInstall, onInstallChange } from './install.js';
 import * as live from './liveops.js';
 import { DIVISIONS, PROMOTE, DEMOTE } from './league.js';
 import { ACHIEVEMENTS, checkAchievements } from './achievements.js';
@@ -73,6 +74,7 @@ addEventListener('resize', fitScreen);
 addEventListener('orientationchange', () => setTimeout(fitScreen, 300));
 
 async function boot() {
+  initInstall();
   const s = load();
   applySettings();
   window.addEventListener('pointerdown', unlockAudio, { once: false, passive: true });
@@ -2156,6 +2158,52 @@ async function watchRewardAd() {
   if (currentScreen() === 'hub') showHub();
 }
 
+// ---- "add to home screen" banner (js/install.js)
+function installBannerHtml() {
+  if (!showInstallBanner()) return '';
+  const ios = installMode() === 'ios';
+  return `<div class="card install-card" role="region" aria-label="Install Tidepop">
+    <span class="emoji" aria-hidden="true">📲</span>
+    <span class="grow"><b>Play Tidepop as an app</b><span class="sub">${ios ? 'Add it to your Home Screen – full screen, one tap away' : 'Install it – full screen, works offline, one tap away'}</span></span>
+    <button class="btn sm green" id="u-install">${ios ? 'How?' : 'Install'}</button>
+    <button class="icon-btn install-x" id="u-install-x" aria-label="Not now">✕</button>
+  </div>`;
+}
+
+async function installApp() {
+  if (installMode() === 'ios') {
+    await modal(`<h2>📲 Add Tidepop to your Home Screen</h2>
+      <ol class="install-steps">
+        <li>Tap the <b>Share</b> button <span aria-hidden="true">(the square with an arrow ⬆️)</span> in Safari's toolbar.</li>
+        <li>Scroll down and tap <b>Add to Home Screen</b> ➕</li>
+        <li>Tap <b>Add</b>. Tidepop now opens full screen from its own icon.</li>
+      </ol>
+      <p class="small muted">Using Chrome on iPhone? Tap the Share button next to the address bar, then <b>Add to Home Screen</b>.</p>`, { buttons: [{ label: 'Got it', value: true }] });
+    api.track('install', 'ios-help');
+    return;
+  }
+  const r = await promptInstall();
+  if (r === 'accepted') toast('🎉 Tidepop is installed – find it on your home screen');
+}
+
+function wireInstallBanner(el) {
+  const slot = $('#u-install-slot', el);
+  if (!slot) return;
+  const wire = () => {
+    const b = $('#u-install', slot);
+    if (b) b.onclick = () => { sfx.tap(); installApp(); };
+    const x = $('#u-install-x', slot);
+    if (x) x.onclick = () => { sfx.tap(); snoozeInstall(); };
+  };
+  wire();
+  // the browser's install offer can arrive after the hub is drawn (or go away once used)
+  const off = onInstallChange(() => {
+    if (!slot.isConnected) return off();
+    slot.innerHTML = installBannerHtml();
+    wire();
+  });
+}
+
 function showHub() {
   leaveGame();
   setBackground(['#4fc3f7', '#283593']);
@@ -2179,6 +2227,7 @@ function showHub() {
     </div>
     <div class="scroll">
       <div class="hub-head"><div class="logo small-logo">Tide<span>pop</span></div><div class="hub-timer" aria-live="off">New challenges in <b id="u-timer">${hms(msToReset())}</b></div></div>
+      <div id="u-install-slot">${installBannerHtml()}</div>
       ${tideCardHtml()}
       <h3 class="hub-h">🎮 Games</h3>
       <div class="game-grid">${featuredGames(games, hot).map((g) => {
@@ -2213,6 +2262,7 @@ function showHub() {
   on('#u-settings', showSettings);
   on('#u-account', () => accountMenu());
   on('#u-ad-reward', () => watchRewardAd());
+  wireInstallBanner(el);
   // a game just ended and we're back home: a natural break for an ad
   adBreakPoint('home');
   on('#u-cozy', showVibePicker);

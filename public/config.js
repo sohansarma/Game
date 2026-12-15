@@ -14,3 +14,7 @@ window.TIDEPOP_ADS = window.TIDEPOP_ADS ?? {
   client: 'ca-pub-7040787543196311',
   test: true,
 };
+
+// Keep Chrome's "install this app" offer for the home-screen banner (js/install.js);
+// it can arrive before the game's scripts have loaded.
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__tpInstallPrompt = e; });

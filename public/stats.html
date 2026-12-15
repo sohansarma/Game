@@ -247,6 +247,7 @@ function render() {
     tile('App opens', sum(cur, 'open'), sum(prev, 'open')),
     tile('New players', sum(cur, 'onboard'), sum(prev, 'onboard')),
     tile('Accounts created', sum(cur, 'signup'), sum(prev, 'signup')),
+    tile('App installs', sum(cur, 'install', 'done'), sum(prev, 'install', 'done')),
     tile('Ads watched', sum(cur, 'ad', 'inter') + sum(cur, 'ad', 'reward'), sum(prev, 'ad', 'inter') + sum(prev, 'ad', 'reward')),
     `<div class="tile"><div class="lbl">Most played game</div><div class="val" style="font-size:1.25rem;padding-top:6px">${top ? esc(gameName(top[0])) : '—'}</div><span class="delta muted">${top ? `${fmt(top[1])} games · ${Math.round((top[1] / Math.max(1, sum(cur, 'game'))) * 100)}% of all` : 'no games yet'}</span></div>`,
   ].join('');
@@ -418,7 +419,7 @@ function renderOpens(list) {
 function renderOther(list) {
   const LABEL = {
     share: 'Shares', ref: 'Visits from a shared link', ret: 'Players coming back', tide: 'Tide of the Day solved',
-    chest: 'Daily chests opened', signup: 'Accounts created', onboard: 'New players (how they arrived)', ad: 'Ads',
+    chest: 'Daily chests opened', signup: 'Accounts created', install: 'Home-screen installs', onboard: 'New players (how they arrived)', ad: 'Ads',
   };
   // the game's short codes, in words
   const BUCKET = {
