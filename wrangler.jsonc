@@ -19,11 +19,9 @@
     "bindings": [{ "name": "DB", "class_name": "TidepopStore" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TidepopStore"] }],
-  "routes": [
-    { "pattern": "tidepop.in", "custom_domain": true },
-    { "pattern": "www.tidepop.in", "custom_domain": true }
-  ],
-  // also reachable at tidepop.<your-subdomain>.workers.dev (handy before the domain is ready)
+  // Live at tidepop.<your-subdomain>.workers.dev. tidepop.in and www.tidepop.in
+  // are attached in the dashboard (Worker → Settings → Domains & Routes →
+  // Add → Custom domain) once the domain is active on Cloudflare; deploys keep them.
   "workers_dev": true,
   "observability": { "enabled": true }
 }

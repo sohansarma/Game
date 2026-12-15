@@ -41,11 +41,16 @@ transaction.
    → New repository secret: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 6. **Deploy:** Actions → "Deploy to Cloudflare" → Run workflow (after that,
    every merge to `main` deploys by itself). The first deploy creates the
-   Worker, the database and the `tidepop.in` + `www.tidepop.in` addresses.
-7. **Admin key:** Workers & Pages → `tidepop` → Settings → Variables and
+   Worker and the database, live at `https://tidepop.<your-subdomain>.workers.dev`
+   (the exact address is in the deploy log and on the Worker's page).
+7. **Attach the domain** (once `tidepop.in` shows **Active** in Cloudflare):
+   Workers & Pages → `tidepop` → Settings → Domains & Routes → Add →
+   Custom domain → `tidepop.in`, then again for `www.tidepop.in`. Cloudflare
+   creates the DNS records and certificates; the Worker sends www to the bare domain.
+8. **Admin key:** Workers & Pages → `tidepop` → Settings → Variables and
    Secrets → Add → type **Secret**, name `ADMIN_KEY`, a long random value
    (a password manager can make one). Deploys keep it.
-8. **Visitor analytics (free):** Analytics & Logs → Web Analytics → Add a site
+9. **Visitor analytics (free):** Analytics & Logs → Web Analytics → Add a site
    → `tidepop.in` → automatic setup. That gives page views, unique visitors,
    countries, devices and referrers, without cookies.
 
