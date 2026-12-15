@@ -114,16 +114,41 @@ function drawCreature(ctx, kind, s) {
   ctx.fill();
   ctx.restore();
 
+  // a dark outline first (thick, so it reads like a glossy toy at small sizes)
   shapePath(ctx, kind, s);
-  const g = ctx.createRadialGradient(s * 0.38, s * 0.32, s * 0.05, s / 2, s / 2, s * 0.55);
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(2, s * 0.06);
+  ctx.strokeStyle = p.dark;
+  ctx.stroke();
+  shapePath(ctx, kind, s);
+  const g = ctx.createRadialGradient(s * 0.38, s * 0.3, s * 0.04, s / 2, s * 0.55, s * 0.56);
   g.addColorStop(0, p.light);
-  g.addColorStop(0.55, p.base);
+  g.addColorStop(0.5, p.base);
   g.addColorStop(1, p.dark);
   ctx.fillStyle = g;
   ctx.fill();
-  ctx.lineWidth = Math.max(1.5, s * 0.035);
-  ctx.strokeStyle = p.dark;
+  // inside the body: a darker belly and a bright rim of light along the top edge
+  ctx.save();
+  shapePath(ctx, kind, s);
+  ctx.clip();
+  const belly = ctx.createLinearGradient(0, s * 0.45, 0, s * 0.95);
+  belly.addColorStop(0, 'rgba(0,0,0,0)');
+  belly.addColorStop(1, 'rgba(0,0,0,0.22)');
+  ctx.fillStyle = belly;
+  ctx.fillRect(0, 0, s, s);
+  ctx.restore();
+  ctx.save();
+  shapePath(ctx, kind, s);
+  ctx.clip();
+  ctx.lineWidth = Math.max(1.5, s * 0.045);
+  ctx.translate(0, s * 0.03); // the rim sits just inside the top edge
+  shapePath(ctx, kind, s);
+  const rimGrad = ctx.createLinearGradient(0, 0, 0, s * 0.6);
+  rimGrad.addColorStop(0, 'rgba(255,255,255,0.6)');
+  rimGrad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.strokeStyle = rimGrad;
   ctx.stroke();
+  ctx.restore();
 
   // pattern details per creature
   ctx.save();
@@ -148,23 +173,46 @@ function drawCreature(ctx, kind, s) {
   }
   ctx.restore();
 
-  // glossy highlight
+  // glossy highlight: a soft shine and a crisp little glint
+  ctx.save();
+  shapePath(ctx, kind, s);
+  ctx.clip();
+  const shine = ctx.createRadialGradient(s * 0.36, s * 0.27, 0, s * 0.36, s * 0.27, s * 0.2);
+  shine.addColorStop(0, 'rgba(255,255,255,0.7)');
+  shine.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = shine;
   ctx.beginPath();
-  ctx.ellipse(s * 0.38, s * 0.3, s * 0.12, s * 0.07, -0.6, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.ellipse(s * 0.36, s * 0.28, s * 0.2, s * 0.13, -0.6, 0, Math.PI * 2);
   ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(s * 0.35, s * 0.27, s * 0.055, s * 0.032, -0.6, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.fill();
+  ctx.restore();
 
   // cute face
   const ey = kind === 4 ? s * 0.44 : s * 0.48;
   const ex = s * 0.11;
+  // rosy cheeks
+  for (const dx of [-ex * 1.75, ex * 1.75]) {
+    ctx.beginPath();
+    ctx.ellipse(s / 2 + dx, ey + s * 0.07, s * 0.045, s * 0.028, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,120,150,0.45)';
+    ctx.fill();
+  }
   for (const dx of [-ex, ex]) {
     ctx.beginPath();
-    ctx.arc(s / 2 + dx, ey, s * 0.06, 0, Math.PI * 2);
+    ctx.arc(s / 2 + dx, ey, s * 0.07, 0, Math.PI * 2);
     ctx.fillStyle = '#fff';
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(s / 2 + dx + s * 0.01, ey + s * 0.01, s * 0.032, 0, Math.PI * 2);
+    ctx.arc(s / 2 + dx + s * 0.008, ey + s * 0.01, s * 0.042, 0, Math.PI * 2);
     ctx.fillStyle = '#1b1b2f';
+    ctx.fill();
+    // a sparkle in each eye
+    ctx.beginPath();
+    ctx.arc(s / 2 + dx - s * 0.008, ey - s * 0.01, s * 0.015, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff';
     ctx.fill();
   }
   ctx.beginPath();
