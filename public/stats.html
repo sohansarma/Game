@@ -103,6 +103,7 @@ td.n, th.n { text-align: right; }
 .two { display: grid; grid-template-columns: 1fr; gap: 16px; }
 @media (min-width: 860px) { .two { grid-template-columns: 1fr 1fr; } }
 .note { font-size: .82rem; color: var(--text-secondary); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -148,6 +149,11 @@ td.n, th.n { text-align: right; }
       <div class="plot" id="rank-plot"></div>
       <button class="toggle" data-table="rank">Show as table</button>
       <div class="tablewrap" id="rank-table" hidden></div>
+    </section>
+
+    <section class="card">
+      <div class="chart-head"><div><h2>Time spent per game</h2><div class="muted small" id="time-sub"></div></div></div>
+      <div class="tablewrap" id="time-table" style="max-height:none"></div>
     </section>
 
     <div class="two">
@@ -217,6 +223,19 @@ function daysBack(n, offset = 0) {
 }
 const count = (day, e, b) => { const ev = metrics[day]?.[e]; if (!ev) return 0; return b === undefined ? Object.values(ev).reduce((a, x) => a + x, 0) : ev[b] || 0; };
 const sum = (list, e, b) => list.reduce((a, d) => a + count(d, e, b), 0);
+// seconds → "2h 15m" / "14m 05s" / "45s"
+function dur(secs) {
+  secs = Math.round(secs || 0);
+  if (secs < 60) return `${secs}s`;
+  const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
+  return h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m ${String(s).padStart(2, '0')}s`;
+}
+const secsOf = (list, e, b) => sum(list, e + 'Secs', b);
+function timeTotals(list) {
+  const t = {};
+  for (const d of list) for (const [id, n] of Object.entries(metrics[d]?.playSecs || {})) t[id] = (t[id] || 0) + n;
+  return Object.entries(t).sort((a, b) => b[1] - a[1]);
+}
 function gameTotals(list) {
   const t = {};
   for (const d of list) for (const [id, n] of Object.entries(metrics[d]?.game || {})) t[id] = (t[id] || 0) + n;
@@ -240,11 +259,20 @@ function render() {
     const delta = d === null ? '<span class="delta muted">no earlier data</span>' : `<span class="delta ${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${Math.abs(d)}% vs previous ${days} days</span>`;
     return `<div class="tile"><div class="lbl">${label}</div><div class="val">${fmt(now)}</div>${delta}</div>`;
   };
+  // same, for a time: shown as "3h 20m", compared by the underlying number
+  const timeTile = (label, nowSecs, beforeSecs, text = dur(nowSecs)) => {
+    const d = beforeSecs ? Math.round(((nowSecs - beforeSecs) / beforeSecs) * 100) : null;
+    const delta = d === null ? '<span class="delta muted">no earlier data</span>' : `<span class="delta ${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${Math.abs(d)}% vs previous ${days} days</span>`;
+    return `<div class="tile"><div class="lbl">${label}</div><div class="val">${text}</div>${delta}</div>`;
+  };
+  const avgVisit = (list) => secsOf(list, 'visit') / Math.max(1, sum(list, 'visit'));
   const totals = gameTotals(cur);
   const top = totals[0];
   $('#tiles').innerHTML = [
     tile('Games finished', sum(cur, 'game'), sum(prev, 'game')),
     tile('App opens', sum(cur, 'open'), sum(prev, 'open')),
+    timeTile('Time played', secsOf(cur, 'play'), secsOf(prev, 'play')),
+    timeTile('Average visit', sum(cur, 'visit') ? avgVisit(cur) : 0, sum(prev, 'visit') ? avgVisit(prev) : 0, sum(cur, 'visit') ? dur(avgVisit(cur)) : '—'),
     tile('New players', sum(cur, 'onboard'), sum(prev, 'onboard')),
     tile('Accounts created', sum(cur, 'signup'), sum(prev, 'signup')),
     tile('App installs', sum(cur, 'install', 'done'), sum(prev, 'install', 'done')),
@@ -254,6 +282,7 @@ function render() {
 
   renderTotals();
   renderRank(totals, cur);
+  renderTime(cur);
   renderDaily(cur);
   renderOpens(cur);
   renderOther(cur);
@@ -414,6 +443,19 @@ function renderOpens(list) {
     { name: 'First day', color: 'var(--series-2)', values: list.map(fresh) },
   ], 'App opens per day');
   $('#opens-table').innerHTML = dayTable(list, [{ name: 'Returning', get: ret }, { name: 'First day', get: fresh }]);
+}
+
+/** Where the time goes: total time, rounds and average round length per game. */
+function renderTime(list) {
+  const t = timeTotals(list);
+  const total = t.reduce((a, [, n]) => a + n, 0);
+  $('#time-sub').textContent = total ? `${dur(total)} played in the last ${days} days · time counts only while the game is on screen` : 'Time counts only while the game is on screen';
+  if (!t.length) { $('#time-table').innerHTML = '<div class="empty">No play time recorded in this range yet.</div>'; return; }
+  const max = t[0][1];
+  $('#time-table').innerHTML = `<table><thead><tr><th>Game</th><th class="n">Time played</th><th style="width:30%"><span class="sr-only">Share</span></th><th class="n">Rounds</th><th class="n">Average round</th></tr></thead><tbody>${t.map(([id, n]) => {
+    const rounds = sum(list, 'play', id);
+    return `<tr><td>${esc(gameName(id))}</td><td class="n">${dur(n)}</td><td><div style="height:10px;border-radius:0 4px 4px 0;background:var(--bar);width:${Math.max(2, (n / max) * 100)}%" title="${Math.round((n / total) * 100)}% of all play time"></div></td><td class="n">${fmt(rounds)}</td><td class="n">${rounds ? dur(n / rounds) : '—'}</td></tr>`;
+  }).join('')}</tbody></table>`;
 }
 
 function renderOther(list) {

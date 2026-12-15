@@ -23,6 +23,7 @@ import { configureCozy, cozyActive, cozySleeping, wakeCozy, onSleep, isNightTime
 import * as api from './api.js';
 import { initAds, adsEnabled, noteGameForAds, adBreakPoint, showRewarded, rewardsLeft, rewardShells } from './ads.js';
 import { initInstall, installMode, showInstallBanner, snoozeInstall, sawIosSteps, promptInstall, onInstallChange } from './install.js';
+import { initPlaytime, startPlay } from './playtime.js';
 import * as live from './liveops.js';
 import { DIVISIONS, PROMOTE, DEMOTE } from './league.js';
 import { ACHIEVEMENTS, checkAchievements } from './achievements.js';
@@ -75,6 +76,7 @@ addEventListener('orientationchange', () => setTimeout(fitScreen, 300));
 
 async function boot() {
   initInstall();
+  initPlaytime();
   const s = load();
   applySettings();
   window.addEventListener('pointerdown', unlockAudio, { once: false, passive: true });
@@ -380,6 +382,7 @@ async function playChessPuzzle({ daily }) {
     if (r === 'next') playChessPuzzle({ daily: false });
     else arcadeMenu('chess');
   };
+  startPlay('chess');
   view = new mod.default({
     canvas: $('#ar-canvas', el), controls: $('#ar-controls', el), sim, reducedMotion: load().settings.reducedMotion,
     hooks: {
@@ -496,6 +499,7 @@ async function playCubeFree(n, { daily = false } = {}) {
     if (solveSecs(entry) !== Infinity && solveSecs(entry) <= Math.min(...times().map(solveSecs))) sfx.win();
     show();
   };
+  startPlay('cube');
   view = new mod.default({
     canvas: $('#ar-canvas', el), controls: $('#ar-controls', el), sim, reducedMotion: load().settings.reducedMotion,
     hooks: {
@@ -633,6 +637,7 @@ async function playTide(opts = {}) {
     const box = $('#ar-hud', el);
     if (box) box.innerHTML = mod.hud(sim).map((h) => `<div class="hstat ${h.big ? 'big' : ''}"><span class="lbl">${esc(String(h.label))}</span><b>${h.value}</b></div>`).join('');
   };
+  startPlay('tide');
   view = new mod.default({
     canvas: $('#ar-canvas', el), controls: $('#ar-controls', el), sim, reducedMotion: load().settings.reducedMotion,
     hooks: { onChange: () => { refresh(); saveLive(); }, onOver: () => endTide(run) },
@@ -1558,6 +1563,7 @@ function playMatch(run) {
     }
   };
 
+  startPlay('tidepop');
   view = new MatchView($('#g-canvas', el), game, {
     reducedMotion: s.settings.reducedMotion,
     onUpdate: (score) => {
@@ -2827,6 +2833,7 @@ async function playBluffTable(sim, conf) {
     <div id="ar-controls" class="arcade-controls"></div>
     <div class="mode-label">👥 Pass & play · ${sim.players.map((p) => esc(p.name)).join(' · ')}</div>`);
   applyTable(el, 'bluff');
+  startPlay('bluff');
   view = new mod.default({
     canvas: $('#ar-canvas', el),
     controls: $('#ar-controls', el),
@@ -3058,6 +3065,7 @@ async function playBluffOnline(code, key, s0) {
     <div id="ar-controls" class="arcade-controls"></div>
     <div class="mode-label">🌐 Table ${code} · ${sim.players.map((p) => esc(p.name)).join(' · ')}</div>`);
   applyTable(el, 'bluff');
+  startPlay('bluff');
   view = new mod.default({
     canvas: $('#ar-canvas', el),
     controls: $('#ar-controls', el),
@@ -3349,6 +3357,7 @@ async function playVersus(id, sim, online, extra = {}) {
     pushed = mine.length;
     api.matches.push(online.code, mine).catch(() => toast('Move not sent yet – check your connection'));
   };
+  startPlay(id);
   view = new mod.default({
     canvas: $('#ar-canvas', el),
     controls: $('#ar-controls', el),
@@ -3616,6 +3625,7 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
     const box = $('#ar-hud', el);
     if (box) box.innerHTML = mod.hud(sim).map((h) => `<div class="hstat ${h.warn ? 'warn' : ''} ${h.big ? 'big' : ''}"><span class="lbl">${esc(h.label)}</span><b>${h.value}</b></div>`).join('');
   };
+  startPlay(id);
   view = new mod.default({
     canvas: $('#ar-canvas', el),
     controls: $('#ar-controls', el),
@@ -3813,6 +3823,7 @@ function playBlocks(opts) {
     $('#b-undo .cnt', el).textContent = game.undosLeft;
     $('#b-undo', el).disabled = !(game.undosLeft > 0 && game.prev);
   }
+  startPlay('reef');
   view = new BlocksView($('#b-canvas', el), game, {
     reducedMotion: s.settings.reducedMotion,
     onPlaced: async (res) => {

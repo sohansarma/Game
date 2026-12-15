@@ -257,6 +257,24 @@ test('anonymous usage counts: only known events, tallied per day, team-only read
   assert.ok(!JSON.stringify(m).includes('playerId'), 'no ids stored');
 });
 
+test('anonymous play time: seconds per game and per visit, a round counted once', async () => {
+  assert.equal((await post('/api/event', { e: 'play', b: 'ludo', n: 90, c: 1 })).status, 200);
+  assert.equal((await post('/api/event', { e: 'play', b: 'ludo', n: 30, c: 0 })).status, 200, 'more time, same round');
+  assert.equal((await post('/api/event', { e: 'play', b: 'ludo', n: 60, c: 1 })).status, 200);
+  assert.equal((await post('/api/event', { e: 'visit', b: '-', n: 300, c: 1 })).status, 200);
+  assert.equal((await post('/api/event', { e: 'play', b: 'ludo' })).status, 400, 'time is required');
+  assert.equal((await post('/api/event', { e: 'play', b: 'ludo', n: 99999 })).status, 400, 'capped at 4 hours');
+  assert.equal((await post('/api/event', { e: 'play', b: 'ludo', n: -5 })).status, 400);
+  assert.equal((await post('/api/event', { e: 'play', b: 'ludo', n: 1.5 })).status, 400);
+  process.env.ADMIN_KEY = 'team-key';
+  const d = (await get('/api/metrics?key=team-key')).body.metrics[dayKey()];
+  delete process.env.ADMIN_KEY;
+  assert.equal(d.play.ludo, 2, 'two rounds');
+  assert.equal(d.playSecs.ludo, 180);
+  assert.equal(d.visit['-'], 1);
+  assert.equal(d.visitSecs['-'], 300);
+});
+
 test('weekly leagues: verified runs earn points, groups of 30 per division, last week settles once', async () => {
   const L = await import('../public/js/league.js');
   const players = [];
