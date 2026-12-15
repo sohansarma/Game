@@ -10,6 +10,8 @@ import { say, cheer, praiseFor } from './voice.js';
 const ease = {
   outCubic: (t) => 1 - Math.pow(1 - t, 3),
   inQuad: (t) => t * t,
+  outQuad: (t) => 1 - (1 - t) * (1 - t),
+  inBack: (t) => { const c = 1.70158; return (c + 1) * t * t * t - c * t * t; },
   outBack: (t) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); },
 };
 
@@ -66,10 +68,13 @@ export class MatchView {
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
     const W = rect.width, H = rect.height;
-    this.cell = Math.floor(Math.min(W / this.game.cols, H / this.game.rows));
+    // leave room for the tray's rim around the board
+    const pad = 10;
+    this.cell = Math.floor(Math.min((W - pad * 2) / this.game.cols, (H - pad * 2) / this.game.rows));
     this.ox = Math.floor((W - this.cell * this.game.cols) / 2);
     this.oy = Math.floor((H - this.cell * this.game.rows) / 2);
-    this.spriteSize = Math.round(this.cell * 0.9 * dpr);
+    this.spriteSize = Math.round(this.cell * 0.94 * dpr);
+    this.tray = null; // redrawn at the new size
   }
 
   cellAt(clientX, clientY) {
@@ -85,6 +90,7 @@ export class MatchView {
     this.sprites.set(g.id, {
       id: g.id, color: g.color, special: g.special,
       x: g.c, y: fromR, scale: 1, alpha: 1, flash: 0, anim: null,
+      land: 0, phase: (g.id * 0.618) % 1, // when it last landed (for the squash), and its own breathing rhythm
     });
   }
 
@@ -310,8 +316,15 @@ export class MatchView {
       if (goalColors.has(g.color) && !this.reduced && (this.flyers ||= []).length < 24) this.flyers.push({ x: g.c + 0.5, y: g.r + 0.5, color: g.color, t0: performance.now() + Math.random() * 120 });
       const sp = this.sprites.get(g.id);
       if (!sp) continue;
-      anims.push(this.tween(sp, { scale: 1.25, alpha: 0 }, 220).then(() => this.sprites.delete(g.id)));
-      this.burst(g.c + 0.5, g.r + 0.5, g.color >= 0 ? PALETTE[g.color].base : '#ffffff', 6);
+      // swell up, then pop with a flash, a little ring and star sparkles
+      sp.flash = 0.8;
+      anims.push(this.tween(sp, { scale: 1.28 }, 90, ease.outQuad)
+        .then(() => this.tween(sp, { scale: 0.1, alpha: 0 }, 140, ease.inBack))
+        .then(() => this.sprites.delete(g.id)));
+      const col = g.color >= 0 ? PALETTE[g.color].base : '#ffffff';
+      this.burst(g.c + 0.5, g.r + 0.5, col, 6);
+      this.sparkle(g.c + 0.5, g.r + 0.5, 3);
+      if (!this.reduced) this.effects.push({ kind: 'pop', r: g.r, c: g.c, t0: performance.now() + 60, dur: 320, color: g.color >= 0 ? PALETTE[g.color].light : '#ffffff' });
     }
     for (const g of upgraded) {
       const sp = this.sprites.get(g.id);
@@ -368,12 +381,12 @@ export class MatchView {
     const dur = Math.min(420, 120 + maxDist * 45);
     for (const m of step.moves) {
       const sp = this.sprites.get(m.id);
-      if (sp) anims.push(this.tween(sp, { y: m.toR, x: m.c }, dur * (0.6 + 0.4 * ((m.toR - m.fromR) / maxDist)), ease.inQuad));
+      if (sp) anims.push(this.tween(sp, { y: m.toR, x: m.c }, dur * (0.6 + 0.4 * ((m.toR - m.fromR) / maxDist)), ease.inQuad).then(() => { sp.land = performance.now(); }));
     }
     for (const s of step.spawns) {
       this.addSprite(s, s.fromR);
       const sp = this.sprites.get(s.id);
-      anims.push(this.tween(sp, { y: s.r }, dur, ease.inQuad));
+      anims.push(this.tween(sp, { y: s.r }, dur, ease.inQuad).then(() => { sp.land = performance.now(); }));
     }
     await Promise.all(anims);
   }
@@ -401,6 +414,15 @@ export class MatchView {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, v = 1.5 + Math.random() * 3;
       this.particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 2, life: 1, color, size: 0.06 + Math.random() * 0.08 });
+    }
+  }
+
+  /** Little four-pointed star glints that twinkle out from a spot. */
+  sparkle(x, y, n) {
+    if (this.reduced) n = 1;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, v = 0.8 + Math.random() * 1.6;
+      this.particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 1.2, life: 1, color: i % 2 ? '#fff7c0' : '#ffffff', size: 0.1 + Math.random() * 0.08, star: true, rot: Math.random() * 3 });
     }
   }
 
@@ -585,7 +607,8 @@ export class MatchView {
     }
     const dt = 1 / 60;
     for (const p of this.particles) {
-      p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 9 * dt; p.life -= dt * 1.6;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.vy += (p.star ? 2 : 9) * dt; p.life -= dt * (p.star ? 1.4 : 1.6);
+      if (p.star) p.rot += dt * 4;
     }
     this.particles = this.particles.filter((p) => p.life > 0);
     for (const q of this.confetti) { q.x += q.vx * dt; q.y += q.vy * dt; q.rot += q.vr * dt; q.vx *= 0.99; if (q.y > this.game.rows + 1) q.life = 0; }
@@ -604,14 +627,13 @@ export class MatchView {
     const sy = this.shake ? (Math.random() - 0.5) * 8 * this.shake : 0;
     ctx.translate(this.ox + sx, this.oy + sy);
 
-    // board tiles
+    // the board: a sea-glass tray (drawn once per size, then reused)
+    if (!this.tray) this.tray = drawTray(g, C, dpr);
+    ctx.drawImage(this.tray.canvas, -this.tray.pad, -this.tray.pad, this.tray.w, this.tray.h);
     for (let r = 0; r < g.rows; r++)
       for (let c = 0; c < g.cols; c++) {
         if (g.hole[r][c]) continue;
         const x = c * C, y = r * C;
-        ctx.fillStyle = (r + c) % 2 ? 'rgba(10,40,90,0.42)' : 'rgba(10,40,90,0.30)';
-        roundRect(ctx, x + 1, y + 1, C - 2, C - 2, C * 0.16);
-        ctx.fill();
         const j = this.viewJelly[r][c];
         if (j > 0) {
           ctx.fillStyle = j > 1 ? 'rgba(60,230,120,0.85)' : 'rgba(90,240,150,0.6)';
@@ -637,7 +659,15 @@ export class MatchView {
       roundRect(ctx, cell[1] * C + 2, cell[0] * C + 2, C - 4, C - 4, C * 0.18);
       ctx.stroke();
     };
-    if (this.selected) hl(this.selected, '#fff', 3);
+    if (this.selected) {
+      // a soft glowing pulse around the creature you picked
+      const pulse = this.reduced ? 0.5 : 0.5 + 0.5 * Math.sin(now / 140);
+      ctx.save();
+      ctx.shadowColor = 'rgba(255,240,160,0.95)';
+      ctx.shadowBlur = 8 + pulse * 10;
+      hl(this.selected, `rgba(255,250,215,${0.75 + pulse * 0.25})`, 3 + pulse * 1.5);
+      ctx.restore();
+    }
     if (this.cursor) hl(this.cursor, '#FFD45E', 2);
 
     // gems
@@ -665,8 +695,17 @@ export class MatchView {
         yoff = -Math.abs(Math.sin(t * 4)) * C * 0.06;
       }
       if (sp.special === SPECIAL.RAINBOW && !this.reduced) scale *= 1 + 0.04 * Math.sin(now / 200);
+      // idle creatures breathe gently, each in its own rhythm
+      if (!this.reduced && !sp.anim && !onTop) scale *= 1 + 0.018 * Math.sin(now / 520 + sp.phase * 6.283);
+      // landing: a quick squash and bounce back
+      let sqx = 1, sqy = 1;
+      if (!this.reduced && sp.land && now - sp.land < 260) {
+        const k = (now - sp.land) / 260, amt = Math.sin(k * Math.PI) * (1 - k) * 0.22;
+        sqx = 1 + amt; sqy = 1 - amt;
+        yoff += C * 0.94 * scale * (1 - sqy) / 2; // squash towards the floor of the cell
+      } else if (sp.land) sp.land = 0;
       const img = sprite(sp.color, sp.special, S);
-      const size = C * 0.9 * scale;
+      const size = C * 0.94 * scale;
       const cx = sp.x * C + C / 2 + gx, cy = sp.y * C + C / 2 + yoff + gy;
       if (onTop) { // a soft shadow under the lifted shell
         ctx.globalAlpha = 0.28 * sp.alpha;
@@ -674,7 +713,8 @@ export class MatchView {
         ctx.beginPath(); ctx.ellipse(cx + C * 0.04, cy + size * 0.42, size * 0.38, size * 0.12, 0, 0, Math.PI * 2); ctx.fill();
       }
       ctx.globalAlpha = sp.alpha;
-      ctx.drawImage(img, cx - size / 2, cy - size / 2, size, size);
+      const w = size * sqx, h = size * sqy;
+      ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
       if (sp.flash > 0) {
         ctx.globalAlpha = sp.flash * 0.7;
         ctx.fillStyle = '#fff';
@@ -751,6 +791,12 @@ export class MatchView {
           ctx.quadraticCurveTo(x0 + s2 * spread, y0, x0 + s2 * spread * 0.4, y0 + C * 0.38);
           ctx.stroke();
         }
+      } else if (e.kind === 'pop') {
+        // a bright ring that blooms where a creature popped
+        const rad = C * (0.25 + t * 0.45);
+        ctx.strokeStyle = e.color;
+        ctx.lineWidth = C * 0.09 * (1 - t) + 0.5;
+        ctx.beginPath(); ctx.arc(e.c * C + C / 2, e.r * C + C / 2, rad, 0, Math.PI * 2); ctx.stroke();
       } else if (e.kind === 'make') {
         const rad = C * (0.3 + t * 0.9);
         ctx.strokeStyle = e.color;
@@ -797,7 +843,8 @@ export class MatchView {
       ctx.globalAlpha = Math.max(0, p.life);
       ctx.fillStyle = p.color;
       ctx.beginPath();
-      ctx.arc(p.x * C, p.y * C, p.size * C, 0, Math.PI * 2);
+      if (p.star) starPath(ctx, p.x * C, p.y * C, p.size * C * (0.6 + 0.4 * Math.sin(p.life * 9)), p.rot);
+      else ctx.arc(p.x * C, p.y * C, p.size * C, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
@@ -818,7 +865,7 @@ export class MatchView {
       const dur = p.dur || 900;
       const t = (now - p.t0) / dur;
       const big = p.big || 0;
-      const size = big ? C * 0.9 * big * (t < 0.15 ? ease.outBack(t / 0.15) : 1) : C * 0.38;
+      const size = big ? C * 0.9 * big * (t < 0.15 ? ease.outBack(t / 0.15) : 1) : C * 0.44 * (t < 0.12 ? 0.6 + 0.4 * ease.outBack(t / 0.12) : 1);
       ctx.font = `800 ${Math.max(10, size)}px ui-rounded, "Nunito", system-ui, sans-serif`;
       ctx.globalAlpha = t > 0.7 ? (1 - t) / 0.3 : 1;
       const y = (p.y - (big ? 0 : t * 0.8)) * C;
@@ -941,4 +988,79 @@ export function roundRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
+}
+
+/** A four-pointed sparkle. */
+function starPath(ctx, x, y, r, rot) {
+  for (let i = 0; i < 8; i++) {
+    const a = rot + (i * Math.PI) / 4, rr = i % 2 ? r * 0.38 : r;
+    const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+/**
+ * The board's tray: a shadow, a light sea-glass rim and a deep inner frame that
+ * follow the board's shape (holes included), then softly checkered cells with a
+ * glassy sheen. Drawn once per size into an offscreen canvas.
+ */
+function drawTray(g, C, dpr) {
+  const pad = Math.max(8, Math.round(C * 0.16));
+  const w = g.cols * C + pad * 2, h = g.rows * C + pad * 2;
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.translate(pad, pad);
+  const cells = [];
+  for (let r = 0; r < g.rows; r++) for (let c = 0; c < g.cols; c++) if (!g.hole[r][c]) cells.push([r, c]);
+  const open = (r, c) => r < 0 || c < 0 || r >= g.rows || c >= g.cols || g.hole[r][c];
+  // the union of all cells, grown outwards, with only the outside corners rounded
+  const shape = (grow, rad) => {
+    ctx.beginPath();
+    for (const [r, c] of cells) {
+      const up = open(r - 1, c), dn = open(r + 1, c), lf = open(r, c - 1), rt = open(r, c + 1);
+      // grow only on sides that face the outside, so neighbouring cells join seamlessly
+      const x0 = c * C - (lf ? grow : 0), x1 = (c + 1) * C + (rt ? grow : 0);
+      const y0 = r * C - (up ? grow : 0), y1 = (r + 1) * C + (dn ? grow : 0);
+      const tl = up && lf ? rad : 0, tr = up && rt ? rad : 0, br = dn && rt ? rad : 0, bl = dn && lf ? rad : 0;
+      ctx.moveTo(x0 + tl, y0);
+      ctx.lineTo(x1 - tr, y0); if (tr) ctx.arcTo(x1, y0, x1, y0 + tr, tr);
+      ctx.lineTo(x1, y1 - br); if (br) ctx.arcTo(x1, y1, x1 - br, y1, br);
+      ctx.lineTo(x0 + bl, y1); if (bl) ctx.arcTo(x0, y1, x0, y1 - bl, bl);
+      ctx.lineTo(x0, y0 + tl); if (tl) ctx.arcTo(x0, y0, x0 + tl, y0, tl);
+      ctx.closePath();
+    }
+  };
+  // soft shadow under the whole tray
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,12,40,0.45)'; ctx.shadowBlur = pad * 0.9; ctx.shadowOffsetY = pad * 0.35;
+  shape(pad * 0.8, C * 0.22); ctx.fillStyle = '#9fdcff'; ctx.fill();
+  ctx.restore();
+  // light sea-glass rim
+  const rim = ctx.createLinearGradient(0, -pad, 0, g.rows * C + pad);
+  rim.addColorStop(0, '#d8f4ff'); rim.addColorStop(0.5, '#8fd3f5'); rim.addColorStop(1, '#5fb0e0');
+  shape(pad * 0.8, C * 0.22); ctx.fillStyle = rim; ctx.fill();
+  // deep inner frame
+  shape(pad * 0.4, C * 0.18); ctx.fillStyle = '#123e7a'; ctx.fill();
+  // cells: gently checkered, lighter at the top of each like water catching light
+  for (const [r, c] of cells) {
+    const x = c * C, y = r * C;
+    const cg = ctx.createLinearGradient(0, y, 0, y + C);
+    const light = (r + c) % 2 === 0;
+    cg.addColorStop(0, light ? 'rgba(120,200,255,0.55)' : 'rgba(90,170,240,0.45)');
+    cg.addColorStop(1, light ? 'rgba(40,120,210,0.55)' : 'rgba(30,95,185,0.5)');
+    ctx.fillStyle = cg;
+    roundRect(ctx, x + 1.5, y + 1.5, C - 3, C - 3, C * 0.18);
+    ctx.fill();
+  }
+  // a glassy sheen across the top part of the board
+  ctx.save();
+  shape(0, C * 0.16); ctx.clip();
+  const sheen = ctx.createLinearGradient(0, 0, g.cols * C * 0.6, g.rows * C);
+  sheen.addColorStop(0, 'rgba(255,255,255,0.16)'); sheen.addColorStop(0.35, 'rgba(255,255,255,0.04)'); sheen.addColorStop(0.36, 'rgba(255,255,255,0)');
+  ctx.fillStyle = sheen; ctx.fillRect(0, 0, g.cols * C, g.rows * C);
+  ctx.restore();
+  return { canvas: cv, pad, w, h };
 }

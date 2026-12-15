@@ -770,3 +770,30 @@ body.reduced-motion .ach-banner { transition: none; }
 /* iPhone Safari zooms the whole page into any text box under 16px – keep them all at 16px or more */
 input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=color]), select, textarea,
 .auth-input input, .modal .sheet input:not([type=range]):not([type=checkbox]):not([type=radio]) { font-size: max(16px, 1em); }
+/* ---- Shell Swap: the illustrated reef behind the board (js/reefscene.js) ---- */
+#screen-match .reef-scene { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+#screen-match .reef-scene-svg { width: 100%; height: 100%; display: block; }
+#screen-match > :not(.reef-scene) { position: relative; z-index: 1; }
+.rs-ray { animation: rs-ray 9s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: top center; }
+@keyframes rs-ray { from { opacity: .55; transform: skewX(-3deg); } to { opacity: 1; transform: skewX(3deg); } }
+.rs-kelp { animation: rs-kelp 5s ease-in-out infinite alternate; }
+@keyframes rs-kelp { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+.rs-fish { animation: rs-fish 24s linear infinite; }
+@keyframes rs-fish { from { transform: translateX(-40px); } to { transform: translateX(440px); } }
+.rs-glow { animation: rs-glow 4s ease-in-out infinite alternate; }
+@keyframes rs-glow { from { opacity: .2; } to { opacity: .9; } }
+body.reduced-motion .rs-ray, body.reduced-motion .rs-kelp, body.reduced-motion .rs-fish, body.reduced-motion .rs-glow { animation: none !important; }
+body.reduced-motion .rs-fish { display: none; }
+/* glossy sea-glass panels for the goals, moves and score */
+#screen-match .hud .box, #screen-match .hud .icon-btn {
+  background: linear-gradient(180deg, rgba(120,190,245,.92) 0%, rgba(60,140,220,.92) 48%, rgba(30,95,180,.95) 52%, rgba(20,70,145,.97) 100%);
+  border: 2px solid rgba(255,255,255,.55);
+  box-shadow: 0 4px 0 rgba(0,20,60,.35), 0 8px 18px rgba(0,20,60,.25), inset 0 1px 0 rgba(255,255,255,.6);
+  text-shadow: 0 2px 0 rgba(0,20,60,.45);
+}
+#screen-match .scorebar .score { text-shadow: 0 2px 0 rgba(0,20,60,.5), 0 0 10px rgba(255,255,255,.25); }
+#screen-match .boosters .booster {
+  background: linear-gradient(180deg, #5aa6e6 0%, #2f7fd0 48%, #1d63b8 52%, #154c96 100%);
+  border: 2px solid rgba(255,255,255,.5);
+  box-shadow: 0 4px 0 rgba(0,20,60,.35), inset 0 1px 0 rgba(255,255,255,.6);
+}

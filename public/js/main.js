@@ -24,6 +24,7 @@ import * as api from './api.js';
 import { initAds, adsEnabled, noteGameForAds, adBreakPoint, showRewarded, rewardsLeft, rewardShells } from './ads.js';
 import { initInstall, installMode, showInstallBanner, snoozeInstall, sawIosSteps, promptInstall, onInstallChange } from './install.js';
 import { initPlaytime, startPlay } from './playtime.js';
+import { reefSceneSVG } from './reefscene.js';
 import * as live from './liveops.js';
 import { DIVISIONS, PROMOTE, DEMOTE } from './league.js';
 import { ACHIEVEMENTS, checkAchievements } from './achievements.js';
@@ -1511,7 +1512,11 @@ function playMatch(run) {
   const title = isLevel ? `Level ${run.n}` : run.kind === 'daily' ? `Daily Dive ${run.practice ? '(practice)' : ''}` : 'Deep Dive';
   if (!isLevel) setBackground(run.kind === 'daily' ? ['#ffb07c', '#d1495b'] : ['#3d5afe', '#0d1638']);
   const s = load();
+  // the illustrated reef behind the board: each world has its own; the daily is a sunset dive, the deep the abyss
+  const sceneWorld = isLevel ? worldOf(run.n).index : run.kind === 'daily' ? 0 : 5;
+  const sceneWater = isLevel ? worldOf(run.n).bg : run.kind === 'daily' ? ['#ffb07c', '#d1495b'] : ['#3d5afe', '#0d1638'];
   const el = showScreen('match', `
+    <div class="reef-scene" aria-hidden="true">${reefSceneSVG({ world: sceneWorld, water: sceneWater, seed: isLevel ? run.n : 7 })}</div>
     <div class="hud">
       <button class="icon-btn" id="g-pause" aria-label="Pause">⏸</button>
       <div class="box goals" id="g-goals"></div>
