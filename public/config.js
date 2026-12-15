@@ -11,6 +11,6 @@ window.TIDEPOP_API = window.TIDEPOP_API ?? (location.hostname.endsWith('github.i
 // Keep `test: true` until Google approves the site, then set it to false.
 // See docs/ads.md for the full setup.
 window.TIDEPOP_ADS = window.TIDEPOP_ADS ?? {
-  client: '', // e.g. 'ca-pub-1234567890123456'
+  client: 'ca-pub-7040787543196311',
   test: true,
 };
