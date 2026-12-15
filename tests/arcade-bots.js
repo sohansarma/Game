@@ -6,6 +6,7 @@ import { name as chessSq } from '../public/js/arcade/chess.js';
 import { aiChoose as ludoAI } from '../public/js/arcade/ludo.js';
 import { autoStep as bluffStep } from '../public/js/arcade/bluff.js';
 import { useDict } from '../public/js/arcade/wordreef.js';
+import { botShot } from '../public/js/arcade/carrom.js';
 import WORDREEF_DICT from '../public/js/arcade/wordreef-dict.js';
 
 useDict(WORDREEF_DICT);
@@ -21,6 +22,13 @@ function quizBot(sim, rng) {
 }
 
 export const BOTS = {
+  // Aims like a middling bot from the bottom line.
+  carrom(sim, rng) {
+    if (sim.log.length > 120) { sim.quit(); return; }
+    const s = botShot(sim.board, 0.7, rng);
+    const c = (v) => Math.max(-10000, Math.min(10000, v));
+    if (!sim.shoot(s.x, c(s.dx), c(s.dy), s.power).ok) sim.quit();
+  },
   // Plays the longest word it can see (up to 6 letters), shuffles when stuck.
   wordreef(sim, rng) {
     const w = sim.findWord(3, rng.next() < 0.5 ? 4 : 6);

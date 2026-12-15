@@ -1509,6 +1509,7 @@ const VIEWS = {
   words: () => import('./arcade/wordwise-view.js'),
   solitaire: () => import('./arcade/solitaire-view.js'),
   wordreef: () => import('./arcade/wordreef-view.js'),
+  carrom: () => import('./arcade/carrom-view.js'),
 };
 
 /** Offline, unranked games on one phone (pass & play) for the simpler arcade games. */
@@ -2116,6 +2117,7 @@ async function arcadeMenu(id) {
       ...(id === 'ludo' ? [{ label: '👥 Pass & play · 2–4 players (offline)', value: 'party', cls: 'blue' }, { label: '🤖 Quick game vs computer', value: 'cpu', cls: 'blue' }] : []),
       ...(id === 'chess' ? [{ label: `🧩 Daily puzzle${load().chessPuzzles?.days?.[dayKey()] ? ' ✓' : ''}`, value: 'pz-daily', cls: 'green' }, { label: '🧩 Practice puzzles', value: 'pz-more', cls: 'blue' }, { label: '🤖 Play a sea-creature bot', value: 'cpu', cls: 'blue' }, { label: '👥 Pass & play · 2 players (offline)', value: 'party', cls: 'blue' }] : []),
       ...(id === 'bluff' ? [{ label: '🌐 Play online with friends', value: 'online', cls: 'blue' }, { label: '👥 Pass & play · 2–4 players (offline)', value: 'party', cls: 'blue' }] : []),
+      ...(id === 'carrom' ? [{ label: '👥 Pass & play · 2 players', value: 'local-carrom', cls: 'blue' }] : []),
       ...(id === 'eels' ? [2, 3, 4].map((n) => ({ label: `👥 Pass & play · ${n} players`, value: `local-${n}`, cls: 'blue' })) : []),
       ...(id === 'tictac' ? [{ label: '👥 Pass & play · classic', value: 'local', cls: 'blue' }, { label: '👥 Pass & play · fading shells', value: 'local-fade', cls: 'blue' }] : []),
       ...(g.board ? [{ label: '👥 Play a friend', value: 'friend', cls: 'blue' }] : []),
@@ -2132,7 +2134,10 @@ async function arcadeMenu(id) {
   else if (r === 'online') bluffOnlineMenu();
   else if (r === 'cpu') (id === 'chess' ? chessSetup() : ludoVsComputer());
   else if (r === 'party') (id === 'chess' ? chessParty() : id === 'bluff' ? bluffParty() : ludoParty());
-  else if (id === 'eels' && /^local-\d$/.test(r)) {
+  else if (r === 'local-carrom') {
+    const { CarromParty } = await import('./arcade/carrom.js');
+    playLocal(id, () => new CarromParty(), 'White vs Black');
+  } else if (id === 'eels' && /^local-\d$/.test(r)) {
     const players = Number(r.slice(6));
     const { EelsParty } = await import('./arcade/eels.js');
     playLocal(id, () => new EelsParty({ players }), `${players} players`);
@@ -2146,7 +2151,7 @@ async function arcadeMenu(id) {
 /** Chess, Ludo & Bluff are played on a real-looking wooden table instead of the arcade frame. */
 const TABLE_THEME = '#24170f';
 function applyTable(el, id) {
-  const on = id === 'chess' || id === 'ludo' || id === 'bluff';
+  const on = id === 'chess' || id === 'ludo' || id === 'bluff' || id === 'carrom';
   el.classList.toggle('table-mode', on);
   el.classList.toggle('ludo-clean', id === 'ludo');
   el.classList.toggle('bluff-clean', id === 'bluff');
