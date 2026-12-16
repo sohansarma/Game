@@ -929,3 +929,75 @@ body.reduced-motion .rs-fish { display: none; }
 @media (prefers-reduced-motion: reduce) { .relax-card .emoji, .relax-bubbles i { animation: none; } .relax-bubbles { display: none; } }
 .card.relax-card { flex-direction: row; justify-content: flex-start; min-height: 0; }
 .relax-card .grow { display: flex; flex-direction: column; align-items: flex-start; }
+
+/* ---- festive vibes: palette, sky, panels … and a logo that dresses up too ---- */
+body.cozy[data-vibe="xmas"] #bg { background: linear-gradient(180deg,#0d1f1a 0%,#12342a 55%,#1d4a38 100%); }
+body.cozy[data-vibe="xmas"] { --panel: rgba(16, 44, 34, 0.82); --line: rgba(255, 215, 170, 0.22); --gold: #ff6b5f; --muted: #cfe3d4; }
+body.cozy[data-vibe="xmas"] .hot-card { background: linear-gradient(90deg,#b3261e,#2f7d4f); }
+body.cozy[data-vibe="xmas"] .modal .sheet { background: linear-gradient(180deg,#1b4a38,#0f2a20); }
+body[data-vibe="xmas"] .cozy-lamp { background: radial-gradient(90% 60% at 50% 0%, rgba(255,120,100,.16), transparent 65%), radial-gradient(100% 50% at 50% 110%, rgba(255,210,120,.12), transparent 70%); }
+body.cozy[data-vibe="newyear"] #bg { background: linear-gradient(180deg,#07061a 0%,#141033 55%,#2a1b4d 100%); }
+body.cozy[data-vibe="newyear"] { --panel: rgba(26, 20, 60, 0.82); --line: rgba(255, 220, 140, 0.22); --gold: #ffd76a; --muted: #cfc8ee; }
+body.cozy[data-vibe="newyear"] .hot-card { background: linear-gradient(90deg,#5b3fb3,#d29a2c); }
+body.cozy[data-vibe="newyear"] .modal .sheet { background: linear-gradient(180deg,#2d2366,#191340); }
+body[data-vibe="newyear"] .cozy-lamp { background: radial-gradient(90% 60% at 50% 0%, rgba(255,215,106,.14), transparent 65%); }
+body.cozy[data-vibe="diwali"] #bg { background: linear-gradient(180deg,#14070d 0%,#2a0f1c 55%,#3d1a14 100%); }
+body.cozy[data-vibe="diwali"] { --panel: rgba(54, 22, 24, 0.82); --line: rgba(255, 190, 90, 0.24); --gold: #ffb347; --muted: #efcdb0; }
+body.cozy[data-vibe="diwali"] .hot-card { background: linear-gradient(90deg,#b8451c,#d6962a); }
+body.cozy[data-vibe="diwali"] .modal .sheet { background: linear-gradient(180deg,#4a1d22,#2a1014); }
+body[data-vibe="diwali"] .cozy-lamp { background: radial-gradient(110% 50% at 50% 115%, rgba(255,160,60,.2), transparent 70%); }
+body.cozy[data-vibe="holi"] #bg { background: linear-gradient(180deg,#1a0f2e 0%,#2a1244 55%,#3b1a4f 100%); }
+body.cozy[data-vibe="holi"] { --panel: rgba(44, 24, 72, 0.8); --line: rgba(255, 200, 240, 0.24); --gold: #ffd23a; --muted: #e4d2f2; }
+body.cozy[data-vibe="holi"] .hot-card { background: linear-gradient(90deg,#e0287a,#f0a020); }
+body.cozy[data-vibe="holi"] .modal .sheet { background: linear-gradient(180deg,#43206e,#26123f); }
+body[data-vibe="holi"] .cozy-lamp { background: radial-gradient(80% 50% at 20% 0%, rgba(255,60,150,.14), transparent 65%), radial-gradient(80% 50% at 85% 100%, rgba(40,210,230,.14), transparent 65%); }
+body.cozy[data-vibe="eid"] #bg { background: linear-gradient(180deg,#041a1c 0%,#08323a 55%,#0d4a4a 100%); }
+body.cozy[data-vibe="eid"] { --panel: rgba(8, 44, 48, 0.82); --line: rgba(255, 225, 150, 0.22); --gold: #f5d27a; --muted: #bfdcd6; }
+body.cozy[data-vibe="eid"] .hot-card { background: linear-gradient(90deg,#14786f,#c79a2c); }
+body.cozy[data-vibe="eid"] .modal .sheet { background: linear-gradient(180deg,#0f4a50,#082c30); }
+body[data-vibe="eid"] .cozy-lamp { background: radial-gradient(90% 60% at 74% 8%, rgba(255,235,170,.16), transparent 65%); }
+body.cozy[data-vibe="lunar"] #bg { background: linear-gradient(180deg,#1a0508 0%,#3a0a10 55%,#4d1410 100%); }
+body.cozy[data-vibe="lunar"] { --panel: rgba(64, 14, 18, 0.82); --line: rgba(255, 210, 110, 0.26); --gold: #ffd25a; --muted: #f0cbb8; }
+body.cozy[data-vibe="lunar"] .hot-card { background: linear-gradient(90deg,#b3141b,#d49a22); }
+body.cozy[data-vibe="lunar"] .modal .sheet { background: linear-gradient(180deg,#5a1218,#340a0e); }
+body[data-vibe="lunar"] .cozy-lamp { background: radial-gradient(100% 55% at 50% 0%, rgba(255,70,50,.16), transparent 65%); }
+/* the same two panel tints every vibe sets further down (over the scene / over the game) */
+body.cozy[data-vibe="xmas"] { --panel: rgba(12, 40, 30, 0.5); }
+body.cozy[data-vibe="newyear"] { --panel: rgba(22, 16, 54, 0.5); }
+body.cozy[data-vibe="diwali"] { --panel: rgba(44, 16, 18, 0.5); }
+body.cozy[data-vibe="holi"] { --panel: rgba(38, 20, 64, 0.46); }
+body.cozy[data-vibe="eid"] { --panel: rgba(6, 38, 42, 0.48); }
+body.cozy[data-vibe="lunar"] { --panel: rgba(52, 10, 14, 0.5); }
+@media all { body.cozy[data-vibe="xmas"] { --panel: rgba(12, 38, 28, 0.74); } body.cozy[data-vibe="newyear"] { --panel: rgba(22, 16, 52, 0.74); } body.cozy[data-vibe="diwali"] { --panel: rgba(44, 16, 18, 0.74); } body.cozy[data-vibe="holi"] { --panel: rgba(38, 20, 62, 0.72); } body.cozy[data-vibe="eid"] { --panel: rgba(6, 36, 40, 0.74); } body.cozy[data-vibe="lunar"] { --panel: rgba(52, 10, 14, 0.74); } }
+
+/* the logo: every festive vibe re-dresses it (hub, loading screen, game headers) */
+body.cozy[data-vibe="xmas"] .logo, body.cozy[data-vibe="newyear"] .logo, body.cozy[data-vibe="diwali"] .logo,
+body.cozy[data-vibe="holi"] .logo, body.cozy[data-vibe="eid"] .logo, body.cozy[data-vibe="lunar"] .logo { position: relative; }
+body.cozy[data-vibe="xmas"] .logo::after, body.cozy[data-vibe="newyear"] .logo::after, body.cozy[data-vibe="diwali"] .logo::after,
+body.cozy[data-vibe="holi"] .logo::after, body.cozy[data-vibe="eid"] .logo::after, body.cozy[data-vibe="lunar"] .logo::after {
+  position: absolute; pointer-events: none; line-height: 1; font-size: .42em; right: -.3em; top: -.08em;
+  filter: drop-shadow(0 2px 2px rgba(0,0,0,.35));
+}
+body.cozy[data-vibe="xmas"] .logo { color: #fff; text-shadow: 0 3px 0 rgba(120,10,10,.55), 0 0 14px rgba(255,255,255,.35); }
+body.cozy[data-vibe="xmas"] .logo span { color: #ff5a52; }
+body.cozy[data-vibe="xmas"] .logo::after { content: ''; width: .9em; height: .68em; left: -.06em; right: auto; top: -.36em; font-size: 1em; transform: rotate(-10deg); background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2064%2048%22%3E%3Cpath%20d%3D%22M6%2040%20C10%2014%2028%204%2046%208%20C40%2014%2038%2020%2040%2030%20Z%22%20fill%3D%22%23e53935%22/%3E%3Cpath%20d%3D%22M4%2038%20Q24%2030%2044%2038%20Q46%2046%2028%2046%20Q8%2046%204%2038Z%22%20fill%3D%22%23fff%22/%3E%3Ccircle%20cx%3D%2248%22%20cy%3D%229%22%20r%3D%226.5%22%20fill%3D%22%23fff%22/%3E%3C/svg%3E") center / contain no-repeat; }
+body.cozy[data-vibe="newyear"] .logo { color: #ffe27a; text-shadow: 0 3px 0 rgba(40,20,90,.6), 0 0 16px rgba(255,214,102,.5); }
+body.cozy[data-vibe="newyear"] .logo span { color: #ff9ac4; }
+body.cozy[data-vibe="newyear"] .logo::after { content: '✨'; }
+body.cozy[data-vibe="diwali"] .logo { color: #ffd36a; text-shadow: 0 3px 0 rgba(60,10,0,.55), 0 0 16px rgba(255,150,40,.55); }
+body.cozy[data-vibe="diwali"] .logo span { color: #ff8a3c; }
+body.cozy[data-vibe="diwali"] .logo::after { content: '🪔'; }
+body.cozy[data-vibe="holi"] .logo { background: linear-gradient(100deg, #ff3d8b, #ffc21e 25%, #44d7ea 50%, #8be04a 72%, #b25cf5); background-size: 160% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none; filter: drop-shadow(0 3px 0 rgba(0,0,0,.3)); animation: holi-shift 7s ease-in-out infinite alternate; }
+body.cozy[data-vibe="holi"] .logo span { color: transparent; }
+body.cozy[data-vibe="holi"] .logo::after { content: none; }
+@keyframes holi-shift { to { background-position: 100% 0; } }
+body.reduced-motion .logo { animation: none !important; }
+body.cozy[data-vibe="eid"] .logo { color: #fff6dc; text-shadow: 0 3px 0 rgba(0,40,40,.5), 0 0 14px rgba(255,225,150,.4); }
+body.cozy[data-vibe="eid"] .logo span { color: #f5d27a; }
+body.cozy[data-vibe="eid"] .logo::after { content: '🌙'; }
+body.cozy[data-vibe="lunar"] .logo { color: #ffe9b0; text-shadow: 0 3px 0 rgba(90,0,0,.55), 0 0 14px rgba(255,80,50,.35); }
+body.cozy[data-vibe="lunar"] .logo span { color: #ffc93c; }
+body.cozy[data-vibe="lunar"] .logo::after { content: '🏮'; }
+/* vibe picker: the festive shelf */
+.vibe-head { margin: 14px 0 6px; font-size: 1rem; }
+

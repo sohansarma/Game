@@ -16,7 +16,8 @@ import { sfx, unlockAudio, configureAudio, haptic, purr } from './audio.js';
 import { configureVoice, say, unlockVoice } from './voice.js';
 import { SLOTS as POOL_SLOTS, ITEMS as POOL_ITEMS, ITEM as POOL_ITEM, comfortOf, comfortBonus, found as poolFound, newlyFound, drawPool, POLISH, MAX_STARS, itemComfort } from './pool.js';
 import { startCloud, syncNow, cloudAccount, cloudStatus, onCloudChange, signUp, logIn, logOut, recoverAccount, changePassword, deleteAccount, setClaudeSync } from './cloud.js';
-import { configureCozy, cozyActive, cozySleeping, wakeCozy, onSleep, isNightTime, cozySound, VIBES, VIBE } from './cozy.js';
+import { configureCozy, cozyActive, cozySleeping, wakeCozy, onSleep, isNightTime, cozySound, VIBES, FESTIVE_VIBES, VIBE } from './cozy.js';
+import { resolveFestive, rememberChoice } from './festivals.js';
 import * as api from './api.js';
 import { initAds, adsEnabled, noteGameForAds, adBreakPoint, showRewarded, rewardsLeft, rewardShells } from './ads.js';
 import { initInstall, installMode, showInstallBanner, snoozeInstall, sawIosSteps, promptInstall, onInstallChange } from './install.js';
@@ -160,8 +161,28 @@ function applySettings() {
   configureAudio(s.settings);
   configureVoice(s.settings);
   document.body.classList.toggle('reduced-motion', !!s.settings.reducedMotion);
-  configureCozy(s.settings);
+  // on a festival's days its vibe is the default (until you pick something else)
+  const { settings: eff, festival } = resolveFestive(s.settings);
+  configureCozy(eff);
+  festiveIdentity(festival, s);
   configureSunny(s.settings);
+}
+
+const FAVICON_PLAIN = document.querySelector('link[rel="icon"]')?.getAttribute('href') || 'icons/icon.svg';
+/** A festive vibe also dresses the tab icon, and says hello once per festival. */
+function festiveIdentity(festival, s) {
+  const v = cozyActive() ? VIBE[cozySound()] : null;
+  const icon = document.querySelector('link[rel="icon"]');
+  if (icon) {
+    const svg = v?.festive ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="31" fill="#10243f"/><text x="32" y="45" font-size="38" text-anchor="middle">${v.icon}</text></svg>` : '';
+    const want = svg ? `data:image/svg+xml,${encodeURIComponent(svg)}` : FAVICON_PLAIN;
+    if (icon.getAttribute('href') !== want) icon.setAttribute('href', want);
+  }
+  if (festival && !festival.preview && s.settings.festSeen !== festival.key && s.onboarded) {
+    update((d) => { d.settings.festSeen = festival.key; });
+    const fv = VIBE[festival.vibe];
+    setTimeout(() => toast(`${fv.icon} ${festival.name} vibe is on – change it anytime from 🌙`), 1800);
+  }
 }
 
 /** Sleep timer finished: dim, then a gentle good-night card with a reason to come back tomorrow. */
@@ -180,7 +201,7 @@ async function goodNight() {
 
 /** The vibe picker (🌙 on the Arcade): each vibe re-themes the whole platform. */
 async function showVibePicker() {
-  const st = load().settings;
+  const st = resolveFestive(load().settings).settings;
   const cur = cozyActive() ? st.cozySound : 'off';
   const card = (id, icon, name, desc) => `<button class="vibe-card ${cur === id ? 'on' : ''}" data-vibe="${id}" aria-pressed="${cur === id}"><span class="vibe-icon" aria-hidden="true">${icon}</span><b>${name}</b><span class="small">${desc}</span></button>`;
   const r = await modal(`<h2>🌙 Choose your vibe</h2>
@@ -189,6 +210,11 @@ async function showVibePicker() {
       ${card('off', '☀️', 'Sunny reef', 'Sunlit water, light rays and a passing school of fish – the daytime look')}
       ${VIBES.map((v) => card(v.id, v.icon, v.name, v.desc)).join('')}
     </div>
+    <h3 class="vibe-head">🎉 Festive</h3>
+    <div class="vibe-grid">
+      ${FESTIVE_VIBES.map((v) => card(v.id, v.icon, v.name, v.desc)).join('')}
+    </div>
+    <label class="vibe-auto"><input type="checkbox" id="vp-festive" ${load().settings.festive !== false ? 'checked' : ''}> Switch to a festive vibe by itself on festival days</label>
     <div class="range-row"><span>🔈</span><input type="range" id="vp-vol" min="0" max="100" value="${Math.round((st.cozyVol ?? 0.05) * 100)}" aria-label="Ambience volume"><span>🔊</span></div>
     <p class="small" style="margin:4px 0">⏲️ Sleep timer</p>
     <div class="seg" id="vp-sleep">${[[0, 'Off'], [15, '15 min'], [30, '30 min'], [60, '1 h'], [90, '1½ h']].map(([v, l]) => `<button class="seg-btn ${Number(st.sleepTimer || 0) === v ? 'on' : ''}" data-v="${v}">${l}</button>`).join('')}</div>
@@ -203,6 +229,7 @@ async function showVibePicker() {
             d.settings.cozy = $('#vp-night', sheet).checked ? 'night' : 'on';
             d.settings.cozyLast = d.settings.cozy;
           }
+          rememberChoice(d.settings); // your pick beats the calendar for the rest of this festival
         });
         applySettings();
       };
@@ -219,6 +246,12 @@ async function showVibePicker() {
         applySettings();
         sfx.tap();
       };
+      $('#vp-festive', sheet).onchange = (e) => {
+        update((d) => { d.settings.festive = e.target.checked; if (e.target.checked) d.settings.festPick = ''; });
+        applySettings();
+        const on = cozyActive() ? cozySound() : 'off';
+        $$('[data-vibe]', sheet).forEach((x) => { x.classList.toggle('on', x.dataset.vibe === on); x.setAttribute('aria-pressed', String(x.dataset.vibe === on)); });
+      };
       $('#vp-night', sheet).onchange = (e) => {
         update((d) => { d.settings.cozyLast = e.target.checked ? 'night' : 'on'; if (d.settings.cozy !== 'off') d.settings.cozy = d.settings.cozyLast; });
         applySettings();
@@ -226,7 +259,7 @@ async function showVibePicker() {
     },
   });
   if (r && currentScreen() === 'hub') showHub();
-  const v = VIBE[load().settings.cozySound];
+  const v = VIBE[cozySound()];
   if (cozyActive() && v) toast(`${v.icon} ${v.name} – make yourself comfortable`);
   else if (load().settings.cozy === 'night' && v) toast(`${v.icon} ${v.name} will start by itself at 9 pm`);
 }
@@ -3611,7 +3644,7 @@ function wireSwitches(root) {
       const k = sw.dataset.k;
       const v = sw.getAttribute('aria-checked') !== 'true';
       sw.setAttribute('aria-checked', String(v));
-      update((d) => { d.settings[k] = v; if (k === 'reducedMotion') d.settings.reducedMotionUser = true; });
+      update((d) => { d.settings[k] = v; if (k === 'reducedMotion') d.settings.reducedMotionUser = true; if (k === 'festive' && v) d.settings.festPick = ''; });
       applySettings();
       if (k === 'reducedMotion') clearSpriteCache();
       sfx.tap();
@@ -3636,6 +3669,7 @@ async function shareText(text) {
 function showSettings() {
   leaveGame();
   const s = load();
+  const eff = resolveFestive(s.settings).settings; // what's really playing today (a festival may be on)
   const sw = (k, label, sub = '') => `<div class="setting"><span>${label}${sub ? `<br><span class="small muted">${sub}</span>` : ''}</span><button class="switch" role="switch" aria-label="${label}" data-k="${k}" aria-checked="${!!s.settings[k]}"></button></div>`;
   const el = showScreen('settings', `
     <div class="topbar"><button class="icon-btn" id="s-back" aria-label="Back">←</button><h2 class="grow">Settings</h2></div>
@@ -3650,9 +3684,10 @@ function showSettings() {
       ${sw('reducedMotion', '🧘 Reduced motion', 'Calmer animations, no screen shake')}
       <h3 style="margin-top:18px">🌙 Cozy mode</h3>
       <p class="small muted">A calm night ambience for the whole game: soundscape, warm lamp light, a slow lullaby instead of the day music, and a sleep timer.</p>
-      <div class="seg" data-cozy="cozy">${[['off', 'Off'], ['on', 'On'], ['night', '🌙 Only at night']].map(([v, l]) => `<button class="seg-btn ${s.settings.cozy === v ? 'on' : ''}" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="seg" data-cozy="cozy">${[['off', 'Off'], ['on', 'On'], ['night', '🌙 Only at night']].map(([v, l]) => `<button class="seg-btn ${eff.cozy === v ? 'on' : ''}" data-v="${v}">${l}</button>`).join('')}</div>
+      ${sw('festive', '🎉 Festive vibes', 'Christmas, New Year, Lunar New Year, Holi, Eid and Diwali switch on by themselves – pick anything else any time')}
       <p class="small" style="margin:10px 0 4px">Vibe</p>
-      <div class="seg" data-cozy="cozySound">${VIBES.map((v) => [v.id, `${v.icon} ${v.name}`]).map(([v, l]) => `<button class="seg-btn ${(s.settings.cozySound || 'rain') === v ? 'on' : ''}" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="seg" data-cozy="cozySound">${[...VIBES, ...FESTIVE_VIBES].map((v) => [v.id, `${v.icon} ${v.name}`]).map(([v, l]) => `<button class="seg-btn ${(eff.cozySound || 'rain') === v ? 'on' : ''}" data-v="${v}">${l}</button>`).join('')}</div>
       <div class="range-row"><span>🔈</span><input type="range" id="s-cozyvol" min="0" max="100" value="${Math.round((s.settings.cozyVol ?? 0.05) * 100)}" aria-label="Rain volume"><span>🔊</span></div>
       ${sw('thunder', '⛈️ Distant thunder', 'With rain · a soft sky glow, no flashes with Reduced motion')}
       ${sw('cozyWindow', '💧 Raindrops on the window', 'Drops trickle down the screen glass – they never block taps')}
@@ -3682,7 +3717,7 @@ function showSettings() {
     for (const b of $$('.seg-btn', group)) b.onclick = () => {
       $$('.seg-btn', group).forEach((x) => x.classList.toggle('on', x === b));
       const k = group.dataset.cozy;
-      update((d) => { d.settings[k] = k === 'sleepTimer' ? Number(b.dataset.v) : b.dataset.v; if (k === 'cozy' && b.dataset.v !== 'off') d.settings.cozyLast = b.dataset.v; });
+      update((d) => { d.settings[k] = k === 'sleepTimer' ? Number(b.dataset.v) : b.dataset.v; if (k === 'cozy' && b.dataset.v !== 'off') d.settings.cozyLast = b.dataset.v; if (k !== 'sleepTimer') rememberChoice(d.settings); });
       applySettings();
       sfx.tap();
     };
