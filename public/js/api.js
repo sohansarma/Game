@@ -361,10 +361,10 @@ export async function ghost(board, key) {
   } catch { return null; }
 }
 
-/** The company logo that is paid up right now, or null. Never throws. */
-export async function sponsor() {
-  if (inArtifact()) return null;
-  try { return (await req('/sponsor')).sponsor || null; } catch { return null; }
+/** The company logos that are paid up right now, by slot: { hub_top: {...}, ... }. Never throws. */
+export async function sponsors() {
+  if (inArtifact()) return {};
+  try { return (await req('/sponsors')).sponsors || {}; } catch { return {}; }
 }
 
 export async function top(board, key) {

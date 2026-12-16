@@ -15,7 +15,7 @@ import WORDREEF_DICT from '../public/js/arcade/wordreef-dict.js';
 
 useDict(WORDREEF_DICT);
 import * as L from '../public/js/league.js';
-import { cleanSponsor, liveSponsor, quote, RATES, DAY } from '../public/js/sponsor.js';
+import { cleanSponsor, liveSponsors, conflict, quote, quoteMany, SLOTS, SLOT_IDS, DAY, MAX_DAYS, httpsUrl } from '../public/js/sponsor.js';
 
 const MAX_BODY = 64 * 1024;
 // a vote needs a real play: 10+ seconds, some input and a score (an empty throwaway run doesn't earn one)
@@ -465,16 +465,29 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
       if (req.method === 'GET' && url.pathname === '/api/league') {
         return send(res, 200, leagueView(url.searchParams.get('playerId')), origin);
       }
-      if (req.method === 'GET' && url.pathname === '/api/sponsor') {
-        // the one company logo that is paid up right now (public; nothing private in it)
-        const s = liveSponsor(db.sponsors, now().getTime());
-        return send(res, 200, { sponsor: s ? { name: s.name, logo: s.logo, link: s.link, end: s.end } : null, at: now().getTime() }, origin);
+      if (req.method === 'GET' && url.pathname === '/api/sponsors') {
+        // the logos that are paid up right now, by slot (public; nothing private in it)
+        const live = liveSponsors(db.sponsors, now().getTime());
+        const out = {};
+        for (const [slot, x] of Object.entries(live)) out[slot] = { name: x.name, logo: x.logo, link: x.link, end: x.end };
+        return send(res, 200, { sponsors: out, at: now().getTime() }, origin);
+      }
+      if (req.method === 'GET' && url.pathname === '/api/sponsor/slots') {
+        // for the advertiser form: when is each place free again?
+        const t = now().getTime();
+        const busyUntil = {};
+        for (const x of Object.values(db.sponsors || {})) if (x.end > t) busyUntil[x.slot] = Math.max(busyUntil[x.slot] || 0, x.end);
+        return send(res, 200, { busyUntil, at: t }, origin);
       }
       if (req.method === 'GET' && url.pathname === '/api/admin/sponsors') {
         if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
         const t = now().getTime();
         const list = Object.entries(db.sponsors || {}).map(([id, s]) => ({ id, ...s, status: t < s.start ? 'booked' : t < s.end ? 'live' : 'ended' }));
-        return send(res, 200, { sponsors: list, rates: RATES, quote: quote(Number(url.searchParams.get('days'))) }, origin);
+        return send(res, 200, { sponsors: list, slots: SLOTS }, origin);
+      }
+      if (req.method === 'GET' && url.pathname === '/api/admin/inquiries') {
+        if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
+        return send(res, 200, { inquiries: Object.entries(db.inquiries || {}).map(([id, q]) => ({ id, ...q })).sort((x, y) => y.at - x.at) }, origin);
       }
       if (req.method === 'GET' && url.pathname === '/api/metrics') {
         // daily tallies for the team (needs ADMIN_KEY); nothing per player is ever stored
@@ -544,6 +557,32 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
       const body = await readBody(req, url.pathname === '/api/account/save' ? MAX_SAVE_BYTES + 8192 : MAX_BODY);
       if (url.pathname.startsWith('/api/account/')) return send(res, 200, await accounts.handle(url.pathname.slice(13), body), origin);
 
+      if (url.pathname === '/api/sponsor/inquiry') {
+        // a company asks to advertise: stored for the team to follow up (no email is sent from here)
+        if (body.hp) return send(res, 200, { ok: true }, origin); // hidden field: only bots fill it
+        const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+        const company = str(body.company, 80), contact = str(body.contact, 80), email = str(body.email, 120);
+        const phone = str(body.phone, 30), message = str(body.message, 1000);
+        const slots = Array.isArray(body.slots) ? [...new Set(body.slots)].filter((x) => SLOT_IDS.includes(x)) : [];
+        const days = Math.floor(Number(body.days));
+        const website = body.website ? httpsUrl(body.website) : '';
+        if (company.length < 2) throw fail(400, 'Please tell us the company name');
+        if (contact.length < 2) throw fail(400, 'Please tell us your name');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw fail(400, 'Please enter a valid email');
+        if (phone && !/^[0-9+()\-\s]{6,30}$/.test(phone)) throw fail(400, 'Please enter a valid phone number');
+        if (!slots.length) throw fail(400, 'Pick at least one place for your logo');
+        if (!(days >= 1 && days <= MAX_DAYS)) throw fail(400, `Choose 1 to ${MAX_DAYS} days`);
+        if (body.website && !website) throw fail(400, 'Website must start with https://');
+        const startWish = typeof body.start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.start) ? body.start : '';
+        db.inquiries ||= {};
+        const entries = Object.entries(db.inquiries);
+        if (entries.length >= 500) { entries.sort((x, y) => x[1].at - y[1].at); for (const [k] of entries.slice(0, entries.length - 499)) delete db.inquiries[k]; }
+        const id = randomBytes(6).toString('hex');
+        const q = quoteMany(slots, days);
+        db.inquiries[id] = { at: now().getTime(), status: 'new', company, contact, email, phone, website, message, slots, days, startWish, quote: q.total };
+        store.dirty();
+        return send(res, 200, { ok: true, quote: q.total }, origin);
+      }
       if (url.pathname === '/api/admin/sponsor' || url.pathname === '/api/admin/sponsor/remove') {
         if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
         db.sponsors ||= {};
@@ -554,6 +593,8 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
         }
         const r = cleanSponsor(body, now().getTime());
         if (r.error) throw fail(400, r.error);
+        const c = conflict(db.sponsors, r.sponsor.slot, r.sponsor.start, r.sponsor.end);
+        if (c) throw fail(409, `that place is already booked by ${c.name} until ${new Date(c.end).toISOString().slice(0, 10)}`);
         const id = randomBytes(6).toString('hex');
         db.sponsors[id] = r.sponsor;
         // forget bookings that ended more than 90 days ago

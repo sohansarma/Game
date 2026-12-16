@@ -19,6 +19,7 @@ import { startCloud, syncNow, cloudAccount, cloudStatus, onCloudChange, signUp, 
 import { configureCozy, cozyActive, cozySleeping, wakeCozy, onSleep, isNightTime, cozySound, VIBES, FESTIVE_VIBES, VIBE } from './cozy.js';
 import { resolveFestive, rememberChoice } from './festivals.js';
 import * as api from './api.js';
+import { sponsorSlot, initSponsors } from './sponsor-ui.js';
 import { initAds, adsEnabled, noteGameForAds, adBreakPoint, showRewarded, rewardsLeft, rewardShells } from './ads.js';
 import { initInstall, installMode, showInstallBanner, snoozeInstall, sawIosSteps, promptInstall, onInstallChange } from './install.js';
 import { initPlaytime, startPlay } from './playtime.js';
@@ -133,6 +134,7 @@ async function boot() {
     }
   }
   const ch = parseChallenge(location.hash);
+  initSponsors();
   if (s.onboarded) initAds(); // needs the age band, so new players load ads after onboarding
   if (!s.onboarded) { await onboarding(); initAds(); }
   else if (!ch) {
@@ -454,6 +456,7 @@ function showPool(slotId = 'sky') {
       <p class="small muted center" style="margin:6px 0 2px">Tap a spot in your cove to decorate it · tap Pip to say hi</p>
       <div class="pool-slots" id="p-slots"></div>
       <div id="p-items"></div>
+      ${sponsorSlot('cove')}
     </div>`);
   const canvas = $('#p-canvas', el);
   const ctx = canvas.getContext('2d');
@@ -936,6 +939,7 @@ async function maybeDailyReward() {
     <p class="muted">Streak: <b>🔥 ${st.streak} day${st.streak > 1 ? 's' : ''}</b>${st.freezes ? ` · 🧊 ${st.freezes} freeze${st.freezes > 1 ? 's' : ''}` : ''}. Come back tomorrow for more!</p>
     ${note}
     <div class="calendar">${cal}</div>
+    ${sponsorSlot('daily_treasure')}
     ${comfortBonus(load().pool) ? `<p class="small">🏝️ Your cozy cove adds <b>+${comfortBonus(load().pool)} 🐚</b> to every daily treasure.</p>` : ''}
     <p class="small muted">🧊 Open the daily mission chest to earn streak freezes (hold up to ${MAX_FREEZES}). They protect your streak if you miss a day.</p>`, { buttons: [{ label: 'Claim!', value: 'claim', cls: 'green' }] });
   if (res === 'claim') {
@@ -1440,7 +1444,8 @@ async function endMatch(run) {
     ${run.kind === 'deep' ? `<p class="muted small">${game.movesMade} moves played · ${game.stats.bonusMovesEarned} bonus moves earned</p>` : ''}
     ${run.ghost ? `<p>${score > run.ghost.score ? `👻 You beat today's #1 run by <b>${esc(run.ghost.name)}</b>!` : `👻 Today's #1, <b>${esc(run.ghost.name)}</b>, scored ${fmt(run.ghost.score)}.`}</p>` : ''}
     <div class="reward">+${shells} 🐚</div>
-    ${rankLine}`, {
+    ${rankLine}
+    ${sponsorSlot('level_complete')}`, {
     buttons: [
       ...(share ? [{ label: '📤 Share', value: 'share', cls: 'blue' }] : []),
       { label: '🏆 Leaderboard', value: 'lb', cls: share ? 'ghost' : 'blue' },
@@ -1557,7 +1562,8 @@ async function endLevel(run) {
     ${prev?.best && game.score > prev.best ? '<p>🎉 New best!</p>' : ''}
     ${shells ? `<div class="reward">+${shells} 🐚</div>` : ''}${gift ? `<div class="reward">🎁 ${BOOSTER_ICON[gift]} +1</div>` : ''}
     ${streak >= 2 ? `<p class="small">🔥 Win streak: <b>${streak}</b>${streakGift ? ` – free ${Object.keys(streakGift).map((k) => BOOSTER_ICON[k]).join(' ')}!` : streak < 3 ? ' – win 3 in a row for a free 🔨' : streak < 5 ? ' – 5 in a row for more boosters' : ''}</p>` : ''}
-    ${worldEnd ? `<p>Next stop: <b>${esc(worldOf(next).name)}</b></p>` : ''}`, {
+    ${worldEnd ? `<p>Next stop: <b>${esc(worldOf(next).name)}</b></p>` : ''}
+    ${sponsorSlot('level_complete')}`, {
     dismissable: false,
     buttons: [
       ...(n < MAX_LEVEL ? [{ label: `▶ Level ${next}`, value: 'next', cls: 'green' }] : []),
@@ -1791,7 +1797,7 @@ async function showLeague() {
   leaveGame();
   const el = showScreen('league', `
     <div class="topbar"><button class="icon-btn" id="lg-back" aria-label="Back">←</button><h2 class="grow">🏅 Weekly league</h2><span class="pill">${weekLeft()} left</span></div>
-    <div class="scroll"><div id="lg-body"><p class="center muted">Loading…</p></div></div>`);
+    <div class="scroll"><div id="lg-body"><p class="center muted">Loading…</p></div>${sponsorSlot('league')}</div>`);
   $('#lg-back', el).onclick = () => { sfx.tap(); showHub(); };
   let lg;
   try { lg = await api.league.get(); } catch { $('#lg-body', el).innerHTML = `<div class="tip">${api.inArtifact() ? 'Sign in to Claude to join leagues.' : "📡 Can't reach the league right now."}</div>`; return; }
@@ -1985,24 +1991,6 @@ function wireInstallBanner(el) {
   });
 }
 
-// ---- sponsor slot: one company logo, small, at the bottom of the home screen.
-// Fetched at most every 10 minutes; hidden the moment its paid period ends.
-let sponsorCache = { at: 0, s: null };
-let sponsorTimer = null;
-async function fillSponsor(el) {
-  if (isKid()) return;
-  if (Date.now() - sponsorCache.at > 600000) sponsorCache = { at: Date.now(), s: await api.sponsor() };
-  const s = sponsorCache.s;
-  const slot = $('#u-sponsor', el);
-  if (!slot || !s || s.end <= Date.now() || !el.isConnected) return;
-  const img = `<img src="${esc(s.logo)}" alt="${esc(s.name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
-  slot.innerHTML = `<span class="sponsor-label">Sponsored by</span>${s.link ? `<a href="${esc(s.link)}" target="_blank" rel="sponsored noopener noreferrer" aria-label="${esc(s.name)} (sponsor)">${img}</a>` : img}`;
-  const im = $('img', slot);
-  im.onerror = () => { slot.innerHTML = ''; }; // broken logo link: show nothing
-  clearTimeout(sponsorTimer);
-  sponsorTimer = setTimeout(() => { sponsorCache = { at: 0, s: null }; slot.innerHTML = ''; }, Math.min(s.end - Date.now(), 2 ** 31 - 1));
-}
-
 function showHub() {
   leaveGame();
   setBackground(['#3cc4f0', '#0b4a92']);
@@ -2026,6 +2014,7 @@ function showHub() {
     </div>
     <div class="scroll">
       <div class="hub-head"><div class="logo small-logo">Tide<span>pop</span></div><div class="hub-timer" aria-live="off">New challenges in <b id="u-timer">${hms(msToReset())}</b></div></div>
+      ${sponsorSlot('hub_top')}
       <div id="u-install-slot">${installBannerHtml()}</div>
       <button class="card relax-card" id="u-bubbles" aria-label="Bubble Wrap: stress buster. Pop bubbles to relax"><span class="relax-bubbles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="emoji" aria-hidden="true">🫧</span><span class="grow"><b>Need a break? Bubble Wrap</b><span class="sub">Stress buster · pop, breathe, relax${s.bubblePops ? ` · ${fmt(s.bubblePops)} popped` : ''}</span></span><span class="relax-go" aria-hidden="true">▶</span></button>
       <h3 class="hub-h">🎮 Games</h3>
@@ -2039,6 +2028,7 @@ function showHub() {
       ${games.length > featuredGames(games, hot).length ? `<details class="more-games"${load().moreGamesOpen ? ' open' : ''}><summary>🕹️ More games (${games.length - featuredGames(games, hot).length})</summary><div class="game-grid">${games.filter((g) => !featuredGames(games, hot).includes(g)).map((g) => `<button class="game-card" data-g="${g.id}" aria-label="${esc(g.title)}. ${esc(g.tagline)}"><span class="game-icon" aria-hidden="true">${g.icon}</span><b>${esc(g.title)}</b><span class="sub">${esc(g.tagline)}</span><span class="sub">Best: <b>${g.best}</b></span></button>`).join('')}</div></details>` : ''}
       ${accountNudgeHtml(load())}
       ${pipHtml(load())}
+      ${sponsorSlot('hub_mid')}
       <div class="missions">
         <div class="row"><b class="grow">🎯 Daily missions</b><span class="small muted">reward: 🐚 80 + 🧊</span></div>
         ${ms.list.map((m) => `<div class="mission ${m.cur >= m.goal ? 'done' : ''}"><span>${m.cur >= m.goal ? '✅' : '◻️'} ${esc(m.text)}</span><span class="small">${m.cur}/${m.goal}</span></div>`).join('')}
@@ -2054,8 +2044,8 @@ function showHub() {
         <button class="card" id="u-album"><span class="emoji" aria-hidden="true">📒</span><b>Sticker album</b><span class="sub">${albumCount(load())} / ${live.STICKERS.length} collected</span></button>
         <button class="card" id="u-wardrobe"><span class="emoji" aria-hidden="true">${live.OUTFIT[load().pipOutfit]?.icon || '🧣'}</span><b>Pip's wardrobe</b><span class="sub">Dress up your otter</span></button>
       </div>
-      <div id="u-sponsor" class="sponsor-slot"></div>
-      <p class="center small muted" style="margin-top:14px">${games.length} games · free to play · playing as <b>${esc(s.name)}</b></p>
+      ${sponsorSlot('hub_bottom')}
+      <p class="center small muted" style="margin-top:14px">${games.length} games · free to play · playing as <b>${esc(s.name)}</b> · <a href="sponsor.html" target="_blank" rel="noopener">Advertise</a></p>
     </div>`);
   const on = (id, fn) => { const b = $(id, el); if (b) b.onclick = () => { sfx.tap(); fn(); }; };
   on('#u-lb', () => showLeaderboard());
@@ -2063,7 +2053,6 @@ function showHub() {
   on('#u-account', () => accountMenu());
   on('#u-ad-reward', () => watchRewardAd());
   wireInstallBanner(el);
-  fillSponsor(el);
   // a game just ended and we're back home: a natural break for an ad
   adBreakPoint('home');
   on('#u-cozy', showVibePicker);
@@ -3565,7 +3554,7 @@ async function showLeaderboard(board = 'daily') {
     <div class="tabs" role="tablist" aria-label="Game">${games.map((g) => `<button role="tab" class="tab ${g.id === game.id ? 'on' : ''}" data-b="${g.boards[0][0]}" aria-selected="${g.id === game.id}">${g.label}</button>`).join('')}</div>
     <div class="tabs sub" role="tablist" aria-label="Board">${game.boards.map(([b, label]) => `<button role="tab" class="tab ${b === board ? 'on' : ''}" data-b="${b}" aria-selected="${b === board}">${label}</button>`).join('')}</div>
     <p class="small muted" id="l-sub">${BOARDS[tab.board].period === 'day' ? `Today (${tab.key()} UTC)` : BOARDS[tab.board].period === 'week' ? `This week (${tab.key()})` : 'All time'} · every score is verified by replaying the game${api.backendKind() === 'shared' ? '' : ' on the server'}</p>
-    <div class="scroll"><div class="list" id="l-list"><p class="center muted">Loading…</p></div></div>
+    <div class="scroll"><div class="list" id="l-list"><p class="center muted">Loading…</p></div>${sponsorSlot('leaderboard')}</div>
     <p class="center small muted">You are <b>${esc(s.name)}</b> · <button class="btn sm ghost" id="l-name">Change name</button></p>`);
   $('#l-back', el).onclick = () => { sfx.tap(); showHub(); };
   $('#l-refresh', el).onclick = () => { sfx.tap(); showLeaderboard(tab.board); };

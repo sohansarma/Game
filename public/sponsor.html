@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Advertise on Tidepop</title>
+<meta name="description" content="Put your company logo inside Tidepop, a cozy arcade. Pick a place, choose how long, see the price.">
+<style>
+  :root { --bg: #0e2a52; --card: rgba(255,255,255,.08); --fg: #eef6ff; --muted: #a9c3e6; --line: rgba(255,255,255,.2); --link: #8fe3ff; --accent: #ffc83d; --ok: #5fe39a; --bad: #ff8a8a; }
+  @media (prefers-color-scheme: light) { :root { --bg: #f4f9ff; --card: #fff; --fg: #10233f; --muted: #4b6283; --line: rgba(0,0,0,.15); --link: #0b63a8; --accent: #c77c00; --ok: #17803d; --bad: #b42318; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 72px; }
+  h1 { font-size: 1.7rem; margin: 8px 0 4px; } h2 { font-size: 1.1rem; margin: 26px 0 8px; }
+  a { color: var(--link); } .muted { color: var(--muted); font-size: .92rem; }
+  .slots { display: grid; gap: 8px; }
+  .slot { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); background: var(--card); border-radius: 12px; cursor: pointer; }
+  .slot:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .slot input { margin-top: 5px; width: 18px; height: 18px; flex: none; }
+  .slot b { display: block; } .slot .price { margin-left: auto; text-align: right; white-space: nowrap; font-weight: 700; }
+  .slot .price small { display: block; font-weight: 400; color: var(--muted); }
+  .slot .busy { color: var(--bad); font-size: .85rem; }
+  label.f { display: block; margin: 12px 0 4px; font-weight: 600; }
+  input[type=text], input[type=email], input[type=tel], input[type=url], input[type=number], input[type=date], textarea {
+    width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: inherit; }
+  textarea { min-height: 90px; resize: vertical; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } @media (max-width: 520px) { .two { grid-template-columns: 1fr; } }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .presets button { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: inherit; cursor: pointer; }
+  .quote { margin-top: 18px; padding: 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
+  .quote .total { font-size: 1.6rem; font-weight: 800; color: var(--accent); }
+  button.go { margin-top: 16px; width: 100%; padding: 14px; border: 0; border-radius: 999px; background: linear-gradient(#ffe07a, #ffb400); color: #4a2b00; font: inherit; font-weight: 800; font-size: 1.05rem; cursor: pointer; }
+  button.go[disabled] { opacity: .6; cursor: wait; }
+  .msg { margin-top: 14px; padding: 12px; border-radius: 10px; display: none; } .msg.ok { display: block; background: rgba(95,227,154,.15); color: var(--ok); } .msg.err { display: block; background: rgba(255,138,138,.15); color: var(--bad); }
+  .hp { position: absolute; left: -9999px; height: 0; overflow: hidden; }
+  .steps li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<main>
+  <p><a href="./">← Back to Tidepop</a></p>
+  <h1>Advertise on Tidepop</h1>
+  <p class="muted">Show your logo to players of a free, cozy arcade, in the places you choose and for as long as you choose. Logos are small and never cover a game, and they disappear on their own when your booking ends.</p>
+  <ol class="steps muted"><li>Pick one or more places and a number of days.</li><li>Tell us who you are. We reply by email with the final price, payment details and what logo file we need.</li><li>Your logo goes live on the day you choose.</li></ol>
+
+  <form id="f" novalidate>
+    <h2>1 · Where should your logo appear?</h2>
+    <div class="slots" id="slots"></div>
+
+    <h2>2 · For how long?</h2>
+    <div class="two">
+      <div><label class="f" for="days">Number of days</label><input id="days" name="days" type="number" min="1" max="365" value="7" required></div>
+      <div><label class="f" for="start">Preferred start date</label><input id="start" name="start" type="date"></div>
+    </div>
+    <div class="presets" id="presets"></div>
+    <div class="quote" aria-live="polite"><div class="muted" id="qlines">Pick a place to see the price.</div><div>Estimated total <span class="total" id="qtotal">₹0</span></div><div class="muted" id="qnote"></div></div>
+
+    <h2>3 · About you</h2>
+    <label class="f" for="company">Company name *</label><input id="company" name="company" type="text" maxlength="80" autocomplete="organization" required>
+    <div class="two">
+      <div><label class="f" for="contact">Your name *</label><input id="contact" name="contact" type="text" maxlength="80" autocomplete="name" required></div>
+      <div><label class="f" for="email">Work email *</label><input id="email" name="email" type="email" maxlength="120" autocomplete="email" required></div>
+    </div>
+    <div class="two">
+      <div><label class="f" for="phone">Phone (optional)</label><input id="phone" name="phone" type="tel" maxlength="30" autocomplete="tel"></div>
+      <div><label class="f" for="website">Website (optional)</label><input id="website" name="website" type="url" placeholder="https://" maxlength="300" autocomplete="url"></div>
+    </div>
+    <label class="f" for="message">Anything else? (optional)</label><textarea id="message" name="message" maxlength="1000" placeholder="What you'd like to promote, logo format, questions…"></textarea>
+    <div class="hp" aria-hidden="true"><label>Leave this empty <input id="hp" name="hp" type="text" tabindex="-1" autocomplete="off"></label></div>
+
+    <button class="go" id="go" type="submit">Send my enquiry</button>
+    <div class="msg" id="msg" role="status"></div>
+    <p class="muted">We use these details only to reply to your enquiry and arrange the booking. See <a href="privacy.html">Privacy &amp; terms</a>. Sending this form does not book anything or charge you.</p>
+  </form>
+</main>
+<script src="config.js"></script>
+<script type="module">
+import { SLOTS, DISCOUNTS, quote, quoteMany, MAX_DAYS } from './js/sponsor.js';
+const $ = (id) => document.getElementById(id);
+const API = (window.TIDEPOP_API ?? '') + '/api';
+const inr = (n) => '₹' + n.toLocaleString('en-IN');
+let busy = {};
+const fmtDate = (t) => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+
+const pre = new URLSearchParams(location.search).get('slot');
+$('slots').innerHTML = SLOTS.map((s) => `
+  <label class="slot"><input type="checkbox" name="slot" value="${s.id}" ${s.id === pre ? 'checked' : ''}>
+    <span><b>${s.label}</b><span class="muted">${s.where}</span><span class="busy" id="busy-${s.id}"></span></span>
+    <span class="price">${inr(s.perDay)}<small>per day</small></span></label>`).join('');
+$('presets').innerHTML = DISCOUNTS.map((d) => `<button type="button" data-d="${d.fromDays}">${d.fromDays === 1 ? '1 day' : d.fromDays + ' days'}${d.share < 1 ? ` · ${Math.round((1 - d.share) * 100)}% off` : ''}</button>`).join('');
+$('presets').onclick = (e) => { const b = e.target.closest('button'); if (b) { $('days').value = b.dataset.d; render(); } };
+$('start').min = new Date().toISOString().slice(0, 10);
+
+const chosen = () => [...document.querySelectorAll('input[name=slot]:checked')].map((i) => i.value);
+function render() {
+  const slots = chosen(), days = Math.floor(Number($('days').value));
+  const q = quoteMany(slots, days);
+  if (!slots.length) { $('qlines').textContent = 'Pick a place to see the price.'; $('qtotal').textContent = '₹0'; $('qnote').textContent = ''; return; }
+  if (!q) { $('qlines').textContent = ''; $('qtotal').textContent = '–'; $('qnote').textContent = `Choose 1 to ${MAX_DAYS} days.`; return; }
+  $('qlines').innerHTML = q.lines.map((l) => `${SLOTS.find((s) => s.id === l.slot).label}: ${l.days} × ${inr(l.perDay)} = <b>${inr(l.total)}</b>`).join('<br>');
+  $('qtotal').textContent = inr(q.total);
+  $('qnote').textContent = 'Final price is confirmed by email. Longer bookings get a lower daily price.';
+}
+document.addEventListener('input', render);
+
+fetch(API + '/sponsor/slots').then((r) => r.json()).then((d) => {
+  busy = d.busyUntil || {};
+  for (const [id, until] of Object.entries(busy)) { const el = $('busy-' + id); if (el) el.textContent = ` Booked until ${fmtDate(until)}; pick a later start date.`; }
+}).catch(() => {});
+render();
+
+const msg = (cls, text) => { $('msg').className = 'msg ' + cls; $('msg').textContent = text; };
+$('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const body = { slots: chosen(), days: Math.floor(Number($('days').value)), start: $('start').value };
+  for (const k of ['company', 'contact', 'email', 'phone', 'website', 'message', 'hp']) body[k] = $(k).value;
+  if (!body.slots.length) return msg('err', 'Please pick at least one place for your logo.');
+  $('go').disabled = true; msg('', '');
+  try {
+    const r = await fetch(API + '/sponsor/inquiry', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'Something went wrong. Please try again.');
+    $('f').reset(); render();
+    msg('ok', `Thank you! We've got your enquiry (estimated ${inr(d.quote)}) and will email you soon.`);
+  } catch (err) { msg('err', err.message); }
+  $('go').disabled = false;
+});
+</script>
+</body>
+</html>

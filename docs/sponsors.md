@@ -1,50 +1,60 @@
-# Sponsor slot
+# Sponsor slots
 
-One company logo sits at the bottom of the home screen ("Sponsored by …"),
-small and quiet: it never appears during a game and nothing pops up. It is
-hidden for players who said they're under 13 and inside claude.ai. If the logo
-link is broken, nothing is shown.
+Companies can show a small logo in **8 places**, each with its own price. A
+booking has a start and end; the logo shows only while `start <= now < end`
+(server clock), so it **disappears by itself** when the period is over (open
+screens hide it at the exact end time). A place is sold to one company at a
+time. Nothing shows for a place with no sponsor, and logos are hidden for
+players under 13 and inside claude.ai.
 
-A booking has a start and an end. The slot is shown only while
-`start <= now < end` (checked on the server clock), so it **disappears by
-itself** when the period is over; the open game also hides it at the exact end
-time. If two bookings overlap, the one ending last is shown.
+## Places and prices (₹ per day for a 1-day booking; `public/js/sponsor.js`)
 
-## Rate card (₹ per day, `public/js/sponsor.js`)
+| Slot id | Where | Per day |
+|---|---|---|
+| `hub_top` | Home, under the title | 900 |
+| `hub_mid` | Home, between games and missions | 700 |
+| `hub_bottom` | Home, footer | 300 |
+| `level_complete` | "Level complete" and "Dive complete" pop-ups | 800 |
+| `daily_treasure` | Daily reward pop-up | 600 |
+| `leaderboard` | Bottom of the leaderboards | 400 |
+| `league` | Bottom of the weekly league | 350 |
+| `cove` | Bottom of Your Cozy Cove | 250 |
 
-| Booking | Per day |
-|---|---|
-| 1–6 days | 500 |
-| 7–29 days | 400 |
-| 30–89 days | 300 |
-| 90+ days | 220 |
+Longer bookings pay a share of that: 7+ days 80%, 30+ days 60%, 90+ days 45%
+(max 365 days). Edit `SLOTS` / `DISCOUNTS` to change prices; the game, the
+server and the form all read the same file.
 
-Edit `RATES` to change prices. Maximum booking: 365 days.
+## The advertiser form
 
-## Add, list and remove a sponsor (needs `ADMIN_KEY`)
-
-Logo and link must be `https`. Use a wide PNG/SVG with a transparent or white background (shown at most 120×32 px).
+`/sponsor.html` ("Advertise" link on the home screen footer; `?slot=hub_top`
+pre-selects a place). The company picks places and days, sees a live price and
+sends name, email, phone, website and a message. It is saved on the server
+(max 500 kept, a hidden field catches simple bots, rate-limited per IP).
+**No email is sent automatically**: read new enquiries with
 
 ```bash
-# 14 days starting now (price is worked out from the rate card and stored as "paid")
+curl "https://tidepop.in/api/admin/inquiries" -H "x-admin-key: $ADMIN_KEY"
+```
+
+## Booking a company after they pay (needs `ADMIN_KEY`)
+
+Logo and link must be `https` (wide PNG/SVG, shown at most 120×32 px).
+
+```bash
 curl -X POST https://tidepop.in/api/admin/sponsor -H "x-admin-key: $ADMIN_KEY" \
   -H 'content-type: application/json' \
-  -d '{"name":"Acme","logo":"https://acme.com/logo.png","link":"https://acme.com","days":14}'
-
-# or an exact period, and a custom amount
-#  -d '{"name":"Acme","logo":"…","start":"2026-12-20","end":"2027-01-05","paid":4000}'
+  -d '{"slot":"hub_top","name":"Acme","logo":"https://acme.com/logo.png","link":"https://acme.com","days":14}'
+# or an exact period / custom amount:
+#  -d '{"slot":"cove","name":"…","logo":"…","start":"2026-12-20","end":"2027-01-05","paid":4000}'
 ```
 
-```bash
-# all bookings (status booked / live / ended); add &days=30 for a quote
-curl "https://tidepop.in/api/admin/sponsors?days=30" -H "x-admin-key: $ADMIN_KEY"
-```
+If the place is already booked for those dates you get a 409 saying until when.
 
 ```bash
-# cancel one early (id comes from the add/list calls)
+curl "https://tidepop.in/api/admin/sponsors" -H "x-admin-key: $ADMIN_KEY"   # all bookings: booked / live / ended
 curl -X POST https://tidepop.in/api/admin/sponsor/remove -H "x-admin-key: $ADMIN_KEY" \
-  -H 'content-type: application/json' -d '{"id":"…"}'
+  -H 'content-type: application/json' -d '{"id":"…"}'                          # cancel early
 ```
 
-Players read the live sponsor from `GET /api/sponsor`. Bookings that ended
-more than 90 days ago are cleaned up automatically.
+Public reads: `GET /api/sponsors` (live logos by slot), `GET /api/sponsor/slots`
+(when each place is free again). Bookings ended over 90 days ago are cleaned up.

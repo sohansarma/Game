@@ -379,25 +379,57 @@ test('online ludo: a seat nobody plays any more is handed to a bot after a pause
   assert.equal((await call(ps[1], { action: 'move', code: 'XYZ34', moves: ['r'] })).status, 409, 'the absent player cannot move any more');
 });
 
-test('sponsor slot: shows while paid up and vanishes by itself', async () => {
+test('sponsor slots: 8 places, each shows while paid up and vanishes by itself', async () => {
   if (remote) return;
   process.env.ADMIN_KEY = 'team-key';
   const admin = { 'content-type': 'application/json', 'x-admin-key': 'team-key' };
   const add = (b, h = admin) => fetch(base + '/api/admin/sponsor', { method: 'POST', headers: h, body: JSON.stringify(b) }).then(async (r) => ({ status: r.status, body: await r.json() }));
-  assert.equal((await get('/api/sponsor')).body.sponsor, null);
-  assert.equal((await add({ name: 'Acme', logo: 'https://acme.test/l.png', days: 3 }, { 'content-type': 'application/json' })).status, 403);
-  assert.equal((await add({ name: 'Acme', logo: 'http://acme.test/l.png', days: 3 })).status, 400); // https only
-  const past = await add({ name: 'Old Co', logo: 'https://old.test/l.png', start: Date.now() - 5 * 86400000, end: Date.now() - 1000 });
+  const live = async () => (await get('/api/sponsors')).body.sponsors;
+  assert.deepEqual(await live(), {});
+  const acme = { name: 'Acme', logo: 'https://acme.test/l.png', link: 'https://acme.test', slot: 'hub_top', days: 3 };
+  assert.equal((await add(acme, { 'content-type': 'application/json' })).status, 403);
+  assert.equal((await add({ ...acme, logo: 'http://acme.test/l.png' })).status, 400); // https only
+  assert.equal((await add({ ...acme, slot: 'nowhere' })).status, 400);
+  const past = await add({ ...acme, start: Date.now() - 5 * 86400000, end: Date.now() - 1000 });
   assert.equal(past.status, 200);
-  assert.equal((await get('/api/sponsor')).body.sponsor, null); // already over
-  const ok = await add({ name: 'Acme', logo: 'https://acme.test/l.png', link: 'https://acme.test', days: 3 });
-  assert.equal(ok.body.paid, 1500);
-  assert.equal((await get('/api/sponsor')).body.sponsor.name, 'Acme');
+  assert.deepEqual(await live(), {}); // already over
+  const ok = await add(acme);
+  assert.equal(ok.body.paid, 3 * 900, 'place-wise price');
+  assert.equal((await add({ ...acme, name: 'Rival' })).status, 409, 'a place is sold once at a time');
+  const cheap = await add({ ...acme, name: 'Bee', slot: 'cove', days: 30 });
+  assert.equal(cheap.body.paid, 30 * Math.round(250 * 0.6), 'long bookings get a discount');
+  const m = await live();
+  assert.equal(m.hub_top.name, 'Acme');
+  assert.equal(m.cove.name, 'Bee');
+  assert.equal(m.leaderboard, undefined);
+  assert.ok((await get('/api/sponsor/slots')).body.busyUntil.hub_top > Date.now());
   // a booking that ends in 1.2 s is gone after it passes
-  await add({ name: 'Short', logo: 'https://s.test/l.png', days: 1, start: Date.now() - 1000, end: Date.now() + 1200 });
-  await fetch(base + '/api/admin/sponsor/remove', { method: 'POST', headers: admin, body: JSON.stringify({ id: ok.body.id }) });
-  assert.equal((await get('/api/sponsor')).body.sponsor.name, 'Short');
+  await add({ ...acme, name: 'Short', slot: 'league', start: Date.now() - 1000, end: Date.now() + 1200 });
+  assert.equal((await live()).league.name, 'Short');
   await new Promise((r) => setTimeout(r, 1400));
-  assert.equal((await get('/api/sponsor')).body.sponsor, null);
+  assert.equal((await live()).league, undefined);
+  await fetch(base + '/api/admin/sponsor/remove', { method: 'POST', headers: admin, body: JSON.stringify({ id: ok.body.id }) });
+  assert.equal((await live()).hub_top, undefined);
   delete process.env.ADMIN_KEY;
+});
+
+test('advertiser enquiry form: validated, stored for the team, bots ignored', async () => {
+  if (remote) return;
+  const good = { company: 'Acme Ltd', contact: 'Asha', email: 'asha@acme.test', phone: '+91 98765 43210', website: 'https://acme.test', slots: ['hub_top', 'cove'], days: 10, message: 'Hi' };
+  assert.equal((await post('/api/sponsor/inquiry', { ...good, email: 'nope' })).status, 400);
+  assert.equal((await post('/api/sponsor/inquiry', { ...good, slots: [] })).status, 400);
+  assert.equal((await post('/api/sponsor/inquiry', { ...good, slots: ['x'] })).status, 400);
+  assert.equal((await post('/api/sponsor/inquiry', { ...good, days: 0 })).status, 400);
+  assert.equal((await post('/api/sponsor/inquiry', { ...good, website: 'http://acme.test' })).status, 400);
+  const r = await post('/api/sponsor/inquiry', good);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.quote, 10 * Math.round(900 * 0.8) + 10 * Math.round(250 * 0.8));
+  assert.equal((await post('/api/sponsor/inquiry', { ...good, hp: 'spam' })).status, 200); // silently dropped
+  process.env.ADMIN_KEY = 'team-key';
+  assert.equal((await get('/api/admin/inquiries')).status, 403);
+  const list = (await get('/api/admin/inquiries?key=team-key')).body.inquiries;
+  delete process.env.ADMIN_KEY;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].company, 'Acme Ltd');
+  assert.deepEqual(list[0].slots, ['hub_top', 'cove']);
 });
