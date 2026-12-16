@@ -66,11 +66,16 @@ export default class EelsView {
   resize() {
     const { W, H, dpr } = fitCanvas(this.canvas);
     this.W = W; this.H = H; this.dpr = dpr;
-    const top = 46, bottom = Math.max(70, Math.min(96, H * 0.13));
-    const s = Math.floor(Math.min(W - 14, H - top - bottom - 10) / 10) * 10;
-    this.c = s / 10;
-    this.bx = (W - s) / 2; this.by = top + 4; this.bs = s;
-    this.tray = { y: this.by + s + 8, h: bottom - 4 };
+    const top = 46, bottom = Math.max(64, Math.min(84, H * 0.11));
+    // use the full width, then let the squares grow taller to fill the screen
+    const avail = H - top - bottom - 10;
+    const cw = Math.floor(Math.min(W - 8, avail) / 10);
+    const ch = Math.floor(clamp(avail / 10, cw, cw * 1.5));
+    this.c = cw;                       // sizes of pieces, eels and ladders
+    this.cw = cw; this.ch = ch;
+    this.bs = cw * 10; this.bh = ch * 10;
+    this.bx = (W - this.bs) / 2; this.by = top + 4;
+    this.tray = { y: this.by + this.bh + 8, h: bottom - 4 };
   }
 
   sq(n) {
@@ -79,7 +84,7 @@ export default class EelsView {
     }
     const r = Math.floor((n - 1) / 10), k = (n - 1) % 10;
     const col = r % 2 === 0 ? k : 9 - k;
-    return { x: this.bx + (col + 0.5) * this.c, y: this.by + (9 - r + 0.5) * this.c };
+    return { x: this.bx + (col + 0.5) * this.cw, y: this.by + (9 - r + 0.5) * this.ch };
   }
 
   // ------------------------------------------------------------ turn input
@@ -208,7 +213,7 @@ export default class EelsView {
           const mine = ev.p === 0 && !this.sim.party;
           if (mine || this.sim.party) { sfx.fanfare(3); if (!this.reduced) this.fx.confetti(this.W, this.H, 90); } else sfx.coin();
           this.fx.text(at.x, at.y + this.c, `${['', '🥇', '🥈', '🥉', ''][ev.finish]} ${this.race.names[ev.p]} home!`, '#ffe066', 18);
-        } else if (ev.again) this.fx.text(this.W / 2, this.by + this.bs / 2, 'Six! Roll again 🎲', '#fff', 26);
+        } else if (ev.again) this.fx.text(this.W / 2, this.by + this.bh / 2, 'Six! Roll again 🎲', '#fff', 26);
         this.hooks.onChange?.(this.sim);
       },
       tick() {},
@@ -334,35 +339,35 @@ export default class EelsView {
   }
 
   drawBoard(now) {
-    const { ctx, c, bx, by, bs } = this;
+    const { ctx, c, cw, ch, bx, by, bs, bh } = this;
     ctx.save();
     ctx.shadowColor = 'rgba(0,10,40,0.5)'; ctx.shadowBlur = 20; ctx.shadowOffsetY = 8;
-    roundRect(ctx, bx - 5, by - 5, bs + 10, bs + 10, 14);
+    roundRect(ctx, bx - 4, by - 4, bs + 8, bh + 8, 14);
     ctx.fillStyle = '#fff6dd'; ctx.fill();
     ctx.restore();
     ctx.save();
-    roundRect(ctx, bx, by, bs, bs, 10);
+    roundRect(ctx, bx, by, bs, bh, 10);
     ctx.clip();
     const tones = [['#4fd8eb', '#2fb7da'], ['#7fe3c4', '#55c9a9'], ['#ffd27f', '#ffbb5c'], ['#ff9fbf', '#ff7fa5'], ['#b39dff', '#9a80ff']];
     for (let n = 1; n <= SIZE; n++) {
       const { x, y } = this.sq(n);
       const band = tones[Math.floor((n - 1) / 20)];
       ctx.fillStyle = band[n % 2];
-      ctx.fillRect(x - c / 2, y - c / 2, c + 0.5, c + 0.5);
+      ctx.fillRect(x - cw / 2, y - ch / 2, cw + 0.5, ch + 0.5);
     }
     // a soft light sweeping over the water
     if (!this.reduced) {
       const sx = bx + ((now / 4000) % 1.6 - 0.3) * bs;
-      const g = ctx.createLinearGradient(sx - bs * 0.2, by, sx + bs * 0.2, by + bs);
+      const g = ctx.createLinearGradient(sx - bs * 0.2, by, sx + bs * 0.2, by + bh);
       g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, 'rgba(255,255,255,0.16)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = g; ctx.fillRect(bx, by, bs, bs);
+      ctx.fillStyle = g; ctx.fillRect(bx, by, bs, bh);
     }
     ctx.fillStyle = 'rgba(0,40,70,0.45)';
     ctx.font = `800 ${Math.max(8, Math.round(c * 0.26))}px ui-rounded, system-ui, sans-serif`;
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     for (let n = 1; n <= SIZE; n++) {
       const { x, y } = this.sq(n);
-      ctx.fillText(String(n), x - c / 2 + 3, y - c / 2 + 2);
+      ctx.fillText(String(n), x - cw / 2 + 3, y - ch / 2 + 2);
     }
     // the goal
     const g = this.sq(SIZE);
@@ -540,7 +545,7 @@ export default class EelsView {
       const t = (now - b.t0) / life;
       if (t >= 1) { if (key === 'bannerCard') this.bannerCard = null; continue; }
       const inT = clamp(t / 0.18, 0, 1), outT = key === 'endCard' ? 0 : clamp((t - 0.78) / 0.22, 0, 1);
-      const y = this.by + this.bs / 2;
+      const y = this.by + this.bh / 2;
       const x = W / 2 + (1 - ease.outBack(inT)) * -W * 0.6 + ease.inOutCubic(outT) * W * 0.8;
       const w = Math.min(W - 40, 300), h = 78;
       ctx.save();
