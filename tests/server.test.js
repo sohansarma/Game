@@ -378,3 +378,26 @@ test('online ludo: a seat nobody plays any more is handed to a bot after a pause
   assert.ok(a.game.over || JSON.stringify(before) !== JSON.stringify(a.game.tokens) || a.game.turn !== seat);
   assert.equal((await call(ps[1], { action: 'move', code: 'XYZ34', moves: ['r'] })).status, 409, 'the absent player cannot move any more');
 });
+
+test('sponsor slot: shows while paid up and vanishes by itself', async () => {
+  if (remote) return;
+  process.env.ADMIN_KEY = 'team-key';
+  const admin = { 'content-type': 'application/json', 'x-admin-key': 'team-key' };
+  const add = (b, h = admin) => fetch(base + '/api/admin/sponsor', { method: 'POST', headers: h, body: JSON.stringify(b) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  assert.equal((await get('/api/sponsor')).body.sponsor, null);
+  assert.equal((await add({ name: 'Acme', logo: 'https://acme.test/l.png', days: 3 }, { 'content-type': 'application/json' })).status, 403);
+  assert.equal((await add({ name: 'Acme', logo: 'http://acme.test/l.png', days: 3 })).status, 400); // https only
+  const past = await add({ name: 'Old Co', logo: 'https://old.test/l.png', start: Date.now() - 5 * 86400000, end: Date.now() - 1000 });
+  assert.equal(past.status, 200);
+  assert.equal((await get('/api/sponsor')).body.sponsor, null); // already over
+  const ok = await add({ name: 'Acme', logo: 'https://acme.test/l.png', link: 'https://acme.test', days: 3 });
+  assert.equal(ok.body.paid, 1500);
+  assert.equal((await get('/api/sponsor')).body.sponsor.name, 'Acme');
+  // a booking that ends in 1.2 s is gone after it passes
+  await add({ name: 'Short', logo: 'https://s.test/l.png', days: 1, start: Date.now() - 1000, end: Date.now() + 1200 });
+  await fetch(base + '/api/admin/sponsor/remove', { method: 'POST', headers: admin, body: JSON.stringify({ id: ok.body.id }) });
+  assert.equal((await get('/api/sponsor')).body.sponsor.name, 'Short');
+  await new Promise((r) => setTimeout(r, 1400));
+  assert.equal((await get('/api/sponsor')).body.sponsor, null);
+  delete process.env.ADMIN_KEY;
+});

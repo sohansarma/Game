@@ -1001,3 +1001,11 @@ body.cozy[data-vibe="lunar"] .logo::after { content: '🏮'; }
 /* vibe picker: the festive shelf */
 .vibe-head { margin: 14px 0 6px; font-size: 1rem; }
 
+
+/* sponsor slot: small, quiet, never over the games */
+.sponsor-slot { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 16px; min-height: 0; }
+.sponsor-slot:empty { display: none; }
+.sponsor-label { font-size: .68rem; opacity: .65; text-transform: uppercase; letter-spacing: .06em; }
+.sponsor-slot img { display: block; max-height: 32px; max-width: 120px; width: auto; object-fit: contain; opacity: .9; }
+.sponsor-slot a { display: inline-flex; background: rgba(255,255,255,.85); padding: 4px 10px; border-radius: 10px; }
+.sponsor-slot > img { background: rgba(255,255,255,.85); padding: 4px 10px; border-radius: 10px; }

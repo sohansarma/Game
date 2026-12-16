@@ -361,6 +361,12 @@ export async function ghost(board, key) {
   } catch { return null; }
 }
 
+/** The company logo that is paid up right now, or null. Never throws. */
+export async function sponsor() {
+  if (inArtifact()) return null;
+  try { return (await req('/sponsor')).sponsor || null; } catch { return null; }
+}
+
 export async function top(board, key) {
   const sh = await sharedDb();
   if (sh) {

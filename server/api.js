@@ -15,6 +15,7 @@ import WORDREEF_DICT from '../public/js/arcade/wordreef-dict.js';
 
 useDict(WORDREEF_DICT);
 import * as L from '../public/js/league.js';
+import { cleanSponsor, liveSponsor, quote, RATES, DAY } from '../public/js/sponsor.js';
 
 const MAX_BODY = 64 * 1024;
 // a vote needs a real play: 10+ seconds, some input and a score (an empty throwaway run doesn't earn one)
@@ -464,6 +465,17 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
       if (req.method === 'GET' && url.pathname === '/api/league') {
         return send(res, 200, leagueView(url.searchParams.get('playerId')), origin);
       }
+      if (req.method === 'GET' && url.pathname === '/api/sponsor') {
+        // the one company logo that is paid up right now (public; nothing private in it)
+        const s = liveSponsor(db.sponsors, now().getTime());
+        return send(res, 200, { sponsor: s ? { name: s.name, logo: s.logo, link: s.link, end: s.end } : null, at: now().getTime() }, origin);
+      }
+      if (req.method === 'GET' && url.pathname === '/api/admin/sponsors') {
+        if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
+        const t = now().getTime();
+        const list = Object.entries(db.sponsors || {}).map(([id, s]) => ({ id, ...s, status: t < s.start ? 'booked' : t < s.end ? 'live' : 'ended' }));
+        return send(res, 200, { sponsors: list, rates: RATES, quote: quote(Number(url.searchParams.get('days'))) }, origin);
+      }
       if (req.method === 'GET' && url.pathname === '/api/metrics') {
         // daily tallies for the team (needs ADMIN_KEY); nothing per player is ever stored
         if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
@@ -531,6 +543,24 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
       }
       const body = await readBody(req, url.pathname === '/api/account/save' ? MAX_SAVE_BYTES + 8192 : MAX_BODY);
       if (url.pathname.startsWith('/api/account/')) return send(res, 200, await accounts.handle(url.pathname.slice(13), body), origin);
+
+      if (url.pathname === '/api/admin/sponsor' || url.pathname === '/api/admin/sponsor/remove') {
+        if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
+        db.sponsors ||= {};
+        if (url.pathname.endsWith('/remove')) {
+          delete db.sponsors[body.id];
+          store.dirty();
+          return send(res, 200, { ok: true }, origin);
+        }
+        const r = cleanSponsor(body, now().getTime());
+        if (r.error) throw fail(400, r.error);
+        const id = randomBytes(6).toString('hex');
+        db.sponsors[id] = r.sponsor;
+        // forget bookings that ended more than 90 days ago
+        for (const [k, v] of Object.entries(db.sponsors)) if (v.end < now().getTime() - 90 * DAY) delete db.sponsors[k];
+        store.dirty();
+        return send(res, 200, { ok: true, id, ...r.sponsor }, origin);
+      }
 
       switch (url.pathname) {
         case '/api/register': {

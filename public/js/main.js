@@ -1985,6 +1985,24 @@ function wireInstallBanner(el) {
   });
 }
 
+// ---- sponsor slot: one company logo, small, at the bottom of the home screen.
+// Fetched at most every 10 minutes; hidden the moment its paid period ends.
+let sponsorCache = { at: 0, s: null };
+let sponsorTimer = null;
+async function fillSponsor(el) {
+  if (isKid()) return;
+  if (Date.now() - sponsorCache.at > 600000) sponsorCache = { at: Date.now(), s: await api.sponsor() };
+  const s = sponsorCache.s;
+  const slot = $('#u-sponsor', el);
+  if (!slot || !s || s.end <= Date.now() || !el.isConnected) return;
+  const img = `<img src="${esc(s.logo)}" alt="${esc(s.name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
+  slot.innerHTML = `<span class="sponsor-label">Sponsored by</span>${s.link ? `<a href="${esc(s.link)}" target="_blank" rel="sponsored noopener noreferrer" aria-label="${esc(s.name)} (sponsor)">${img}</a>` : img}`;
+  const im = $('img', slot);
+  im.onerror = () => { slot.innerHTML = ''; }; // broken logo link: show nothing
+  clearTimeout(sponsorTimer);
+  sponsorTimer = setTimeout(() => { sponsorCache = { at: 0, s: null }; slot.innerHTML = ''; }, Math.min(s.end - Date.now(), 2 ** 31 - 1));
+}
+
 function showHub() {
   leaveGame();
   setBackground(['#3cc4f0', '#0b4a92']);
@@ -2036,6 +2054,7 @@ function showHub() {
         <button class="card" id="u-album"><span class="emoji" aria-hidden="true">📒</span><b>Sticker album</b><span class="sub">${albumCount(load())} / ${live.STICKERS.length} collected</span></button>
         <button class="card" id="u-wardrobe"><span class="emoji" aria-hidden="true">${live.OUTFIT[load().pipOutfit]?.icon || '🧣'}</span><b>Pip's wardrobe</b><span class="sub">Dress up your otter</span></button>
       </div>
+      <div id="u-sponsor" class="sponsor-slot"></div>
       <p class="center small muted" style="margin-top:14px">${games.length} games · free to play · playing as <b>${esc(s.name)}</b></p>
     </div>`);
   const on = (id, fn) => { const b = $(id, el); if (b) b.onclick = () => { sfx.tap(); fn(); }; };
@@ -2044,6 +2063,7 @@ function showHub() {
   on('#u-account', () => accountMenu());
   on('#u-ad-reward', () => watchRewardAd());
   wireInstallBanner(el);
+  fillSponsor(el);
   // a game just ended and we're back home: a natural break for an ad
   adBreakPoint('home');
   on('#u-cozy', showVibePicker);
