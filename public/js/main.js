@@ -1281,6 +1281,7 @@ let currentRun = null;
 async function pauseMenu() {
   if (!view) return;
   if (currentRun?.kind === 'versus') return versusPause(currentRun);
+  if (currentRun?.kind === 'bubbles') { showHub(); return; }
   const s = load();
   const run = currentRun;
   const r = await modal(`<h2>Paused</h2>
@@ -1288,7 +1289,7 @@ async function pauseMenu() {
     <div class="setting"><span>🎵 Music</span><button class="switch" role="switch" data-k="music" aria-checked="${s.settings.music}"></button></div>`, {
     buttons: [
       { label: '▶ Resume', value: 'resume', cls: 'green' },
-      ...(run?.kind === 'level' || run?.kind === 'deep' || run?.practice || run?.kind === 'arcade' || run?.kind === 'bluffParty' ? [{ label: run?.kind === 'bluffParty' ? '🔀 New deal' : '↻ Restart', value: 'restart', cls: 'blue' }] : []),
+      ...(run?.kind === 'level' || run?.kind === 'deep' || run?.practice || run?.kind === 'arcade' || run?.kind === 'bluffParty' || run?.kind === 'local' ? [{ label: run?.kind === 'bluffParty' ? '🔀 New deal' : run?.kind === 'local' ? '↻ Start over' : '↻ Restart', value: 'restart', cls: 'blue' }] : []),
       ...(run?.kind === 'arcade' && (run.id === 'ludo' || run.id === 'bluff') ? [{ label: '🏳️ Leave table (save score)', value: 'leave', cls: 'blue' }] : []),
       ...(run?.kind === 'bluffOnline' ? [{ label: '🚪 Leave the table (a bot takes your seat)', value: 'leave', cls: 'blue' }] : []),
       { label: '❓ How to play', value: 'help', cls: 'ghost' },
@@ -1302,12 +1303,14 @@ async function pauseMenu() {
     else if (run.kind === 'daily') playMatch({ kind: 'daily', key: run.key, cfg: run.cfg, practice: true });
     else if (run.kind === 'arcade') playArcade(run.id, { daily: run.daily });
     else if (run.kind === 'bluffParty') bluffParty(run.conf);
+    else if (run.kind === 'local') playLocal(run.id, run.makeSim, run.title);
   } else if (r === 'leave') view?.hooks.onQuit?.();
-  else if (r === 'help') { if (run?.kind === 'arcade' || run?.kind === 'bluffParty' || run?.kind === 'bluffOnline') await arcadeHow(run.id); else await howToPlay(); pauseMenu(); }
+  else if (r === 'help') { if (run?.kind === 'arcade' || run?.kind === 'bluffParty' || run?.kind === 'bluffOnline' || run?.kind === 'local') await arcadeHow(run.id); else await howToPlay(); pauseMenu(); }
   else if (r === 'quit') {
     if (run?.kind === 'level') showMap(run.n);
     else if (run?.kind === 'arcade') showHub();
     else if (run?.kind === 'bluffParty') arcadeMenu('bluff');
+    else if (run?.kind === 'local') arcadeMenu(run.id);
     else if (run?.kind === 'bluffOnline') arcadeMenu('bluff'); // the seat stays yours: come back from Bluff → Play online
     else goHome();
   }
@@ -1501,7 +1504,70 @@ const VIEWS = {
   chess: () => import('./arcade/chess-view.js'),
   ludo: () => import('./arcade/ludo-view.js'),
   bluff: () => import('./arcade/bluff-view.js'),
+  tictac: () => import('./arcade/tictac-view.js'),
+  eels: () => import('./arcade/eels-view.js'),
+  quiz: () => import('./arcade/reefquiz-view.js'),
+  words: () => import('./arcade/wordwise-view.js'),
+  solitaire: () => import('./arcade/solitaire-view.js'),
+  wordreef: () => import('./arcade/wordreef-view.js'),
+  carrom: () => import('./arcade/carrom-view.js'),
 };
+
+/** The stress buster: an endless sheet of bubble wrap. No score, no timer. */
+async function playBubbles() {
+  leaveGame();
+  try { history.pushState({ g: 1 }, ''); } catch { /* sandboxed */ }
+  const { default: BubbleWrap } = await import('./arcade/bubblewrap.js');
+  const run = { kind: 'bubbles' };
+  currentRun = run;
+  setBackground(['#80deea', '#3949ab']);
+  const el = showScreen('arcade', `
+    <div class="hud">
+      <button class="icon-btn" id="ar-pause" aria-label="Back to games">←</button>
+      <div class="box grow arcade-hud"><div class="hstat big"><span class="lbl">Stress buster</span><b>🫧 Bubble Wrap</b></div></div>
+    </div>
+    <div class="board-wrap"><canvas id="ar-canvas" aria-label="Bubble wrap: tap or swipe to pop"></canvas></div>
+    <div id="ar-controls" class="arcade-controls"></div>
+    <div class="mode-label">Tap or swipe to pop · nothing to win, nothing to lose</div>`);
+  const save = (pops) => update((d) => { d.bubblePops = pops; });
+  view = new BubbleWrap({ canvas: $('#ar-canvas', el), controls: $('#ar-controls', el), reducedMotion: load().settings.reducedMotion, pops: load().bubblePops || 0, hooks: { onSave: save } });
+  $('#ar-pause', el).onclick = () => { sfx.tap(); save(view?.pops || 0); showHub(); };
+}
+
+/** Offline, unranked games on one phone (pass & play) for the simpler arcade games. */
+async function playLocal(id, makeSim, title) {
+  leaveGame();
+  try { history.pushState({ g: 1 }, ''); } catch { /* sandboxed */ }
+  const g = ARCADE_BY_ID[id];
+  const mod = await VIEWS[id]();
+  const sim = makeSim();
+  const run = { kind: 'local', id, sim, makeSim, title };
+  currentRun = run;
+  setBackground(g.color);
+  const el = showScreen('arcade', `
+    <div class="hud">
+      <button class="icon-btn" id="ar-pause" aria-label="Pause">⏸</button>
+      <div class="box grow arcade-hud" id="ar-hud"></div>
+    </div>
+    <div class="board-wrap"><canvas id="ar-canvas" aria-label="${esc(g.title)} game area"></canvas></div>
+    <div id="ar-controls" class="arcade-controls"></div>
+    <div class="mode-label" id="ar-label">👥 ${esc(title)} · friendly game, not ranked</div>`);
+  applyTable(el, id);
+  const refresh = () => {
+    const box = $('#ar-hud', el);
+    if (box) box.innerHTML = mod.hud(sim).map((h) => `<div class="hstat ${h.warn ? 'warn' : ''} ${h.big ? 'big' : ''}"><span class="lbl">${esc(h.label)}</span><b>${h.value}</b></div>`).join('');
+  };
+  startPlay(id);
+  view = new mod.default({
+    canvas: $('#ar-canvas', el),
+    controls: $('#ar-controls', el),
+    sim,
+    reducedMotion: load().settings.reducedMotion,
+    hooks: { onChange: refresh, onOver: () => arcadeMenu(id), onRound: () => {}, onQuit: () => arcadeMenu(id) },
+  });
+  $('#ar-pause', el).onclick = () => { sfx.tap(); pauseMenu(); };
+  refresh();
+}
 
 function arcadeStats(id) {
   const a = load().arcade || {};
@@ -1520,12 +1586,12 @@ function hubGames() {
   ];
 }
 
-/** Shell Swap first, then the games you play most (or a good starter set), at most 6 + the hot game. */
+/** Shell Swap first, then the games you play most (or a good starter set), at most 8 incl. the hot game. */
 function featuredGames(games, hot) {
   const s = load();
-  const starters = ['tidepop', 'chess', 'ludo', 'bluff', 'stack'];
-  const score = (g) => (s.played?.[g.id] || 0) * 10 + (starters.includes(g.id) ? 6 - starters.indexOf(g.id) : 0);
-  const pick = [games.find((g) => g.id === 'tidepop'), ...games.filter((g) => g.id !== 'tidepop').sort((a, b) => score(b) - score(a))].filter(Boolean).slice(0, 6);
+  const starters = ['tidepop', 'wordreef', 'carrom', 'quiz', 'ludo', 'chess', 'solitaire', 'eels'];
+  const score = (g) => (s.played?.[g.id] || 0) * 10 + (starters.includes(g.id) ? 9 - starters.indexOf(g.id) : 0);
+  const pick = [games.find((g) => g.id === 'tidepop'), ...games.filter((g) => g.id !== 'tidepop').sort((a, b) => score(b) - score(a))].filter(Boolean).slice(0, 8);
   if (hot && !pick.includes(hot)) pick[pick.length - 1] = hot;
   return pick;
 }
@@ -1867,6 +1933,7 @@ function showHub() {
     <div class="scroll">
       <div class="hub-head"><div class="logo small-logo">Tide<span>pop</span></div><div class="hub-timer" aria-live="off">New challenges in <b id="u-timer">${hms(msToReset())}</b></div></div>
       <div id="u-install-slot">${installBannerHtml()}</div>
+      <button class="card relax-card" id="u-bubbles" aria-label="Bubble Wrap: stress buster. Pop bubbles to relax"><span class="relax-bubbles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="emoji" aria-hidden="true">🫧</span><span class="grow"><b>Need a break? Bubble Wrap</b><span class="sub">Stress buster · pop, breathe, relax${s.bubblePops ? ` · ${fmt(s.bubblePops)} popped` : ''}</span></span><span class="relax-go" aria-hidden="true">▶</span></button>
       <h3 class="hub-h">🎮 Games</h3>
       <div class="game-grid">${featuredGames(games, hot).map((g) => {
         const rk = ranks[g.dailyBoard + ':' + dayKey()];
@@ -1910,6 +1977,7 @@ function showHub() {
   on('#u-nudge-x', () => { update((d) => { d.nudgeHiddenUntil = Date.now() + 3 * 86400000; }); showHub(); });
   on('#u-gift', () => (dailyStatus().canClaim ? maybeDailyReward() : toast('Already claimed today – see you tomorrow! 🔥')));
   on('#u-pool', () => showPool());
+  on('#u-bubbles', () => playBubbles());
   on('#u-pass', () => showPass());
   on('#u-advent', () => {
     let res = null;
@@ -2073,6 +2141,9 @@ async function arcadeMenu(id) {
       ...(id === 'ludo' ? [{ label: '👥 Pass & play · 2–4 players (offline)', value: 'party', cls: 'blue' }, { label: '🤖 Quick game vs computer', value: 'cpu', cls: 'blue' }] : []),
       ...(id === 'chess' ? [{ label: `🧩 Daily puzzle${load().chessPuzzles?.days?.[dayKey()] ? ' ✓' : ''}`, value: 'pz-daily', cls: 'green' }, { label: '🧩 Practice puzzles', value: 'pz-more', cls: 'blue' }, { label: '🤖 Play a sea-creature bot', value: 'cpu', cls: 'blue' }, { label: '👥 Pass & play · 2 players (offline)', value: 'party', cls: 'blue' }] : []),
       ...(id === 'bluff' ? [{ label: '🌐 Play online with friends', value: 'online', cls: 'blue' }, { label: '👥 Pass & play · 2–4 players (offline)', value: 'party', cls: 'blue' }] : []),
+      ...(id === 'carrom' ? [{ label: '👥 Pass & play · 2 players', value: 'local-carrom', cls: 'blue' }] : []),
+      ...(id === 'eels' ? [2, 3, 4].map((n) => ({ label: `👥 Pass & play · ${n} players`, value: `local-${n}`, cls: 'blue' })) : []),
+      ...(id === 'tictac' ? [{ label: '👥 Pass & play · classic', value: 'local', cls: 'blue' }, { label: '👥 Pass & play · fading shells', value: 'local-fade', cls: 'blue' }] : []),
       ...(g.board ? [{ label: '👥 Play a friend', value: 'friend', cls: 'blue' }] : []),
       { label: `📅 Daily challenge${today === undefined ? ' (new!)' : ''}`, value: 'daily', cls: 'blue' },
       { label: '🏆 Leaderboard', value: 'lb', cls: 'ghost' },
@@ -2087,13 +2158,24 @@ async function arcadeMenu(id) {
   else if (r === 'online') bluffOnlineMenu();
   else if (r === 'cpu') (id === 'chess' ? chessSetup() : ludoVsComputer());
   else if (r === 'party') (id === 'chess' ? chessParty() : id === 'bluff' ? bluffParty() : ludoParty());
-  else if (r === 'pz-daily' || r === 'pz-more') playChessPuzzle({ daily: r === 'pz-daily' });
+  else if (r === 'local-carrom') {
+    const { CarromParty } = await import('./arcade/carrom.js');
+    playLocal(id, () => new CarromParty(), 'White vs Black');
+  } else if (id === 'eels' && /^local-\d$/.test(r)) {
+    const players = Number(r.slice(6));
+    const { EelsParty } = await import('./arcade/eels.js');
+    playLocal(id, () => new EelsParty({ players }), `${players} players`);
+  } else if (r === 'local' || r === 'local-fade') {
+    const fading = r === 'local-fade';
+    const { TicTacParty } = await import('./arcade/tictac.js');
+    playLocal(id, () => new TicTacParty({ fading }), fading ? 'Fading shells' : 'Classic');
+  } else if (r === 'pz-daily' || r === 'pz-more') playChessPuzzle({ daily: r === 'pz-daily' });
 }
 
 /** Chess, Ludo & Bluff are played on a real-looking wooden table instead of the arcade frame. */
 const TABLE_THEME = '#24170f';
 function applyTable(el, id) {
-  const on = id === 'chess' || id === 'ludo' || id === 'bluff';
+  const on = id === 'chess' || id === 'ludo' || id === 'bluff' || id === 'carrom';
   el.classList.toggle('table-mode', on);
   el.classList.toggle('ludo-clean', id === 'ludo');
   el.classList.toggle('bluff-clean', id === 'bluff');

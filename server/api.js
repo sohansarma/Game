@@ -10,6 +10,10 @@ import { cleanName, nameProblem } from '../public/js/storage.js';
 import { createAccounts, MAX_SAVE_BYTES } from './accounts.js';
 import { createBluffOnline } from './bluff.js';
 import { verifyArcade, gameForBoard } from '../public/js/arcade/index.js';
+import { useDict } from '../public/js/arcade/wordreef.js';
+import WORDREEF_DICT from '../public/js/arcade/wordreef-dict.js';
+
+useDict(WORDREEF_DICT);
 import * as L from '../public/js/league.js';
 
 const MAX_BODY = 64 * 1024;

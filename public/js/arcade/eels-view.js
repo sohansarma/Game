@@ -1,0 +1,573 @@
+// Eels & Ladders renderer: a bright sea board, swaying kelp ladders, wriggly
+// eels, glossy racers that hop square by square, a tumbling 3D die and lots
+// of splash. Turn flow: tap Roll (or the board); bots move on their own.
+import { SIZE, COLOURS, ICONS } from './eels.js';
+import { Particles, Shake, ease, roundRect, fitCanvas, clamp, glossyDisc } from './fx.js';
+import { drawDie as drawDie3D, throwPose } from './table.js';
+import { sfx, haptic } from '../audio.js';
+
+const EEL_COLOURS = [['#7c4dff', '#b388ff'], ['#00bfa5', '#64ffda'], ['#ff6d00', '#ffab40'], ['#d500f9', '#ea80fc'], ['#2979ff', '#82b1ff'], ['#c51162', '#ff80ab'], ['#558b2f', '#aed581'], ['#6d4c41', '#bcaaa4']];
+
+export default class EelsView {
+  constructor({ canvas, controls, sim, hooks, reducedMotion }) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.controls = controls;
+    this.sim = sim;
+    this.hooks = hooks;
+    this.reduced = reducedMotion;
+    this.fx = new Particles();
+    this.shake = new Shake();
+    this.queue = [];
+    this.cur = null;     // running animation step
+    this.die = { value: 1, t0: 0, thrown: false };
+    this.destroyed = false;
+    this.overSent = false;
+    this.decide = null;
+    this.reset(sim.events || []);
+    this.resize();
+    if (typeof ResizeObserver !== 'undefined') { this.obs = new ResizeObserver(() => !this.destroyed && this.resize()); this.obs.observe(canvas); }
+    this.onDown = () => this.rollTap();
+    canvas.addEventListener('pointerdown', this.onDown);
+    this.onKey = (e) => {
+      if (document.querySelector('.modal.open')) return;
+      if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); this.decide ? this.act('keep') : this.rollTap(); }
+      else if (e.key === 'b' && this.decide) this.act('reroll');
+    };
+    window.addEventListener('keydown', this.onKey);
+    this.controls.onclick = (e) => { const b = e.target.closest('[data-a]'); if (b) this.act(b.dataset.a); };
+    this.last = performance.now();
+    this.loop = this.loop.bind(this);
+    this.raf = requestAnimationFrame(this.loop);
+    this.banner();
+    this.renderControls();
+  }
+
+  destroy() {
+    this.destroyed = true;
+    cancelAnimationFrame(this.raf);
+    this.obs?.disconnect();
+    this.canvas.removeEventListener('pointerdown', this.onDown);
+    window.removeEventListener('keydown', this.onKey);
+    this.controls.onclick = null;
+  }
+
+  get race() { return this.sim.race; }
+
+  /** New board: draw racers where they stand, minus moves still to animate. */
+  reset(pending = []) {
+    const r = this.race;
+    this.shown = r.pos.slice();
+    for (let i = pending.length - 1; i >= 0; i--) this.shown[pending[i].p] = pending[i].from;
+    this.eelStyle = Object.keys(r.board.eels).map((_, i) => EEL_COLOURS[(i + this.sim.raceNo * 3) % EEL_COLOURS.length]);
+    this.playEvents(pending);
+  }
+
+  resize() {
+    const { W, H, dpr } = fitCanvas(this.canvas);
+    this.W = W; this.H = H; this.dpr = dpr;
+    const top = 46, bottom = Math.max(70, Math.min(96, H * 0.13));
+    const s = Math.floor(Math.min(W - 14, H - top - bottom - 10) / 10) * 10;
+    this.c = s / 10;
+    this.bx = (W - s) / 2; this.by = top + 4; this.bs = s;
+    this.tray = { y: this.by + s + 8, h: bottom - 4 };
+  }
+
+  sq(n) {
+    if (n <= 0) {
+      return { x: this.bx + this.c * 0.9, y: this.tray.y + this.tray.h / 2 };
+    }
+    const r = Math.floor((n - 1) / 10), k = (n - 1) % 10;
+    const col = r % 2 === 0 ? k : 9 - k;
+    return { x: this.bx + (col + 0.5) * this.c, y: this.by + (9 - r + 0.5) * this.c };
+  }
+
+  // ------------------------------------------------------------ turn input
+  rollTap() {
+    if (this.busy() || this.decide) return;
+    if (!this.sim.myTurn()) return;
+    const res = this.sim.roll();
+    if (!res.ok) return;
+    this.hooks.onChange?.(this.sim);
+    if (res.decide) {
+      this.throwDie(res.decide, true, () => {
+        this.decide = res.decide;
+        sfx.bad(); haptic(20);
+        this.renderControls();
+      });
+      this.renderControls();
+      return;
+    }
+    this.handle(res);
+  }
+
+  act(a) {
+    if (a === 'roll') return this.rollTap();
+    if (!this.decide || this.busy()) return;
+    const res = a === 'reroll' ? this.sim.reroll() : this.sim.keep();
+    if (!res.ok) return;
+    if (a === 'reroll') { sfx.special(); this.fx.bubbles(this.die.x || this.W - 60, this.die.y || this.tray.y + 30, 16, 40); }
+    this.decide = null;
+    this.hooks.onChange?.(this.sim);
+    this.handle(res, a === 'keep');
+  }
+
+  handle(res, alreadyThrown) {
+    const evs = res.events;
+    this.playEvents(evs, alreadyThrown ? 1 : 0);
+    if (res.end) this.queueEnd(res.end, res.next || []);
+    this.renderControls();
+  }
+
+  busy() { return !!this.cur || this.queue.length > 0; }
+
+  playEvents(list, skipFirstThrow = 0) {
+    list.forEach((ev, i) => {
+      const fast = ev.p !== 0 && !this.sim.party;
+      if (!(skipFirstThrow && i === 0)) this.queue.push({ dur: fast ? 420 : 560, start: () => this.throwDie(ev.die, false, null, ev), tick: () => {}, wait: true });
+      else if (ev.rerolled) this.queue.push({ dur: 520, start: () => this.throwDie(ev.die, false, null, ev), tick: () => {} });
+      this.queueMove(ev, fast);
+    });
+  }
+
+  throwDie(value, now, after, ev) {
+    const t0 = performance.now();
+    this.die = { ...this.die, value, t0, thrown: true, owner: ev ? ev.p : this.race.turn };
+    sfx.dice();
+    if (now) this.queue.push({ dur: 560, start() {}, tick() {}, done: after });
+  }
+
+  queueMove(ev, fast) {
+    const hop = this.reduced ? 40 : fast ? 95 : 150;
+    // the path square by square (bouncing back off 100)
+    const path = [];
+    let n = ev.from;
+    const forward = Math.min(SIZE, ev.from + ev.die) - ev.from;
+    for (let k = 0; k < forward; k++) path.push(++n);
+    for (let k = 0; k < ev.die - forward; k++) path.push(--n);
+    this.queue.push({
+      dur: hop * path.length,
+      start: () => { this.moving = { p: ev.p, x: 0, y: 0, lift: 0 }; },
+      tick: (t) => {
+        const f = t * path.length;
+        const i = Math.min(path.length - 1, Math.floor(f));
+        const a = this.sq(i === 0 ? ev.from : path[i - 1]), b = this.sq(path[i]);
+        const u = f - Math.floor(f);
+        const local = i === Math.floor(f) ? u : 1;
+        this.moving.x = a.x + (b.x - a.x) * ease.inOutCubic(local);
+        this.moving.y = a.y + (b.y - a.y) * ease.inOutCubic(local);
+        this.moving.lift = Math.sin(local * Math.PI) * this.c * 0.45;
+        if (i !== this.moving.hopIdx) { this.moving.hopIdx = i; if (!fast) sfx.tap(); }
+      },
+      done: () => {
+        this.shown[ev.p] = ev.land;
+        this.moving = null;
+        const at = this.sq(ev.land);
+        if (!this.reduced) this.fx.bubbles(at.x, at.y + this.c * 0.3, 4, this.c * 0.4);
+        if (ev.bounce && ev.p === 0) this.fx.text(at.x, at.y - this.c, 'Bounce!', '#fff', 18);
+      },
+    });
+    if (ev.via === 'ladder') {
+      this.queue.push({
+        dur: fast ? 520 : 760,
+        start: () => { this.moving = { p: ev.p, x: 0, y: 0, lift: 0 }; sfx.special(); if (ev.p === 0 || this.sim.party) haptic(15); },
+        tick: (t) => {
+          const a = this.sq(ev.land), b = this.sq(ev.to), e = ease.inOutCubic(t);
+          this.moving.x = a.x + (b.x - a.x) * e; this.moving.y = a.y + (b.y - a.y) * e;
+          this.moving.lift = Math.sin(t * Math.PI) * this.c * 0.3;
+        },
+        done: () => {
+          this.shown[ev.p] = ev.to; this.moving = null;
+          const b = this.sq(ev.to);
+          this.fx.stars(b.x, b.y, 10, this.c);
+          this.fx.text(b.x, b.y - this.c * 0.8, `+${ev.to - ev.land} 🪜`, '#ffe066', 20);
+        },
+      });
+    } else if (ev.via === 'eel') {
+      const idx = Object.keys(this.race.board.eels).indexOf(String(ev.land));
+      this.queue.push({
+        dur: fast ? 640 : 980,
+        start: () => { this.moving = { p: ev.p, x: 0, y: 0, lift: 0 }; this.gulp = { head: ev.land, t0: performance.now() }; sfx.bad(); if (ev.p === 0 || this.sim.party) { this.shake.kick(0.6); haptic(40); } },
+        tick: (t) => {
+          const pt = this.eelPoint(ev.land, ev.to, ease.inOutCubic(t), idx, performance.now());
+          this.moving.x = pt.x; this.moving.y = pt.y; this.moving.lift = 0;
+        },
+        done: () => {
+          this.shown[ev.p] = ev.to; this.moving = null; this.gulp = null;
+          const b = this.sq(ev.to);
+          this.fx.bubbles(b.x, b.y, 10, this.c * 0.6);
+          this.fx.text(b.x, b.y - this.c * 0.8, `−${ev.land - ev.to} 🐍`, '#ffb3c7', 20);
+        },
+      });
+    }
+    this.queue.push({
+      dur: ev.again || ev.finish ? 380 : fast ? 60 : 160,
+      start: () => {
+        const at = this.sq(ev.to);
+        if (ev.finish) {
+          const mine = ev.p === 0 && !this.sim.party;
+          if (mine || this.sim.party) { sfx.fanfare(3); if (!this.reduced) this.fx.confetti(this.W, this.H, 90); } else sfx.coin();
+          this.fx.text(at.x, at.y + this.c, `${['', '🥇', '🥈', '🥉', ''][ev.finish]} ${this.race.names[ev.p]} home!`, '#ffe066', 18);
+        } else if (ev.again) this.fx.text(this.W / 2, this.by + this.bs / 2, 'Six! Roll again 🎲', '#fff', 26);
+        this.hooks.onChange?.(this.sim);
+      },
+      tick() {},
+    });
+  }
+
+  queueEnd(end, next) {
+    this.queue.push({
+      dur: 1500,
+      start: () => {
+        const won = this.sim.party || end.place === 1;
+        if (!this.sim.party && end.place === 1) { sfx.win(); if (!this.reduced) this.fx.confetti(this.W, this.H, 130); }
+        else if (!this.sim.party && end.place >= 3) sfx.lose();
+        this.endCard = { text: this.sim.party ? end.reason : end.place === 1 ? '🏆 You won the board!' : `You came ${['', '1st', '2nd', '3rd', '4th'][end.place]}`, sub: this.sim.party ? '' : `+${end.gained}${end.bonus ? ` · 🫧 bonus +${end.bonus}` : ''}`, t0: performance.now(), won };
+      },
+      tick() {},
+      done: () => {
+        this.endCard = null;
+        if (this.sim.party) {
+          this.sim.newRace();
+          this.reset([]);
+          this.banner();
+          this.renderControls();
+          this.hooks.onChange?.(this.sim);
+          return;
+        }
+        this.hooks.onRound?.(end);
+        if (this.sim.over) { this.finish(); return; }
+        this.reset(next);
+        this.banner();
+        this.renderControls();
+        this.hooks.onChange?.(this.sim);
+      },
+    });
+  }
+
+  finish() { if (!this.overSent) { this.overSent = true; this.hooks.onOver?.(); } }
+
+  banner() {
+    this.bannerCard = { text: this.sim.party ? `Race ${this.sim.raceNo}` : `Board ${this.sim.raceNo} of 5`, sub: this.sim.party ? `${this.race.names[this.race.turn]} starts` : `vs ${this.race.names.slice(1).join(', ')}`, t0: performance.now() };
+  }
+
+  renderControls() {
+    const r = this.race;
+    const who = r.turn;
+    let html;
+    if (this.decide) {
+      html = `<div class="eel-ctl"><span class="eel-status">🐍 A <b>${this.decide}</b> lands in an eel's mouth!</span>
+        <div class="row" style="gap:8px;justify-content:center"><button class="btn sm green" data-a="reroll">🫧 Reroll (${r.bubbles[who]} left)</button><button class="btn sm ghost" data-a="keep">Take the eel</button></div></div>`;
+    } else if (!this.busy() && this.sim.myTurn() && !r.over) {
+      const name = this.sim.party ? `${ICONS[who]} ${r.names[who]}` : 'Your turn';
+      html = `<div class="eel-ctl"><button class="btn green eel-roll" data-a="roll" style="--c:${COLOURS[who]}">🎲 Roll · ${name}</button></div>`;
+    } else {
+      html = `<div class="eel-ctl"><span class="eel-status">${r.over ? 'Race over!' : (who === 0 && !this.sim.party ? '🐚 Your shell is hopping…' : `${ICONS[who]} ${r.names[who]} is moving…`)}</span></div>`;
+    }
+    if (html !== this.lastCtl) { this.controls.innerHTML = html; this.lastCtl = html; }
+  }
+
+  // ------------------------------------------------------------ main loop
+  loop(now) {
+    if (this.destroyed) return;
+    this.raf = requestAnimationFrame(this.loop);
+    const dt = Math.min(0.05, (now - this.last) / 1000);
+    this.last = now;
+    if (!this.cur && this.queue.length) { this.cur = this.queue.shift(); this.cur.t0 = now; this.cur.start?.(); }
+    if (this.cur) {
+      const t = clamp((now - this.cur.t0) / (this.reduced ? Math.min(this.cur.dur, 200) : this.cur.dur), 0, 1);
+      this.cur.tick?.(t);
+      if (t >= 1) { const c = this.cur; this.cur = null; c.done?.(); if (!this.busy()) this.renderControls(); }
+    }
+    if (this.sim.over && !this.busy() && !this.sim.party) this.finish();
+    this.fx.update(dt);
+    this.draw(now, dt);
+  }
+
+  draw(now, dt) {
+    const { ctx, W, H, dpr } = this;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    this.drawRacers(now);
+    ctx.save();
+    this.shake.apply(ctx, dt);
+    this.drawBoard(now);
+    this.drawLadders(now);
+    this.drawEels(now);
+    this.drawTray(now);
+    this.drawTokens(now);
+    ctx.restore();
+    this.drawDie(now);
+    this.fx.draw(ctx);
+    this.drawCards(now);
+  }
+
+  drawRacers(now) {
+    const { ctx, W } = this;
+    const r = this.race;
+    const n = r.seats.length;
+    const w = (W - 12 - (n - 1) * 6) / n;
+    for (let i = 0; i < n; i++) {
+      const x = 6 + i * (w + 6), y = 4, h = 38;
+      const active = r.turn === i && !r.over;
+      ctx.save();
+      roundRect(ctx, x, y, w, h, 12);
+      ctx.fillStyle = active ? 'rgba(255,255,255,0.25)' : 'rgba(0,20,60,0.35)';
+      ctx.fill();
+      if (active) { ctx.lineWidth = 2.5; ctx.strokeStyle = COLOURS[i]; ctx.stroke(); }
+      glossyDisc(ctx, x + 17, y + h / 2, 11, '#ffffff', COLOURS[i]);
+      ctx.font = '12px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(ICONS[i], x + 17, y + h / 2 + 1);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#fff';
+      ctx.font = `800 ${w < 90 ? 10 : 11}px ui-rounded, system-ui, sans-serif`;
+      const nm = r.names[i];
+      ctx.fillText(nm.length > 11 ? nm.split(' ').pop().slice(0, 10) : nm, x + 32, y + 13);
+      ctx.font = '700 10px ui-rounded, system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      const fin = r.finished.indexOf(i);
+      ctx.fillText(fin >= 0 ? `${['🥇', '🥈', '🥉', '4th'][fin]} home` : `▸ ${this.shown[i] || 'start'}${r.bubbles[i] ? ` · ${'🫧'.repeat(Math.min(3, r.bubbles[i]))}` : ''}`, x + 32, y + 27);
+      ctx.restore();
+    }
+  }
+
+  drawBoard(now) {
+    const { ctx, c, bx, by, bs } = this;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,10,40,0.5)'; ctx.shadowBlur = 20; ctx.shadowOffsetY = 8;
+    roundRect(ctx, bx - 5, by - 5, bs + 10, bs + 10, 14);
+    ctx.fillStyle = '#fff6dd'; ctx.fill();
+    ctx.restore();
+    ctx.save();
+    roundRect(ctx, bx, by, bs, bs, 10);
+    ctx.clip();
+    const tones = [['#4fd8eb', '#2fb7da'], ['#7fe3c4', '#55c9a9'], ['#ffd27f', '#ffbb5c'], ['#ff9fbf', '#ff7fa5'], ['#b39dff', '#9a80ff']];
+    for (let n = 1; n <= SIZE; n++) {
+      const { x, y } = this.sq(n);
+      const band = tones[Math.floor((n - 1) / 20)];
+      ctx.fillStyle = band[n % 2];
+      ctx.fillRect(x - c / 2, y - c / 2, c + 0.5, c + 0.5);
+    }
+    // a soft light sweeping over the water
+    if (!this.reduced) {
+      const sx = bx + ((now / 4000) % 1.6 - 0.3) * bs;
+      const g = ctx.createLinearGradient(sx - bs * 0.2, by, sx + bs * 0.2, by + bs);
+      g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, 'rgba(255,255,255,0.16)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.fillRect(bx, by, bs, bs);
+    }
+    ctx.fillStyle = 'rgba(0,40,70,0.45)';
+    ctx.font = `800 ${Math.max(8, Math.round(c * 0.26))}px ui-rounded, system-ui, sans-serif`;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    for (let n = 1; n <= SIZE; n++) {
+      const { x, y } = this.sq(n);
+      ctx.fillText(String(n), x - c / 2 + 3, y - c / 2 + 2);
+    }
+    // the goal
+    const g = this.sq(SIZE);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = `${Math.round(c * 0.62)}px system-ui`;
+    ctx.fillText('👑', g.x, g.y + 2 + Math.sin(now / 400) * 2);
+    ctx.restore();
+  }
+
+  drawLadders(now) {
+    const { ctx, c } = this;
+    for (const [a, b] of Object.entries(this.race.board.ladders)) {
+      const p = this.sq(+a), q = this.sq(b);
+      const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy);
+      const nx = -dy / len, ny = dx / len, w = c * 0.2;
+      const sway = this.reduced ? 0 : Math.sin(now / 900 + +a) * c * 0.05;
+      ctx.save();
+      ctx.lineCap = 'round';
+      // shadow
+      ctx.strokeStyle = 'rgba(0,30,40,0.25)'; ctx.lineWidth = c * 0.12;
+      for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(p.x + nx * w * s + 3, p.y + ny * w * s + 4); ctx.lineTo(q.x + nx * w * s + 3, q.y + ny * w * s + 4); ctx.stroke(); }
+      // rungs
+      ctx.strokeStyle = '#c98a3a'; ctx.lineWidth = c * 0.08;
+      const rungs = Math.max(2, Math.round(len / (c * 0.42)));
+      for (let k = 1; k < rungs; k++) {
+        const t = k / rungs, mx = p.x + dx * t + nx * sway * Math.sin(t * Math.PI), my = p.y + dy * t + ny * sway * Math.sin(t * Math.PI);
+        ctx.beginPath(); ctx.moveTo(mx - nx * w, my - ny * w); ctx.lineTo(mx + nx * w, my + ny * w); ctx.stroke();
+      }
+      // kelp rails
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        for (let k = 0; k <= 16; k++) {
+          const t = k / 16, off = sway * Math.sin(t * Math.PI);
+          const x = p.x + dx * t + nx * (w * s + off), y = p.y + dy * t + ny * (w * s + off);
+          if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = '#2e7d32'; ctx.lineWidth = c * 0.11; ctx.stroke();
+        ctx.strokeStyle = '#8bd65a'; ctx.lineWidth = c * 0.05; ctx.stroke();
+      }
+      // a little leaf at the top
+      ctx.fillStyle = '#7ccf4b';
+      ctx.beginPath(); ctx.ellipse(q.x + nx * w, q.y + ny * w - c * 0.05, c * 0.14, c * 0.06, Math.atan2(dy, dx) + 0.8, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  /** A point along eel i from its head (t=0) to its tail (t=1). */
+  eelPoint(head, tail, t, i, now) {
+    const p = this.sq(head), q = this.sq(tail);
+    const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+    const amp = Math.min(this.c * 0.55, len * 0.18) * (i % 2 ? 1 : -1);
+    const wig = this.reduced ? 0 : Math.sin(now / 500 + i) * this.c * 0.12;
+    const off = Math.sin(t * Math.PI * 2) * amp + Math.sin(t * Math.PI * 4 + now / 300) * wig * t;
+    return { x: p.x + dx * t + nx * off, y: p.y + dy * t + ny * off };
+  }
+
+  drawEels(now) {
+    const { ctx, c } = this;
+    const eels = Object.entries(this.race.board.eels);
+    eels.forEach(([h, t], i) => {
+      const head = +h;
+      const [dark, light] = this.eelStyle[i] || EEL_COLOURS[0];
+      const N = 26;
+      const pts = Array.from({ length: N + 1 }, (_, k) => this.eelPoint(head, t, k / N, i, now));
+      ctx.save();
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      // body: thick to thin
+      for (const [col, scale, dyo] of [['rgba(0,20,40,0.25)', 1, 3], [dark, 1, 0], [light, 0.45, -1]]) {
+        for (let k = 0; k < N; k++) {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = Math.max(1, c * 0.34 * (1 - (k / N) * 0.75) * scale);
+          ctx.beginPath(); ctx.moveTo(pts[k].x, pts[k].y + dyo); ctx.lineTo(pts[k + 1].x, pts[k + 1].y + dyo); ctx.stroke();
+        }
+      }
+      // spots
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      for (let k = 4; k < N - 2; k += 4) { ctx.beginPath(); ctx.arc(pts[k].x, pts[k].y, c * 0.04, 0, Math.PI * 2); ctx.fill(); }
+      // head
+      const p = pts[0], d = pts[2];
+      const ang = Math.atan2(p.y - d.y, p.x - d.x);
+      const gulping = this.gulp?.head === head;
+      const open = gulping ? 0.6 : 0.15 + 0.1 * Math.sin(now / 350 + i);
+      ctx.translate(p.x, p.y); ctx.rotate(ang);
+      ctx.fillStyle = dark;
+      ctx.beginPath(); ctx.ellipse(0, 0, c * 0.3, c * 0.22, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#3a0010';
+      ctx.beginPath(); ctx.moveTo(c * 0.05, 0); ctx.arc(c * 0.05, 0, c * 0.25, -open, open); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#fff';
+      for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(-c * 0.02, s * c * 0.11, c * 0.075, 0, Math.PI * 2); ctx.fill(); }
+      ctx.fillStyle = '#111';
+      for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(0, s * c * 0.11, c * 0.035, 0, Math.PI * 2); ctx.fill(); }
+      ctx.restore();
+    });
+  }
+
+  drawTray() {
+    const { ctx, W } = this;
+    const { y, h } = this.tray;
+    ctx.save();
+    roundRect(ctx, this.bx, y, this.bs, h, 16);
+    ctx.fillStyle = 'rgba(0,30,70,0.35)'; ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.font = '700 11px ui-rounded, system-ui, sans-serif';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.fillText('START', this.bx + 10, y + 6);
+    ctx.restore();
+  }
+
+  drawTokens(now) {
+    const { ctx, c } = this;
+    const r = this.race;
+    const order = r.seats.map((_, i) => i).sort((a, b) => (a === r.turn) - (b === r.turn));
+    const R = Math.max(8, c * 0.3);
+    for (const i of order) {
+      let x, y, lift = 0;
+      if (this.moving?.p === i) ({ x, y, lift } = this.moving);
+      else {
+        const at = this.shown[i];
+        ({ x, y } = this.sq(at));
+        const same = r.seats.map((_, j) => j).filter((j) => this.shown[j] === at && this.moving?.p !== j);
+        if (same.length > 1 || at <= 0) {
+          const k = same.indexOf(i);
+          if (at <= 0) { x += k * R * 2.3 + c * 0.6; }
+          else { const off = c * 0.2; x += [-off, off, -off, off][k]; y += [-off, -off, off, off][k]; }
+        }
+      }
+      const active = r.turn === i && !r.over && !this.moving;
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,20,40,0.3)';
+      ctx.beginPath(); ctx.ellipse(x, y + R * 0.8, R * 0.85, R * 0.3, 0, 0, Math.PI * 2); ctx.fill();
+      const bob = active && !this.reduced ? Math.abs(Math.sin(now / 260)) * R * 0.3 : 0;
+      const yy = y - lift - bob;
+      if (active) {
+        ctx.strokeStyle = COLOURS[i]; ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.5 + 0.5 * Math.sin(now / 200);
+        ctx.beginPath(); ctx.arc(x, y + R * 0.6, R * 1.15, 0, Math.PI * 2); ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      glossyDisc(ctx, x, yy, R, '#ffffff', COLOURS[i]);
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(x, yy, R, 0, Math.PI * 2); ctx.stroke();
+      ctx.font = `${Math.round(R * 1.05)}px system-ui`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(ICONS[i], x, yy + 1);
+      ctx.restore();
+    }
+  }
+
+  drawDie(now) {
+    const { ctx } = this;
+    const size = Math.min(48, this.tray.h * 0.62);
+    const cx = this.bx + this.bs - size * 0.9, cy = this.tray.y + this.tray.h / 2;
+    this.die.x = cx; this.die.y = cy;
+    const t = this.die.thrown ? (now - this.die.t0) / 560 : 1;
+    const colour = COLOURS[this.die.owner ?? 0];
+    if (t < 1 && !this.reduced) {
+      const pose = throwPose(t, cx - this.bs * 0.45, cy - 40, cx, cy);
+      drawDie3D(ctx, pose.x, pose.y - pose.z * size * 0.8, size * (1 + pose.z * 0.25), this.die.value, pose.spin, 0.3, undefined, undefined);
+    } else {
+      const canTap = this.sim.myTurn() && !this.busy() && !this.decide;
+      ctx.save();
+      if (canTap) { ctx.shadowColor = colour; ctx.shadowBlur = 16 + 8 * Math.sin(now / 250); }
+      drawDie3D(ctx, cx, cy - (canTap && !this.reduced ? Math.abs(Math.sin(now / 300)) * 3 : 0), size, this.die.value, 0, 0);
+      ctx.restore();
+    }
+  }
+
+  drawCards(now) {
+    const { ctx, W } = this;
+    for (const key of ['bannerCard', 'endCard']) {
+      const b = this[key];
+      if (!b) continue;
+      const life = key === 'endCard' ? 1500 : 1600;
+      const t = (now - b.t0) / life;
+      if (t >= 1) { if (key === 'bannerCard') this.bannerCard = null; continue; }
+      const inT = clamp(t / 0.18, 0, 1), outT = key === 'endCard' ? 0 : clamp((t - 0.78) / 0.22, 0, 1);
+      const y = this.by + this.bs / 2;
+      const x = W / 2 + (1 - ease.outBack(inT)) * -W * 0.6 + ease.inOutCubic(outT) * W * 0.8;
+      const w = Math.min(W - 40, 300), h = 78;
+      ctx.save();
+      ctx.globalAlpha = 1 - outT;
+      roundRect(ctx, x - w / 2, y - h / 2, w, h, 20);
+      const g = ctx.createLinearGradient(0, y - h / 2, 0, y + h / 2);
+      if (key === 'endCard' && !b.won) { g.addColorStop(0, '#5c6bc0'); g.addColorStop(1, '#283593'); }
+      else { g.addColorStop(0, '#ffca28'); g.addColorStop(1, '#ff7043'); }
+      ctx.fillStyle = g; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = '900 22px ui-rounded, system-ui, sans-serif';
+      ctx.fillText(b.text, x, y - (b.sub ? 12 : 0));
+      if (b.sub) { ctx.font = '700 13px ui-rounded, system-ui, sans-serif'; ctx.fillText(b.sub.length > 44 ? b.sub.slice(0, 43) + '…' : b.sub, x, y + 16); }
+      ctx.restore();
+    }
+  }
+}
+
+export function hud(sim) {
+  if (sim.party) return [{ label: 'Race', value: String(sim.raceNo), big: true }, { label: 'Wins', value: sim.wins.map((w, i) => `${ICONS[i]}${w}`).join(' ') }];
+  return [
+    { label: 'Score', value: sim.score.toLocaleString('en-US'), big: true },
+    { label: 'Board', value: `${sim.raceNo}/5` },
+    { label: 'Bubbles', value: sim.race.bubbles[0] ? '🫧'.repeat(sim.race.bubbles[0]) : '–', warn: !sim.race.bubbles[0] },
+  ];
+}
+
+export const HOW = `<div class="tip">🎲 Tap <b>Roll</b> (or the board) and race your shell from start to the 👑 on square 100 before the three sea bots.</div>
+<div class="tip">🪜 Land at the foot of a <b>kelp ladder</b> to climb it. Land in an <b>eel's mouth</b> and you slide down to its tail.</div>
+<div class="tip">🫧 When your roll would feed you to an eel, spend a <b>bubble</b> to roll again. Win a board to earn one back; leftover bubbles score 25 each at the end.</div>
+<div class="tip">🏁 You need the exact number to reach 100 – too much and you bounce back. A 6 rolls again. Five boards make a cup: 1st place scores big!</div>`;

@@ -5,8 +5,59 @@ import { name as chessSq } from '../public/js/arcade/chess.js';
 
 import { aiChoose as ludoAI } from '../public/js/arcade/ludo.js';
 import { autoStep as bluffStep } from '../public/js/arcade/bluff.js';
+import { useDict } from '../public/js/arcade/wordreef.js';
+import { botShot } from '../public/js/arcade/carrom.js';
+import WORDREEF_DICT from '../public/js/arcade/wordreef-dict.js';
+
+useDict(WORDREEF_DICT);
+
+function quizBot(sim, rng) {
+  const q = sim.q;
+  if (!q) { sim.quit(); return; }
+  if (sim.fifty && rng.next() < 0.1) { sim.useFifty(); return; }
+  if (sim.skips && rng.next() < 0.03) { sim.skip(); return; }
+  if (rng.next() < 0.05) { sim.timeout(); return; }
+  const live = [0, 1, 2, 3].filter((i) => !q.removed.includes(i));
+  sim.answer(rng.next() < 0.8 ? q.answer : rng.pick(live), rng.int(q.limit + 1));
+}
 
 export const BOTS = {
+  // Aims like a middling bot from the bottom line.
+  carrom(sim, rng) {
+    if (sim.log.length > 120) { sim.quit(); return; }
+    const s = botShot(sim.board, 0.7, rng);
+    const c = (v) => Math.max(-10000, Math.min(10000, v));
+    if (!sim.shoot(s.x, c(s.dx), c(s.dy), s.power).ok) sim.quit();
+  },
+  // Plays the longest word it can see (up to 6 letters), shuffles when stuck.
+  wordreef(sim, rng) {
+    const w = sim.findWord(3, rng.next() < 0.5 ? 4 : 6);
+    if (w) sim.play(w.path);
+    else if (!sim.shuffle().ok) sim.quit();
+  },
+  // Greedy: hints first, then draw; gives up after a few passes.
+  solitaire(sim) {
+    if (sim.moves > 1200 || sim.passes > 3) { sim.quit(); return; }
+    if (sim.canAutoFinish()) { const m = sim.autoStep(); sim.move(m.from, m.n, m.to); return; }
+    const h = sim.hint();
+    if (h) sim.move(h.from, h.n, h.to);
+    else if (!sim.draw().ok) sim.quit();
+  },
+  // Knows the answer about 80% of the time, sometimes uses a lifeline.
+  quiz: quizBot,
+  words: quizBot,
+  // Rolls; rerolls away from eels while it has bubbles.
+  eels(sim) {
+    if (sim.canDecide()) sim.reroll();
+    else if (sim.myTurn()) sim.roll();
+    else sim.quit();
+  },
+  // Random legal cells; it soon loses to the ladder.
+  tictac(sim, rng) {
+    const free = sim.g.legal();
+    if (!free.length || sim.log.length > 400) { sim.quit(); return; }
+    sim.place(rng.pick(free));
+  },
   // Plays the human seat with the same logic the table's bots use.
   bluff(sim, rng) {
     if (!bluffStep(sim, rng, 0.6).ok) sim.quit();

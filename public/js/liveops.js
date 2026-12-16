@@ -20,6 +20,10 @@ export const MISSION_POOL = [
   { id: 'bluff', text: () => 'Play a round of Bluff', goal: 1, cur: (m) => ((m.ids || []).includes('bluff') ? 1 : 0) },
   { id: 'tower', text: () => 'Build a Reef Tower', goal: 1, cur: (m) => ((m.ids || []).includes('stack') ? 1 : 0) },
   { id: 'cove', text: () => 'Visit your Cozy Cove', goal: 1, cur: (m) => m.cove || 0 },
+  { id: 'wordreef', text: () => 'Spell your way through a Word Reef dive', goal: 1, cur: (m) => ((m.ids || []).includes('wordreef') ? 1 : 0) },
+  { id: 'carrom', text: () => 'Play a board of Carrom', goal: 1, cur: (m) => ((m.ids || []).includes('carrom') ? 1 : 0) },
+  { id: 'brainy', text: () => 'Play Reef Quiz or Word Wise', goal: 1, cur: (m) => ((m.ids || []).some((i) => i === 'quiz' || i === 'words') ? 1 : 0) },
+  { id: 'cards', text: () => 'Deal a game of Shell Solitaire', goal: 1, cur: (m) => ((m.ids || []).includes('solitaire') ? 1 : 0) },
 ];
 
 /** The 3 missions for a day: one easy, two rotating (same for everyone). */
@@ -153,6 +157,13 @@ export const STICKERS = [
   { id: 'g-ludo', icon: '🎲', name: 'Ludo', page: 0, game: 'ludo' },
   { id: 'g-bluff', icon: '🃏', name: 'Bluff', page: 0, game: 'bluff' },
   { id: 'g-stack', icon: '🗼', name: 'Reef Tower', page: 0, game: 'stack' },
+  { id: 'g-wordreef', icon: '🔤', name: 'Word Reef', page: 0, game: 'wordreef' },
+  { id: 'g-carrom', icon: '🎯', name: 'Carrom', page: 0, game: 'carrom' },
+  { id: 'g-solitaire', icon: '🂡', name: 'Shell Solitaire', page: 0, game: 'solitaire' },
+  { id: 'g-quiz', icon: '🧠', name: 'Reef Quiz', page: 0, game: 'quiz' },
+  { id: 'g-words', icon: '📖', name: 'Word Wise', page: 0, game: 'words' },
+  { id: 'g-eels', icon: '🪜', name: 'Eels & Ladders', page: 0, game: 'eels' },
+  { id: 'g-tictac', icon: '⭕', name: 'Tic-Tac-Shell', page: 0, game: 'tictac' },
   // page 2 – shallows (common)
   ...[['🐟', 'Minnow'], ['🐠', 'Clownfish'], ['🦐', 'Shrimp'], ['🐌', 'Sea snail'], ['🦀', 'Hermit crab'], ['⭐', 'Starfish'], ['🪼', 'Moon jelly'], ['🐚', 'Conch'], ['🪸', 'Brain coral'], ['🦆', 'Sea duck'], ['🐸', 'Tide-pool frog'], ['🦞', 'Lobster']]
     .map(([icon, name], i) => ({ id: `s${i}`, icon, name, page: 1, rarity: 'common' })),
