@@ -537,8 +537,9 @@ function authForm({ title, intro = '', fields, submit, footer = '', onSubmit }) 
   return modal(`<h2>${title}</h2>${intro}
     <form class="auth-form" novalidate>
       ${fields.map((f) => `<label class="auth-field"><span>${f.label}</span>
-        <div class="auth-input"><input name="${f.k}" type="${f.type || 'text'}" autocomplete="${f.auto || 'off'}" ${f.type === 'password' ? 'minlength="8"' : ''} autocapitalize="none" spellcheck="false" required>
-        ${f.type === 'password' ? '<button type="button" class="auth-eye" aria-label="Show password">👁️</button>' : ''}</div></label>`).join('')}
+        <div class="auth-input"><input name="${f.k}" type="${f.type || 'text'}" autocomplete="${f.auto || 'off'}" ${f.place ? `placeholder="${f.place}"` : ''} ${f.type === 'password' ? 'minlength="8"' : ''} autocapitalize="none" spellcheck="false" required aria-describedby="hint-${f.k}">
+        ${f.type === 'password' ? '<button type="button" class="auth-eye" aria-label="Show password">👁️</button>' : ''}</div>
+        ${f.hint || f.check ? `<small class="auth-hint" id="hint-${f.k}">${f.hint || ''}</small>` : ''}</label>`).join('')}
       <p class="auth-msg small" role="alert"></p>
       <button class="btn green auth-go" type="submit">${submit}</button>
       ${footer}
@@ -548,8 +549,35 @@ function authForm({ title, intro = '', fields, submit, footer = '', onSubmit }) 
       const form = $('.auth-form', sheet), msg = $('.auth-msg', sheet), go = $('.auth-go', sheet);
       for (const eye of $$('.auth-eye', sheet)) eye.onclick = () => { const i = eye.previousElementSibling; i.type = i.type === 'password' ? 'text' : 'password'; };
       setTimeout(() => form.querySelector('input')?.focus(), 50);
+      // live checks: the problem shows under the box it belongs to
+      const checkField = (f, show) => {
+        const input = form.elements[f.k], hint = $(`#hint-${f.k}`, sheet);
+        if (!f.check || !input || !hint) return true;
+        const res = input.value ? f.check(input.value) : null;
+        const bad = !!res && show;
+        input.closest('.auth-input').classList.toggle('bad', bad);
+        input.setAttribute('aria-invalid', bad ? 'true' : 'false');
+        hint.classList.toggle('bad', bad);
+        if (!bad) { hint.innerHTML = f.hint || ''; return !res; }
+        hint.innerHTML = esc(res.msg);
+        if (res.fix) {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'auth-fix'; b.textContent = `Use “${res.fix}”`;
+          b.onpointerdown = (e) => e.preventDefault(); // keep focus in the box so the hint doesn't redraw under the tap
+          b.onclick = () => { input.value = res.fix; checkField(f, true); form.elements[fields[fields.indexOf(f) + 1]?.k]?.focus(); };
+          hint.append(' ', b);
+        }
+        return false;
+      };
+      for (const f of fields) {
+        const input = form.elements[f.k];
+        if (!f.check || !input) continue;
+        input.addEventListener('input', () => checkField(f, input.value.length >= 3 || /[^a-z0-9_.]/i.test(input.value)));
+        input.addEventListener('blur', () => checkField(f, true));
+      }
       form.onsubmit = async (e) => {
         e.preventDefault();
+        if (!fields.every((f) => checkField(f, true))) { msg.textContent = ''; const bad = form.querySelector('[aria-invalid="true"]'); bad?.focus(); return; }
         const vals = Object.fromEntries(new FormData(form).entries());
         go.disabled = true;
         msg.textContent = 'One moment…';
@@ -579,13 +607,28 @@ async function showRecoveryCode(code, first) {
   });
 }
 
+/** Client copy of the server's username rules, with a suggested fix. */
+function usernameCheck(raw) {
+  const u = raw.trim();
+  const clean = (x) => x.toLowerCase().replace(/[^a-z0-9_.]/g, '').replace(/\.{2,}/g, '.').replace(/^[._]+|[._]+$/g, '').slice(0, 20);
+  if (u.includes('@')) {
+    const fix = clean(u.split('@')[0]);
+    return { msg: "A username isn't an email – no email needed here.", fix: fix.length >= 3 ? fix : null };
+  }
+  if (/[^a-z0-9_.]/i.test(u)) { const fix = clean(u); return { msg: 'Only letters, numbers, _ and . please.', fix: fix.length >= 3 ? fix : null }; }
+  if (u.length < 3) return { msg: 'At least 3 characters.' };
+  if (u.length > 20) return { msg: 'At most 20 characters.', fix: clean(u) };
+  if (/^[._]|[._]$|\.\./.test(u)) return { msg: "Can't start or end with . or _", fix: clean(u).length >= 3 ? clean(u) : null };
+  return null;
+}
+
 async function openSignUp() {
   if ((await askAge()) === 'u13') { toast('Accounts are for players 13 and older – your progress stays safe on this device'); return null; }
   const r = await authForm({
     title: '☁️ Create your account',
     intro: '<p class="small muted">Free. Keeps your levels, scores and shells safe, and lets you play on any phone, tablet or computer. No email needed.</p>',
     fields: [
-      { k: 'username', label: 'Username', auto: 'username' },
+      { k: 'username', label: 'Username', auto: 'username', place: 'e.g. reef_star', hint: 'Not your email – just a name: letters, numbers, _ or .', check: usernameCheck },
       { k: 'password', label: 'Password (8+ characters)', type: 'password', auto: 'new-password' },
     ],
     submit: 'Create account',

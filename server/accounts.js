@@ -25,6 +25,8 @@ export const USERNAME_RE = /^[a-z0-9_.]{3,20}$/;
 export function usernameProblem(u) {
   if (typeof u !== 'string') return 'Pick a username';
   const n = u.trim().toLowerCase();
+  if (n.includes('@')) return "A username isn't an email – just pick a name, like reef_star";
+  if (n.length < 3 || n.length > 20) return 'Usernames are 3–20 characters long';
   if (!USERNAME_RE.test(n)) return 'Usernames are 3–20 letters, numbers, _ or .';
   if (/^[._]|[._]$|\.\./.test(n)) return "Usernames can't start or end with . or _";
   return nameProblem(n.replace(/[._]/g, ' ')) && nameProblem(n.replace(/[._]/g, ' ')) !== 'Include at least one letter' ? 'Please pick a different username' : null;
