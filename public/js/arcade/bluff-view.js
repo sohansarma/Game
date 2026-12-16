@@ -11,6 +11,7 @@ const MEDAL = ['', '🥇', '🥈', '🥉', '4️⃣'];
 // screen slots: 0 bottom (whoever holds the phone), 1 left, 2 top, 3 right
 const SLOTS = { 2: [0, 2], 3: [0, 1, 3], 4: [0, 1, 2, 3] };
 import { woodTexture, softShadow } from './table.js';
+import { fitText } from './fx.js';
 import { sfx, haptic } from '../audio.js';
 import { load } from '../storage.js';
 
@@ -305,7 +306,7 @@ export default class BluffView {
   // ---------------------------------------------------------------- layout
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = pixelRatio(2.5);
+    const dpr = pixelRatio(3);
     this.dpr = dpr;
     this.W = rect.width; this.H = rect.height;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
@@ -1211,7 +1212,7 @@ export default class BluffView {
       ctx.lineWidth = 3; ctx.strokeStyle = s.color; ctx.stroke();
       ctx.fillStyle = s.color;
       ctx.fillText(s.text, 0, 0);
-      if (s.sub) { ctx.font = '600 12px system-ui, sans-serif'; ctx.fillStyle = '#fff3d6'; ctx.fillText(s.sub, 0, fs / 2 + 8); }
+      if (s.sub) { ctx.fillStyle = '#fff3d6'; fitText(ctx, s.sub, 0, fs / 2 + 8, w - 20, 12, '600 {s}px system-ui, sans-serif'); }
       ctx.restore();
     }
   }

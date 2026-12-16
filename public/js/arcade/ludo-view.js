@@ -12,6 +12,7 @@ import { load, update } from '../storage.js';
 
 const REACTIONS = ['😂', '😎', '😤', '😭', '🎉', '🙏'];
 import { woodTexture, softShadow, drawDie as drawDie3D, throwPose } from './table.js';
+import { fitText } from './fx.js';
 
 const FILL = { red: '#d62f2f', green: '#2e8b3e', yellow: '#f5b800', blue: '#1b62c4' };
 const DARK = { red: '#8e1414', green: '#17521f', yellow: '#a87a00', blue: '#0c3678' };
@@ -206,7 +207,7 @@ export default class LudoView {
   // ---------------- layout
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = pixelRatio(2.5);
+    const dpr = pixelRatio(3);
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
@@ -666,25 +667,23 @@ export default class LudoView {
       ctx.textAlign = p.right ? 'right' : 'left';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#fff';
-      ctx.font = '800 14px ui-rounded, system-ui, sans-serif';
       // Team Up: a 🤝 badge with your partner's colour
       const nm = (g.rules?.teams ? '🤝 ' : '') + this.label(seat);
-      ctx.fillText(nm, tx, p.y + p.h * 0.36, p.w - 62);
+      fitText(ctx, nm, tx, p.y + p.h * 0.36, p.w - 62, 14, '800 {s}px ui-rounded, system-ui, sans-serif', { min: 10 });
       if (g.rules?.teams) {
         const partner = (seat + 2) % 4;
         ctx.fillStyle = ['#e53935', '#43a047', '#fdd835', '#1e88e5'][partner] || '#fff';
         ctx.beginPath(); ctx.arc(p.right ? tx - Math.min(p.w - 62, ctx.measureText(nm).width) - 10 : tx + Math.min(p.w - 62, ctx.measureText(nm).width) + 10, p.y + p.h * 0.36, 5, 0, Math.PI * 2); ctx.fill();
       }
-      ctx.font = '600 12px system-ui, sans-serif';
       ctx.fillStyle = active ? '#ffd45e' : 'rgba(255,255,255,0.7)';
       const home = g.tokens[seat].filter((x) => x === HOME).length;
       let sub = `home ${home}/4`;
       if (place >= 0) sub = `🏆 ${['1st', '2nd', '3rd', '4th'][place]} place`;
       else if (active) {
         const mine = this.isLocal(seat) && !this.busy();
-        sub = mine && this.sim.canRoll() ? '🎲 Tap the dice' : mine && this.sim.canMove() ? `Rolled ${g.roll} · move a token` : this.die.rollT0 && this.die.seat === seat && !this.anim ? 'rolling…' : 'playing…';
+        sub = mine && this.sim.canRoll() ? (p.w - 62 < 90 ? '🎲 Roll!' : '🎲 Tap the dice') : mine && this.sim.canMove() ? `Rolled ${g.roll} · move a token` : this.die.rollT0 && this.die.seat === seat && !this.anim ? 'rolling…' : 'playing…';
       }
-      ctx.fillText(sub, tx, p.y + p.h * 0.7, p.w - 62);
+      fitText(ctx, sub, tx, p.y + p.h * 0.7, p.w - 62, 12, '700 {s}px ui-rounded, system-ui, sans-serif', { min: 9 });
       ctx.restore();
     });
     this.drawTray(now);
@@ -747,10 +746,9 @@ export default class LudoView {
       roundedRect(ctx, this.W / 2 - w / 2, cy - 20, w, 40, 20);
       ctx.fill();
       ctx.fillStyle = '#fff';
-      ctx.font = '800 14px ui-rounded, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(this.note, this.W / 2, cy, w - 16);
+      fitText(ctx, this.note, this.W / 2, cy, w - 16, 14, '800 {s}px ui-rounded, system-ui, sans-serif');
       ctx.globalAlpha = 1;
     }
   }

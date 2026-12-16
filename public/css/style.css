@@ -78,6 +78,8 @@ p { line-height: 1.45; }
 /* buttons */
 button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
 button:focus-visible, [tabindex]:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+/* headings get focus programmatically on screen change (for screen readers) – no visible ring */
+[tabindex="-1"]:focus, [tabindex="-1"]:focus-visible { outline: none; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 52px; padding: 0 22px; border-radius: 999px; font-weight: 800; font-size: 1.1rem;
@@ -100,6 +102,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: 3px solid var(--gold);
 
 /* top bar */
 .topbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.topbar > h2 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: clamp(1rem, 4.6vw, 1.4rem); }
 .pill {
   display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
   background: var(--panel); border: 2px solid var(--line); font-weight: 800; font-size: .95rem; white-space: nowrap;
@@ -370,6 +373,7 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
 .colour-btn small { font-size: .7rem; font-weight: 600; opacity: .8; }
 .chess-moves { width: 100%; overflow-x: auto; white-space: nowrap; font-size: .85rem; padding: 4px 2px; scrollbar-width: none; }
 .chess-moves::-webkit-scrollbar { display: none; }
+.chess-moves .muted { font-family: ui-rounded, system-ui, sans-serif; }
 .chess-moves .mv { margin-right: 10px; }
 .chess-btns { justify-content: center; gap: 6px; flex-wrap: wrap; }
 .chess-btns .btn { padding: 0 10px; }
@@ -445,6 +449,10 @@ body.cozy .table-mode { box-shadow: inset 0 0 160px rgba(0,8,30,.55); }
 .auth-input input:focus { border-color: var(--gold, #ffd45e); }
 .auth-eye { width: 46px; border-radius: 12px; border: 2px solid rgba(255,255,255,.2); background: rgba(0,0,0,.15); font-size: 1.1rem; }
 .auth-msg { min-height: 1.2em; margin: 0; }
+.auth-hint { display: block; margin-top: 6px; font-size: .8rem; font-weight: 600; opacity: .75; line-height: 1.35; }
+.auth-hint.bad { color: #ffb3b3; opacity: 1; }
+.auth-input.bad input, .auth-input.bad input:focus { border-color: #ff8a80; }
+.auth-fix { margin-left: 4px; padding: 3px 10px; border-radius: 999px; border: 1.5px solid #ffd45e; background: rgba(255,212,94,.15); color: #ffe08a; font: inherit; font-weight: 800; cursor: pointer; }
 .auth-msg.bad { color: #ffb3b3; }
 .auth-form a, .modal a { color: var(--gold, #ffd45e); font-weight: 800; }
 .recovery-code { font-family: ui-monospace, Menlo, monospace; font-size: 1.15rem; font-weight: 900; letter-spacing: .04em; padding: 14px; border-radius: 12px; background: rgba(0,0,0,.3); border: 2px dashed var(--gold, #ffd45e); user-select: all; -webkit-user-select: all; margin: 8px 0; word-break: break-all; }
@@ -888,7 +896,7 @@ body.reduced-motion .rs-fish { display: none; }
 
 /* ---- Shell Solitaire ---- */
 .sol-ctl { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
-.sol-stat { font-weight: 800; font-size: .85rem; opacity: .85; }
+.sol-stat { font-weight: 800; font-size: .85rem; opacity: .85; white-space: nowrap; text-align: center; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sol-auto { animation: eel-pulse 1s ease-in-out infinite; }
 
 /* ---- Word Reef ---- */

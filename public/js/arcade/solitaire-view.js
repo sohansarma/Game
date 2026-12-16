@@ -256,7 +256,7 @@ export default class SolitaireView {
     const auto = s.canAutoFinish();
     const html = `<div class="sol-ctl">
       <button class="btn sm ghost" data-a="undo" ${s.history.length && !s.over ? '' : 'disabled'}>↶ Undo</button>
-      ${auto ? '<button class="btn sm green sol-auto" data-a="auto">✨ Finish it!</button>' : `<span class="sol-stat">🐚 ${s.foundCount}/52 home · ${s.moves} moves</span>`}
+      ${auto ? '<button class="btn sm green sol-auto" data-a="auto">✨ Finish it!</button>' : `<span class="sol-stat">🐚 ${s.foundCount}/52 · ${s.moves} move${s.moves === 1 ? '' : 's'}</span>`}
       <button class="btn sm ghost" data-a="hint" ${s.over ? 'disabled' : ''}>💡 Hint</button></div>`;
     if (html !== this.lastCtl) { this.controls.innerHTML = html; this.lastCtl = html; }
   }

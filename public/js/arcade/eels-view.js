@@ -2,7 +2,7 @@
 // eels, glossy racers that hop square by square, a tumbling 3D die and lots
 // of splash. Turn flow: tap Roll (or the board); bots move on their own.
 import { SIZE, COLOURS, ICONS } from './eels.js';
-import { Particles, Shake, ease, roundRect, fitCanvas, clamp, glossyDisc } from './fx.js';
+import { Particles, Shake, ease, roundRect, fitCanvas, clamp, glossyDisc, fitText } from './fx.js';
 import { drawDie as drawDie3D, throwPose } from './table.js';
 import { sfx, haptic } from '../audio.js';
 
@@ -320,13 +320,15 @@ export default class EelsView {
       ctx.fillText(ICONS[i], x + 17, y + h / 2 + 1);
       ctx.textAlign = 'left';
       ctx.fillStyle = '#fff';
-      ctx.font = `800 ${w < 90 ? 10 : 11}px ui-rounded, system-ui, sans-serif`;
       const nm = r.names[i];
-      ctx.fillText(nm.length > 11 ? nm.split(' ').pop().slice(0, 10) : nm, x + 32, y + 13);
-      ctx.font = '700 10px ui-rounded, system-ui, sans-serif';
+      const room = w - 36;
+      // long names: use the last word ("Coral Crab" -> "Crab") before shrinking
+      ctx.font = '800 9px ui-rounded, system-ui, sans-serif';
+      const label = ctx.measureText(nm).width <= room || !nm.includes(' ') ? nm : /^Player \d$/.test(nm) ? `P${nm.slice(-1)}` : nm.split(' ').pop();
+      fitText(ctx, label, x + 32, y + 13, room, 11, '800 {s}px ui-rounded, system-ui, sans-serif', { min: 8 });
       ctx.fillStyle = 'rgba(255,255,255,0.75)';
       const fin = r.finished.indexOf(i);
-      ctx.fillText(fin >= 0 ? `${['🥇', '🥈', '🥉', '4th'][fin]} home` : `▸ ${this.shown[i] || 'start'}${r.bubbles[i] ? ` · ${'🫧'.repeat(Math.min(3, r.bubbles[i]))}` : ''}`, x + 32, y + 27);
+      fitText(ctx, fin >= 0 ? `${['🥇', '🥈', '🥉', '4th'][fin]} home` : `${this.shown[i] ? `sq ${this.shown[i]}` : 'start'}${r.bubbles[i] ? ` · 🫧${r.bubbles[i]}` : ''}`, x + 32, y + 27, room, 10, '700 {s}px ui-rounded, system-ui, sans-serif', { min: 8 });
       ctx.restore();
     }
   }
@@ -550,9 +552,8 @@ export default class EelsView {
       ctx.fillStyle = g; ctx.fill();
       ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
       ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.font = '900 22px ui-rounded, system-ui, sans-serif';
-      ctx.fillText(b.text, x, y - (b.sub ? 12 : 0));
-      if (b.sub) { ctx.font = '700 13px ui-rounded, system-ui, sans-serif'; ctx.fillText(b.sub.length > 44 ? b.sub.slice(0, 43) + '…' : b.sub, x, y + 16); }
+      fitText(ctx, b.text, x, y - (b.sub ? 12 : 0), w - 28, 22, '900 {s}px ui-rounded, system-ui, sans-serif');
+      if (b.sub) fitText(ctx, b.sub, x, y + 16, w - 28, 13, '700 {s}px ui-rounded, system-ui, sans-serif');
       ctx.restore();
     }
   }

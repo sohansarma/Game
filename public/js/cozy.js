@@ -16,7 +16,7 @@ import { pixelRatio, isPhone } from './perf.js';
 import { onAudioReady, setNightAudio } from './audio.js';
 import { Scene } from './scenes.js';
 
-let cfg = { cozy: 'off', cozySound: 'rain', cozyVol: 0.6, thunder: true, cozyWindow: true, sleepTimer: 0, reducedMotion: false };
+let cfg = { cozy: 'on', cozySound: 'rain', cozyVol: 0.05, thunder: true, cozyWindow: true, sleepTimer: 0, reducedMotion: false };
 let active = false;
 let audio = null; // { ctx, bus, nodes, timers }
 let thunderTimer = null;

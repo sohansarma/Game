@@ -4,8 +4,9 @@
 //    times a second, and every game here redraws its whole canvas each frame.
 //    Nothing needs more than 60, so we wrap requestAnimationFrame and skip the
 //    extra vsyncs. It drops to 30 fps when the battery is low and not charging.
-// 2. Resolution cap. Canvas fill cost grows with devicePixelRatio squared;
-//    pixelRatio() keeps phones at <= 2x (a 3x screen was drawing 2.25x the pixels).
+// 2. Resolution. Game boards draw at the screen's real pixel density (up to
+//    3x) so text and pieces stay sharp; a lower ratio gets stretched by the
+//    browser and looks soft. Background scenes ask for less (pixelRatio(2)).
 
 const nativeRaf = window.requestAnimationFrame?.bind(window);
 const nativeCancel = window.cancelAnimationFrame?.bind(window);
@@ -42,10 +43,10 @@ if (nativeRaf && nativeCancel) {
 
 const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
-/** devicePixelRatio, capped. `max` is the desktop cap; phones never go above 2. */
+/** devicePixelRatio, capped at `max` (never above 3). Game boards pass 3 to stay crisp. */
 export function pixelRatio(max = 2) {
   const dpr = window.devicePixelRatio || 1;
-  return Math.min(dpr, coarse ? Math.min(max, 2) : max);
+  return Math.min(dpr, max, 3);
 }
 
 /** True on touch devices: used to turn off costly extras like soft shadows. */

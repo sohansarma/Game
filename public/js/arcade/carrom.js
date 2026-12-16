@@ -9,7 +9,7 @@ import { Rng } from '../rng.js';
 import { seedCheck } from './fx.js';
 
 export const SIZE = 1000;
-export const COIN_R = 17, STRIKER_R = 23, POCKET_R = 36, POCKET_AT = 46;
+export const COIN_R = 20, STRIKER_R = 27, POCKET_R = 36, POCKET_AT = 46;
 export const BASE = [858, 142];          // striker line y for side 0 (bottom) and side 1 (top)
 export const XMIN = 190, XMAX = 810;
 export const MAXV = 34;                  // striker speed at full power (units per tick)

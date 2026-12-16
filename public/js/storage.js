@@ -78,7 +78,7 @@ export function defaultSave() {
     blocksRun: null, // in-progress endless run { seed, log }
     achievements: {},
     stats: { matches: 0, specials: 0, rainbows: 0, bestCascade: 0, levelsWon: 0, gamesPlayed: 0, lines: 0, perfectClears: 0, bestCombo: 0, specialCombos: 0, shellsCleared: 0, kelpCut: 0, bigFinishes: 0, bestWinStreak: 0, inkCleared: 0, preBoostersUsed: 0 },
-    settings: { sfx: true, voice: true, music: true, haptics: true, reducedMotion: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches, leaderboard: true, analytics: true, cozy: 'off', cozySound: 'rain', cozyVol: 0.6, thunder: true, cozyWindow: true, sleepTimer: 0 },
+    settings: { sfx: true, voice: true, music: true, haptics: true, reducedMotion: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches, leaderboard: true, analytics: true, cozy: 'on', cozyLast: 'on', cozySound: 'rain', cozyVol: 0.05, cozyVolSet: true, thunder: true, cozyWindow: true, sleepTimer: 0 },
     pending: [], // unsent leaderboard submissions
   };
 }
@@ -105,6 +105,8 @@ function migrate(data) {
   const out = { ...base, ...data };
   for (const k of ['boosters', 'daily', 'blocks', 'stats', 'settings']) out[k] = { ...base[k], ...(data[k] || {}) };
   if (!Array.isArray(out.pending)) out.pending = [];
+  // vibe sounds now start soft (5%); move anyone still on the old 60% default once
+  if (!data.settings?.cozyVolSet) { if (out.settings.cozyVol === 0.6) out.settings.cozyVol = 0.05; out.settings.cozyVolSet = true; }
   return out;
 }
 
