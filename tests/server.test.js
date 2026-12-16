@@ -386,6 +386,8 @@ test('sponsor slots: 8 places, each shows while paid up and vanishes by itself',
   const add = (b, h = admin) => fetch(base + '/api/admin/sponsor', { method: 'POST', headers: h, body: JSON.stringify(b) }).then(async (r) => ({ status: r.status, body: await r.json() }));
   const live = async () => (await get('/api/sponsors')).body.sponsors;
   assert.deepEqual(await live(), {});
+  const toggle = (on) => fetch(base + '/api/admin/sponsor/toggle', { method: 'POST', headers: admin, body: JSON.stringify({ on }) }).then((r) => r.status);
+  assert.equal(await toggle(true), 200);
   const acme = { name: 'Acme', logo: 'https://acme.test/l.png', link: 'https://acme.test', slot: 'hub_top', days: 3 };
   assert.equal((await add(acme, { 'content-type': 'application/json' })).status, 403);
   assert.equal((await add({ ...acme, logo: 'http://acme.test/l.png' })).status, 400); // https only
@@ -410,6 +412,11 @@ test('sponsor slots: 8 places, each shows while paid up and vanishes by itself',
   assert.equal((await live()).league, undefined);
   await fetch(base + '/api/admin/sponsor/remove', { method: 'POST', headers: admin, body: JSON.stringify({ id: ok.body.id }) });
   assert.equal((await live()).hub_top, undefined);
+  // the master switch hides every logo without touching the bookings
+  await add({ ...acme, name: 'Again' });
+  assert.equal((await live()).hub_top.name, 'Again');
+  assert.equal(await toggle(false), 200);
+  assert.deepEqual(await live(), {});
   delete process.env.ADMIN_KEY;
 });
 

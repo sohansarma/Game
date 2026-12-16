@@ -1005,7 +1005,6 @@ body.cozy[data-vibe="lunar"] .logo::after { content: '🏮'; }
 /* sponsor slots: small, quiet, never over the games; empty slots take no space */
 .sponsor-slot { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 12px 0 4px; }
 .sponsor-slot:empty { display: none; }
-.sponsor-label { font-size: .68rem; opacity: .65; text-transform: uppercase; letter-spacing: .06em; }
 .sponsor-slot img { display: block; max-height: 32px; max-width: 120px; width: auto; object-fit: contain; opacity: .92; }
 .sponsor-slot a { display: inline-flex; }
 .sponsor-slot a, .sponsor-slot > img { background: rgba(255,255,255,.85); padding: 4px 10px; border-radius: 10px; }

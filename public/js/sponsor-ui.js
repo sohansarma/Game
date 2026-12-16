@@ -26,7 +26,7 @@ async function fill(el) {
   if (!s || s.end <= Date.now() || !el.isConnected || el.firstChild) return;
   const img = `<img src="${esc(s.logo)}" alt="${esc(s.name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
   el.dataset.end = s.end;
-  el.innerHTML = `<span class="sponsor-label">Sponsored by</span>${s.link ? `<a href="${esc(s.link)}" target="_blank" rel="sponsored noopener noreferrer" aria-label="${esc(s.name)} (sponsor)">${img}</a>` : img}`;
+  el.innerHTML = `${s.link ? `<a href="${esc(s.link)}" target="_blank" rel="sponsored noopener noreferrer" aria-label="${esc(s.name)} (sponsor)">${img}</a>` : img}`;
   el.querySelector('img').onerror = () => { el.innerHTML = ''; }; // broken logo link: show nothing
 }
 

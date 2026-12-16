@@ -7,6 +7,19 @@ screens hide it at the exact end time). A place is sold to one company at a
 time. Nothing shows for a place with no sponsor, and logos are hidden for
 players under 13 and inside claude.ai.
 
+## Master switch (OFF by default)
+
+Logos are **not shown anywhere until you switch them on**. Bookings can be
+added while it is off; they simply stay hidden. Logos appear on their own,
+with no label, just the logo.
+
+```bash
+curl -X POST https://tidepop.in/api/admin/sponsor/toggle -H "x-admin-key: $ADMIN_KEY" \
+  -H 'content-type: application/json' -d '{"on":true}'    # {"on":false} switches off again
+```
+
+`GET /api/admin/sponsors` shows the current state in `on`.
+
 ## Places and prices (₹ per day for a 1-day booking; `public/js/sponsor.js`)
 
 | Slot id | Where | Per day |
@@ -56,5 +69,5 @@ curl -X POST https://tidepop.in/api/admin/sponsor/remove -H "x-admin-key: $ADMIN
   -H 'content-type: application/json' -d '{"id":"…"}'                          # cancel early
 ```
 
-Public reads: `GET /api/sponsors` (live logos by slot), `GET /api/sponsor/slots`
+Public reads: `GET /api/sponsors` (live logos by slot, empty while the switch is off), `GET /api/sponsor/slots`
 (when each place is free again). Bookings ended over 90 days ago are cleaned up.

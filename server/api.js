@@ -467,7 +467,7 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
       }
       if (req.method === 'GET' && url.pathname === '/api/sponsors') {
         // the logos that are paid up right now, by slot (public; nothing private in it)
-        const live = liveSponsors(db.sponsors, now().getTime());
+        const live = db.settings?.sponsorsOn === true ? liveSponsors(db.sponsors, now().getTime()) : {}; // off until the team switches it on
         const out = {};
         for (const [slot, x] of Object.entries(live)) out[slot] = { name: x.name, logo: x.logo, link: x.link, end: x.end };
         return send(res, 200, { sponsors: out, at: now().getTime() }, origin);
@@ -483,7 +483,7 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
         if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
         const t = now().getTime();
         const list = Object.entries(db.sponsors || {}).map(([id, s]) => ({ id, ...s, status: t < s.start ? 'booked' : t < s.end ? 'live' : 'ended' }));
-        return send(res, 200, { sponsors: list, slots: SLOTS }, origin);
+        return send(res, 200, { on: db.settings?.sponsorsOn === true, sponsors: list, slots: SLOTS }, origin);
       }
       if (req.method === 'GET' && url.pathname === '/api/admin/inquiries') {
         if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
@@ -582,6 +582,14 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
         db.inquiries[id] = { at: now().getTime(), status: 'new', company, contact, email, phone, website, message, slots, days, startWish, quote: q.total };
         store.dirty();
         return send(res, 200, { ok: true, quote: q.total }, origin);
+      }
+      if (url.pathname === '/api/admin/sponsor/toggle') {
+        // master switch for showing logos in the game (off by default)
+        if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
+        if (typeof body.on !== 'boolean') throw fail(400, 'send {"on": true} or {"on": false}');
+        (db.settings ||= {}).sponsorsOn = body.on;
+        store.dirty();
+        return send(res, 200, { ok: true, on: body.on }, origin);
       }
       if (url.pathname === '/api/admin/sponsor' || url.pathname === '/api/admin/sponsor/remove') {
         if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
