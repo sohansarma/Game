@@ -189,7 +189,7 @@ async function showVibePicker() {
       ${card('off', '☀️', 'Sunny reef', 'Sunlit water, light rays and a passing school of fish – the daytime look')}
       ${VIBES.map((v) => card(v.id, v.icon, v.name, v.desc)).join('')}
     </div>
-    <div class="range-row"><span>🔈</span><input type="range" id="vp-vol" min="0" max="100" value="${Math.round((st.cozyVol ?? 0.6) * 100)}" aria-label="Ambience volume"><span>🔊</span></div>
+    <div class="range-row"><span>🔈</span><input type="range" id="vp-vol" min="0" max="100" value="${Math.round((st.cozyVol ?? 0.05) * 100)}" aria-label="Ambience volume"><span>🔊</span></div>
     <p class="small" style="margin:4px 0">⏲️ Sleep timer</p>
     <div class="seg" id="vp-sleep">${[[0, 'Off'], [15, '15 min'], [30, '30 min'], [60, '1 h'], [90, '1½ h']].map(([v, l]) => `<button class="seg-btn ${Number(st.sleepTimer || 0) === v ? 'on' : ''}" data-v="${v}">${l}</button>`).join('')}</div>
     <label class="vibe-auto"><input type="checkbox" id="vp-night" ${st.cozy === 'night' ? 'checked' : ''}> Switch on by itself at night (9 pm – 6 am)</label>`, {
@@ -3610,7 +3610,7 @@ function showSettings() {
       <div class="seg" data-cozy="cozy">${[['off', 'Off'], ['on', 'On'], ['night', '🌙 Only at night']].map(([v, l]) => `<button class="seg-btn ${s.settings.cozy === v ? 'on' : ''}" data-v="${v}">${l}</button>`).join('')}</div>
       <p class="small" style="margin:10px 0 4px">Vibe</p>
       <div class="seg" data-cozy="cozySound">${VIBES.map((v) => [v.id, `${v.icon} ${v.name}`]).map(([v, l]) => `<button class="seg-btn ${(s.settings.cozySound || 'rain') === v ? 'on' : ''}" data-v="${v}">${l}</button>`).join('')}</div>
-      <div class="range-row"><span>🔈</span><input type="range" id="s-cozyvol" min="0" max="100" value="${Math.round((s.settings.cozyVol ?? 0.6) * 100)}" aria-label="Rain volume"><span>🔊</span></div>
+      <div class="range-row"><span>🔈</span><input type="range" id="s-cozyvol" min="0" max="100" value="${Math.round((s.settings.cozyVol ?? 0.05) * 100)}" aria-label="Rain volume"><span>🔊</span></div>
       ${sw('thunder', '⛈️ Distant thunder', 'With rain · a soft sky glow, no flashes with Reduced motion')}
       ${sw('cozyWindow', '💧 Raindrops on the window', 'Drops trickle down the screen glass – they never block taps')}
       <p class="small" style="margin:8px 0 4px">⏲️ Sleep timer – fade the rain out after</p>
