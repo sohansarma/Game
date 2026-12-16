@@ -3,7 +3,7 @@
 // what you'll hit first, power glow, coin clacks and pocket splashes.
 // Shots are simulated by the sim in full; the view replays the frames.
 import { SIZE, COIN_R, STRIKER_R, POCKETS, POCKET_R, BASE, XMIN, XMAX, COLOR, rack } from './carrom.js';
-import { Particles, Shake, roundRect, fitCanvas, clamp, ease } from './fx.js';
+import { Particles, Shake, roundRect, fitCanvas, clamp, ease, fitText } from './fx.js';
 import { sfx, haptic } from '../audio.js';
 
 const TICKS_PER_SEC = 160;
@@ -440,10 +440,8 @@ export default class CarromView {
       ctx.fillStyle = g; ctx.fill();
       ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
       ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.font = '900 22px ui-rounded, system-ui, sans-serif';
-      ctx.fillText(b.text, x, y - 12);
-      ctx.font = '700 13px ui-rounded, system-ui, sans-serif';
-      ctx.fillText(b.sub, x, y + 16);
+      fitText(ctx, b.text, x, y - 12, w - 28, 22, '900 {s}px ui-rounded, system-ui, sans-serif');
+      fitText(ctx, b.sub, x, y + 16, w - 28, 13, '700 {s}px ui-rounded, system-ui, sans-serif');
       ctx.restore();
     }
   }

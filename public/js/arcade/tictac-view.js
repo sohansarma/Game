@@ -2,7 +2,7 @@
 // in with a splash, starfish that think before they move, a golden wave
 // through the winning line and confetti for every table you take.
 import { ME, BOT } from './tictac.js';
-import { Particles, Shake, ease, roundRect, starPath, fitCanvas, clamp } from './fx.js';
+import { Particles, Shake, ease, roundRect, starPath, fitCanvas, clamp, fitText } from './fx.js';
 import { sfx, haptic } from '../audio.js';
 
 const BOT_DELAY = 520;   // ms the bot "thinks" before its move appears
@@ -247,14 +247,12 @@ export default class TicTacView {
       if (sd.icon === 'shell') drawShell(ctx, sd.x + h * 0.5, y + h / 2, r, 1, now);
       else drawStarfish(ctx, sd.x + h * 0.5, y + h / 2, r, 1, now);
       ctx.fillStyle = '#fff';
-      ctx.font = `800 ${Math.round(h * 0.24)}px ui-rounded, system-ui, sans-serif`;
-      ctx.textBaseline = 'middle';
-      const label = sd.name.length > 16 ? sd.name.slice(0, 15) + '…' : sd.name;
-      ctx.fillText(label, sd.x + h * 0.95, y + h * 0.38);
-      ctx.font = `600 ${Math.round(h * 0.19)}px ui-rounded, system-ui, sans-serif`;
+      ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+      const tx = sd.x + h * 0.95, room = w - h * 0.95 - 10;
+      fitText(ctx, sd.name, tx, y + h * 0.38, room, Math.round(h * 0.24), `800 {s}px ui-rounded, system-ui, sans-serif`);
       ctx.fillStyle = 'rgba(255,255,255,0.75)';
       const sub = sd.who === BOT && this.thinking ? `thinking${'.'.repeat(1 + (Math.floor(now / 250) % 3))}` : active ? (sd.who === ME && !this.sim.party ? 'your turn!' : 'to move') : '';
-      ctx.fillText(sub, sd.x + h * 0.95, y + h * 0.68);
+      fitText(ctx, sub, tx, y + h * 0.68, room, Math.round(h * 0.19), `600 {s}px ui-rounded, system-ui, sans-serif`);
       ctx.restore();
     }
   }
@@ -393,10 +391,8 @@ export default class TicTacView {
     ctx.fillStyle = g; ctx.fill();
     ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
     ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = '900 26px ui-rounded, system-ui, sans-serif';
-    ctx.fillText(b.text, x, y - 12);
-    ctx.font = '700 14px ui-rounded, system-ui, sans-serif';
-    ctx.fillText(b.sub, x, y + 16);
+    fitText(ctx, b.text, x, y - 12, w - 28, 26, '900 {s}px ui-rounded, system-ui, sans-serif');
+    fitText(ctx, b.sub, x, y + 16, w - 28, 14, '700 {s}px ui-rounded, system-ui, sans-serif');
     ctx.restore();
   }
 }

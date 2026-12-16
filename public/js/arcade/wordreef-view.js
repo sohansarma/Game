@@ -6,7 +6,7 @@ import { COLS, ROWS, VALUE, adjacent, lenMult, useDict } from './wordreef.js';
 import DICT from './wordreef-dict.js';
 
 useDict(DICT);
-import { Particles, Shake, ease, roundRect, fitCanvas, clamp } from './fx.js';
+import { Particles, Shake, ease, roundRect, fitCanvas, clamp, fitText } from './fx.js';
 import { sfx, haptic } from '../audio.js';
 
 const TIERS = [
@@ -336,9 +336,8 @@ export default class WordReefView {
       const fs = Math.min(40, (W - 40) / Math.max(4, len) * 1.5);
       roundRect(ctx, W / 2 - Math.min(W - 20, len * fs * 0.75 + 40) / 2, y - fs * 0.75, Math.min(W - 20, len * fs * 0.75 + 40), fs * 1.5, fs * 0.75);
       ctx.fillStyle = ok ? 'rgba(0,200,83,0.9)' : 'rgba(255,255,255,0.18)'; ctx.fill();
-      ctx.font = `900 ${fs}px ui-rounded, system-ui, sans-serif`;
       ctx.fillStyle = '#fff';
-      ctx.fillText(w, W / 2, y + 2);
+      fitText(ctx, w, W / 2, y + 2, Math.min(W - 20, len * fs * 0.75 + 40) - 24, fs, '900 {s}px ui-rounded, system-ui, sans-serif');
       if (ok) {
         const pts = this.path.reduce((s, i) => s + VALUE[this.sim.grid[i].ch], 0) * 10 * lenMult(len) * 2 ** this.path.filter((i) => this.sim.grid[i].gold).length;
         ctx.font = '800 13px ui-rounded, system-ui, sans-serif';
@@ -350,14 +349,12 @@ export default class WordReefView {
       ctx.globalAlpha = 1 - Math.max(0, (u - 0.7) / 0.3);
       const sc = this.reduced ? 1 : ease.outBack(clamp(u * 4, 0, 1));
       ctx.translate(W / 2, y); ctx.scale(sc, sc);
-      ctx.font = `900 ${this.flash.ok ? 26 : 18}px ui-rounded, system-ui, sans-serif`;
       ctx.fillStyle = this.flash.ok ? '#ffe066' : '#ffd1d1';
       ctx.shadowColor = 'rgba(0,0,0,0.4)'; ctx.shadowBlur = 8;
-      ctx.fillText(this.flash.text, 0, 0);
+      fitText(ctx, this.flash.text, 0, 0, W - 24, this.flash.ok ? 26 : 18, '900 {s}px ui-rounded, system-ui, sans-serif');
     } else {
-      ctx.font = '700 15px ui-rounded, system-ui, sans-serif';
       ctx.fillStyle = 'rgba(255,255,255,0.7)';
-      ctx.fillText(this.sim.found.length ? 'Longer words score way more ✨' : '👆 Swipe through touching bubbles', W / 2, y);
+      fitText(ctx, this.sim.found.length ? 'Longer words score way more ✨' : '👆 Swipe through touching bubbles', W / 2, y, W - 24, 15, '700 {s}px ui-rounded, system-ui, sans-serif');
     }
     ctx.restore();
   }

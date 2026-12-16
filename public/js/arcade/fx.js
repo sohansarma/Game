@@ -93,8 +93,13 @@ export class Particles {
       } else if (p.k === 'text') {
         const s = t < 0.15 ? ease.outBack(t / 0.15) : 1;
         ctx.globalAlpha = t > 0.7 ? (1 - t) / 0.3 : 1;
-        ctx.translate(p.x, p.y); ctx.scale(s, s);
-        ctx.font = `900 ${p.size}px ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif`;
+        const viewW = ctx.canvas.width / (ctx.getTransform().a || 1);
+        let size = p.size;
+        ctx.font = `900 ${size}px ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif`;
+        while (size > 10 && ctx.measureText(p.s).width > viewW - 16) { size -= 1; ctx.font = `900 ${size}px ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif`; }
+        const half = ctx.measureText(p.s).width / 2 + 8;
+        const x = Math.max(half, Math.min(viewW - half, p.x));
+        ctx.translate(x, p.y); ctx.scale(s, s);
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(0,20,50,0.55)'; ctx.strokeText(p.s, 0, 0);
         ctx.fillStyle = p.c; ctx.fillText(p.s, 0, 0);
@@ -126,12 +131,31 @@ export class Shake {
 }
 
 /** Sizes a canvas to its CSS box at a capped device pixel ratio. Returns {W, H, dpr}. */
-export function fitCanvas(canvas, maxDpr = 2.5) {
+export function fitCanvas(canvas, maxDpr = 3) {
   const rect = canvas.getBoundingClientRect();
   const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   canvas.width = Math.max(1, Math.round(rect.width * dpr));
   canvas.height = Math.max(1, Math.round(rect.height * dpr));
   return { W: rect.width, H: rect.height, dpr };
+}
+
+/**
+ * Draws text that never spills out of its box: shrinks the font (down to
+ * `min` px) to fit `maxW`, then ends it with "…" if it still doesn't fit.
+ * `font` is a template with {s} for the size, e.g. '800 {s}px ui-rounded'.
+ */
+export function fitText(ctx, text, x, y, maxW, size, font, { min = 9, stroke = false } = {}) {
+  let s = size;
+  ctx.font = font.replace('{s}', s);
+  while (s > min && ctx.measureText(text).width > maxW) { s -= 0.5; ctx.font = font.replace('{s}', s); }
+  let t = text;
+  if (ctx.measureText(t).width > maxW) {
+    while (t.length > 1 && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+    t = t.trimEnd() + '…';
+  }
+  if (stroke) ctx.strokeText(t, x, y);
+  ctx.fillText(t, x, y);
+  return s;
 }
 
 /** A glossy rounded "candy" button drawn on canvas. */

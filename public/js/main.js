@@ -135,7 +135,7 @@ async function boot() {
   if (s.onboarded) initAds(); // needs the age band, so new players load ads after onboarding
   if (!s.onboarded) { await onboarding(); initAds(); }
   else if (!ch) {
-    if (dailyStatus().canClaim) setTimeout(() => toast('🎁 Your daily treasure is ready – tap the gift at the top'), 900);
+    if (dailyStatus().canClaim) setTimeout(() => { if (!document.querySelector('.modal.open') && document.querySelector('#screen-hub.active')) toast('🎁 Daily treasure ready – tap the gift!'); }, 900);
     maybeSuggestCozy();
   }
   if (ch) acceptChallenge(ch);
@@ -427,7 +427,7 @@ function showPool(slotId = 'sky') {
   let hits = [];
   const fit = () => {
     const r = canvas.getBoundingClientRect();
-    const dpr = pixelRatio(2.5);
+    const dpr = pixelRatio(3);
     canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   };
@@ -2137,10 +2137,10 @@ async function arcadeMenu(id) {
     ${(() => { const t = tierOf(g, st.best); return `<p class="small">${t.tier ? `Rank: <b>${t.tier.icon} ${t.tier.name}</b>` : 'Unranked'}${t.next ? ` · ${t.next.icon} ${t.next.name} at <b>${fmt(t.nextAt)}</b>` : ' · top tier!'}</p>`; })()}
     <div class="tip">📅 The <b>daily challenge</b> is the same for every player today. Best score of the day wins – it ends in <b>${hms(msToReset())}</b>.</div>`, {
     buttons: [
-      { label: g.board ? '▶ Play the ladder' : id === 'bluff' ? '▶ Play the league · vs 3 bots (offline)' : '▶ Play', value: 'play', cls: 'green' },
-      ...(id === 'ludo' ? [{ label: '👥 Pass & play · 2–4 players (offline)', value: 'party', cls: 'blue' }, { label: '🤖 Quick game vs computer', value: 'cpu', cls: 'blue' }] : []),
-      ...(id === 'chess' ? [{ label: `🧩 Daily puzzle${load().chessPuzzles?.days?.[dayKey()] ? ' ✓' : ''}`, value: 'pz-daily', cls: 'green' }, { label: '🧩 Practice puzzles', value: 'pz-more', cls: 'blue' }, { label: '🤖 Play a sea-creature bot', value: 'cpu', cls: 'blue' }, { label: '👥 Pass & play · 2 players (offline)', value: 'party', cls: 'blue' }] : []),
-      ...(id === 'bluff' ? [{ label: '🌐 Play online with friends', value: 'online', cls: 'blue' }, { label: '👥 Pass & play · 2–4 players (offline)', value: 'party', cls: 'blue' }] : []),
+      { label: g.board ? '▶ Play the ladder' : id === 'bluff' ? '▶ Play the league vs 3 bots' : '▶ Play', value: 'play', cls: 'green' },
+      ...(id === 'ludo' ? [{ label: '👥 Pass & play · 2–4 players', value: 'party', cls: 'blue' }, { label: '🤖 Quick game vs computer', value: 'cpu', cls: 'blue' }] : []),
+      ...(id === 'chess' ? [{ label: `🧩 Daily puzzle${load().chessPuzzles?.days?.[dayKey()] ? ' ✓' : ''}`, value: 'pz-daily', cls: 'green' }, { label: '🧩 Practice puzzles', value: 'pz-more', cls: 'blue' }, { label: '🤖 Play a sea-creature bot', value: 'cpu', cls: 'blue' }, { label: '👥 Pass & play · 2 players', value: 'party', cls: 'blue' }] : []),
+      ...(id === 'bluff' ? [{ label: '🌐 Play online with friends', value: 'online', cls: 'blue' }, { label: '👥 Pass & play · 2–4 players', value: 'party', cls: 'blue' }] : []),
       ...(id === 'carrom' ? [{ label: '👥 Pass & play · 2 players', value: 'local-carrom', cls: 'blue' }] : []),
       ...(id === 'eels' ? [2, 3, 4].map((n) => ({ label: `👥 Pass & play · ${n} players`, value: `local-${n}`, cls: 'blue' })) : []),
       ...(id === 'tictac' ? [{ label: '👥 Pass & play · classic', value: 'local', cls: 'blue' }, { label: '👥 Pass & play · fading shells', value: 'local-fade', cls: 'blue' }] : []),

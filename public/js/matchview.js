@@ -63,7 +63,7 @@ export class MatchView {
   // ---------- layout ----------
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = pixelRatio(2.5);
+    const dpr = pixelRatio(3);
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));

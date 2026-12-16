@@ -11,6 +11,7 @@ import { name, LEVELS } from './chess.js';
 import { pieceSprite } from './chess-pieces.js';
 import { sfx, haptic } from '../audio.js';
 import { woodTexture, softShadow } from './table.js';
+import { fitText } from './fx.js';
 
 const LIGHT = '#f0d9b5', DARK = '#b58863';
 const START_COUNT = { p: 8, n: 2, b: 2, r: 2, q: 1 };
@@ -67,7 +68,7 @@ export default class ChessView {
   // ---------------- layout
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = pixelRatio(2.5);
+    const dpr = pixelRatio(3);
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
@@ -576,7 +577,7 @@ export default class ChessView {
     ctx.fillStyle = '#3a2410';
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    ctx.fillText(text, x + 11, by + h / 2, w - 18);
+    fitText(ctx, text, x + 11, by + h / 2, w - 18, 13, '700 {s}px ui-rounded, system-ui, sans-serif');
     ctx.restore();
     void top;
   }
@@ -602,10 +603,9 @@ export default class ChessView {
     ctx.drawImage(pieceSprite('k', side === 'w', Math.round(kingSize * this.dpr)), x + 4, y + (h - kingSize) / 2, kingSize, kingSize);
     const nm = names[side] || (side === 'w' ? 'White' : 'Black');
     ctx.fillStyle = '#fff';
-    ctx.font = '800 14px ui-rounded, system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(nm.length > 15 ? nm.slice(0, 14) + '…' : nm, x + kingSize + 8, y + h * 0.36);
+    fitText(ctx, nm, x + kingSize + 8, y + h * 0.36, tagW - kingSize - 16, 14, '800 {s}px ui-rounded, system-ui, sans-serif', { min: 10 });
     ctx.font = '600 11px system-ui, sans-serif';
     ctx.fillStyle = toMove ? '#e2c27a' : 'rgba(255,255,255,0.6)';
     const colourName = side === 'w' ? 'White' : 'Black';
