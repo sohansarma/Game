@@ -36,9 +36,24 @@ export const VIBES = [
   { id: 'snow', icon: '❄️', name: 'Snowy cabin', desc: 'Falling snow, howling wind, a little fire', pip: 'wrapped in a blanket, watching the snow' },
   { id: 'forest', icon: '🌲', name: 'Forest night', desc: 'Crickets, rustling leaves, fireflies, an owl', pip: 'counting fireflies' },
 ];
-export const VIBE = Object.fromEntries(VIBES.map((v) => [v.id, v]));
-const raining = () => cfg.cozySound === 'rain' || cfg.cozySound === 'rainfire';
-const fireOn = () => ['fire', 'rainfire', 'snow'].includes(cfg.cozySound);
+// Festive vibes: the calendar makes one the default (see festivals.js) but
+// they're ordinary vibes: pick one any time of year, or pick anything else
+// to override. `sound` is the soundscape underneath; `bells` the scale of the
+// chimes on top (Hz ratios from `root`), `pops` the distant fireworks.
+export const FESTIVE_VIBES = [
+  { id: 'xmas', festive: true, icon: '🎄', name: 'Christmas', desc: 'Snowfall, twinkling lights, sleigh bells and a warm fire', pip: 'in a Santa hat, hanging fairy lights', sound: 'snow', root: 523.25, scale: [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2], gap: [2200, 4200] },
+  { id: 'newyear', festive: true, icon: '🎆', name: 'New Year', desc: 'Fireworks over the water, confetti, glittering chimes', pip: 'counting down to midnight with a sparkler', sound: '', root: 659.25, scale: [1, 5 / 4, 3 / 2, 15 / 8, 2], gap: [2500, 5000], pops: true },
+  { id: 'diwali', festive: true, icon: '🪔', name: 'Diwali', desc: 'Rows of diyas, rising sparks, fireworks and temple bells', pip: 'lighting a tiny diya', sound: 'fire', root: 392, scale: [1, 9 / 8, 5 / 4, 3 / 2, 27 / 16, 2], gap: [1800, 3600], pops: true },
+  { id: 'holi', festive: true, icon: '🌈', name: 'Holi', desc: 'Clouds of colour drifting in a warm, happy breeze', pip: 'covered head-to-toe in colour', sound: '', root: 440, scale: [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2], gap: [1600, 3200], soft: true },
+  { id: 'eid', festive: true, icon: '🌙', name: 'Eid', desc: 'A crescent moon, swaying lanterns and a hush of stars', pip: 'under the crescent moon, lantern in paw', sound: '', root: 349.23, scale: [1, 9 / 8, 6 / 5, 3 / 2, 8 / 5, 2], gap: [2600, 5200], soft: true },
+  { id: 'lunar', festive: true, icon: '🏮', name: 'Lunar New Year', desc: 'Red lanterns rising, golden fireworks, blossom petals', pip: 'holding a little red lantern', sound: '', root: 587.33, scale: [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2], gap: [1800, 3600], pops: true },
+];
+export const ALL_VIBES = [...VIBES, ...FESTIVE_VIBES];
+export const VIBE = Object.fromEntries(ALL_VIBES.map((v) => [v.id, v]));
+// the soundscape under a vibe: a festive vibe borrows one ('' = none)
+const baseSound = () => { const v = VIBE[cfg.cozySound]; return v && v.sound !== undefined ? v.sound : cfg.cozySound; };
+const raining = () => baseSound() === 'rain' || baseSound() === 'rainfire';
+const fireOn = () => ['fire', 'rainfire', 'snow'].includes(baseSound());
 
 export function cozyActive() {
   return active;
@@ -174,7 +189,9 @@ function startAudio(ctx, out) {
   bus.connect(out);
   const A = { ctx, bus, nodes: [bus], timers: [], click: noiseBuffer(ctx, 0.08, 'white') };
   audio = A;
-  const sound = cfg.cozySound;
+  const sound = baseSound();
+  const fest = VIBE[cfg.cozySound]?.festive ? VIBE[cfg.cozySound] : null;
+  if (fest) festiveSound(A, fest);
   if (raining()) {
     // the hiss of rain, swelling slowly like gusts of wind
     const hiss = layer(A, noiseBuffer(ctx, 4, 'pink'), [['highpass', 500], ['lowpass', 7000]], sound === 'rainfire' ? 0.42 : 0.55);
@@ -279,6 +296,49 @@ function startAudio(ctx, out) {
   }
   setVolume();
   scheduleThunder(true);
+}
+
+/** Chimes (and, for some, far-off fireworks) over a festive vibe. */
+function festiveSound(A, f) {
+  const { ctx } = A;
+  const bell = (freq, at, peak, len) => {
+    // a soft struck bell: a sine + an inharmonic overtone, long decay
+    [[1, 1], [2.76, 0.28], [5.4, 0.08]].forEach(([m, a]) => {
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = freq * m;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(peak * a, at + 0.012); g.gain.setTargetAtTime(0, at + 0.02, len / (m > 1 ? 3.5 : 1.8));
+      let node = g;
+      if (ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = f._pan; g.connect(p); node = p; }
+      o.connect(g); node.connect(A.bus);
+      o.start(at); o.stop(at + len + 0.3);
+    });
+  };
+  let last = 2;
+  const chime = () => {
+    if (audio !== A) return;
+    const t = ctx.currentTime;
+    f._pan = Math.random() * 1.2 - 0.6;
+    // wander along the scale, mostly stepwise, so it feels like a tune and not noise
+    last = Math.max(0, Math.min(f.scale.length - 1, last + Math.floor(Math.random() * 5) - 2));
+    const n = f.soft ? 1 : 1 + (Math.random() < 0.4 ? 1 : 0);
+    for (let i = 0; i < n; i++) {
+      const idx = Math.max(0, Math.min(f.scale.length - 1, last + i * (Math.random() < 0.5 ? 1 : -1)));
+      bell(f.root * f.scale[idx] * (Math.random() < 0.25 ? 2 : 1), t + i * 0.22, f.soft ? 0.1 : 0.14, f.soft ? 2.6 : 1.8);
+    }
+    A.timers.push(setTimeout(chime, f.gap[0] + Math.random() * (f.gap[1] - f.gap[0])));
+  };
+  A.timers.push(setTimeout(chime, 600));
+  if (f.pops) {
+    // fireworks far away: a thump with a crackle after it
+    const pop = () => {
+      if (audio !== A) return;
+      const t = ctx.currentTime, pan = Math.random() * 1.6 - 0.8;
+      burst(A, { at: t, freq: 160, q: 0.8, peak: 0.55, dur: 0.22, pan });
+      for (let i = 0; i < 5; i++) burst(A, { at: t + 0.15 + Math.random() * 0.5, freq: 2800 + Math.random() * 3000, q: 3, peak: 0.12 + Math.random() * 0.14, dur: 0.03, pan });
+      A.timers.push(setTimeout(pop, 4500 + Math.random() * 9000));
+    };
+    A.timers.push(setTimeout(pop, 2500 + Math.random() * 3000));
+  }
 }
 
 function stopAudio() {
