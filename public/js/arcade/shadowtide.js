@@ -48,10 +48,10 @@ const CHAIN_MAX = 3;          // hits in a string
 for (const m of Object.values(MOVES)) m.len = m.su + m.ac + m.rc;
 
 export const BOTS = [
-  { name: 'Pip the Pufferfish', icon: '🐡', color: '#ffb74d', react: 18, block: 0.25, aggr: 0.5, spec: 0.1,  jump: 0.04, think: 14, range: 150, parry: 0, hp: 100 },
-  { name: 'Clawdia Crab',       icon: '🦀', color: '#ef5350', react: 14, block: 0.34, aggr: 0.56, spec: 0.2,  jump: 0.05, think: 11, range: 160, parry: 0, hp: 105 },
-  { name: 'Sly Moray',          icon: '🐍', color: '#66bb6a', react: 14, block: 0.38, aggr: 0.58, spec: 0.25,  jump: 0.07, think: 10, range: 160, parry: 0.08, hp: 108 },
-  { name: 'Stingray Sue',       icon: '🪁', color: '#7e57c2', react: 13, block: 0.41, aggr: 0.6, spec: 0.3,  jump: 0.08, think: 10, range: 170, parry: 0.12, hp: 110 },
+  { name: 'Pip the Pufferfish', icon: '🐡', color: '#ffb74d', react: 24, block: 0.12, aggr: 0.42, spec: 0.05, jump: 0.04, think: 18, range: 150, parry: 0, hp: 85 },
+  { name: 'Clawdia Crab',       icon: '🦀', color: '#ef5350', react: 19, block: 0.24, aggr: 0.5, spec: 0.12,  jump: 0.05, think: 14, range: 160, parry: 0, hp: 95 },
+  { name: 'Sly Moray',          icon: '🐍', color: '#66bb6a', react: 16, block: 0.32, aggr: 0.55, spec: 0.2,  jump: 0.07, think: 12, range: 160, parry: 0.05, hp: 104 },
+  { name: 'Stingray Sue',       icon: '🪁', color: '#7e57c2', react: 14, block: 0.37, aggr: 0.58, spec: 0.28, jump: 0.08, think: 11, range: 170, parry: 0.1, hp: 108 },
   { name: 'Hammer Shark',       icon: '🦈', color: '#42a5f5', react: 13, block: 0.43, aggr: 0.62, spec: 0.35, jump: 0.08, think: 10, range: 170, parry: 0.18, hp: 113 },
   { name: 'Octo-Sensei',        icon: '🐙', color: '#ec407a', react: 13, block: 0.45, aggr: 0.62, spec: 0.4, jump: 0.10, think: 10,  range: 175, parry: 0.24, hp: 116 },
   { name: 'Orca Warlord',       icon: '🐋', color: '#26c6da', react: 12,  block: 0.48, aggr: 0.64, spec: 0.45,  jump: 0.10, think: 9,  range: 175, parry: 0.3, hp: 118 },

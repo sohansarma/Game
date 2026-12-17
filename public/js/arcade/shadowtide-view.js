@@ -3,7 +3,7 @@
 // text, big KO banners and touch / keyboard controls. The simulation is
 // already deterministic; this just feeds it your buttons in real time.
 import { TPS, ARENA, MOVES, ROUND_TICKS, L, R, U, B, P, K, S } from './shadowtide.js';
-import { Particles, Shake, ease, roundRect, fitCanvas, playInsets, clamp, lerp } from './fx.js';
+import { Particles, Shake, ease, roundRect, fitCanvas, playInsets, clamp, lerp, fitText } from './fx.js';
 import { sfx, haptic } from '../audio.js';
 
 const FONT = "ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif";
@@ -106,7 +106,7 @@ export default class ShadowTideView {
       const bits = Number(b.dataset.m);
       b.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        b.setPointerCapture?.(e.pointerId);
+        try { b.setPointerCapture?.(e.pointerId); } catch { /* not capturable (synthetic or ended pointer) */ }
         held.set(e.pointerId, bits);
         b.classList.add('down');
         this.touch |= bits; this.push();
@@ -157,8 +157,30 @@ export default class ShadowTideView {
   cy(y) { return this.gy - y * this.k; }
 
   // ------------------------------------------------------------ events → sound / sparks
+  /** In-fight coaching: each tip shows a couple of times, and never again once you've pulled the move off. */
+  coach(key, text) {
+    const KEY = 'tidepop.st.coach';
+    let c; try { c = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { c = {}; }
+    if (text === null) { if (c[key] !== 99) { c[key] = 99; try { localStorage.setItem(KEY, JSON.stringify(c)); } catch { /* private mode */ } } return; }
+    const now = performance.now();
+    if ((c[key] || 0) >= 2 || (this.coachMsg && now - this.coachMsg.t0 < 4000) || now - (this.coachAt?.[key] || -1e9) < 20000) return;
+    c[key] = (c[key] || 0) + 1;
+    try { localStorage.setItem(KEY, JSON.stringify(c)); } catch { /* private mode */ }
+    (this.coachAt ||= {})[key] = now;
+    this.coachMsg = { text, t0: now, dur: 2600 };
+  }
+
   handle(e) {
     const f = this.sim.f;
+    // coaching for the moves people miss
+    if (e.t === 'hit' && e.side === 1) {
+      if (e.chain >= 2) this.coach('chain', null);
+      else if (e.mv === 'jab' || e.mv === 'kick') this.coach('chain', 'It landed – tap 👊 or 🦶 again NOW for a string!');
+      if (e.mv === 'throw') this.coach('throw', null);
+    }
+    if (e.t === 'parry' && e.side === 0) this.coach('parry', null);
+    if (e.t === 'block' && e.side === 0 && (e.mv === 'heavy' || e.mv === 'kick')) this.coach('parry', 'Tap 🛡 just as a hit lands to PARRY – they reel open!');
+    if (e.t === 'block' && e.side === 1 && Math.abs(f[0].x - f[1].x) < 150) this.coach('throw', 'They\'re blocking – hold ▶ toward them + 👊 to THROW through it');
     const sx = this.cx(e.x ?? 0), sy = e.y !== undefined ? this.cy(e.y) : this.gy;
     switch (e.t) {
       case 'round': this.banners.push({ text: `ROUND ${e.round}`, sub: `${e.bot.icon} ${e.bot.name}`, t0: performance.now(), dur: 1500, col: '#ffe27a' }); sfx.shuffle(); break;
@@ -234,9 +256,9 @@ export default class ShadowTideView {
     ctx.clearRect(0, 0, W, H);
     const [a, b] = sim.f;
     // camera follows both fighters
-    const mid = (a.x + b.x) / 2, want = clamp(Math.abs(a.x - b.x) + 380, 480, 900); // portrait + full screen: get in close
+    const mid = (a.x + b.x) / 2, want = clamp(Math.abs(a.x - b.x) + 460, 520, 960); // portrait + full screen: get in close
     this.cam.w = lerp(this.cam.w, want, 0.08);
-    this.cam.x = lerp(this.cam.x, clamp(mid, this.cam.w / 2 - 70, ARENA - this.cam.w / 2 + 70), 0.15);
+    this.cam.x = lerp(this.cam.x, clamp(mid, this.cam.w / 2 - 130, ARENA - this.cam.w / 2 + 130), 0.15);
     this.k = W / this.cam.w;
     this.gy = H * 0.8;
     ctx.save();
@@ -253,6 +275,7 @@ export default class ShadowTideView {
     if (this.flash > 0.01) { ctx.fillStyle = `rgba(255,255,255,${this.flash})`; ctx.fillRect(0, 0, W, H); this.flash *= Math.exp(-dt * 9); }
     this.drawTexts(ctx, now);
     this.drawHud(ctx, now, dt);
+    this.drawCoach(ctx, now);
     this.drawBanners(ctx, now);
     // the special button lights up when the meter is ready
     const ready = a.meter >= MOVES.wave.cost && sim.phase === 'fight';
@@ -433,11 +456,21 @@ export default class ShadowTideView {
       ctx.restore();
       // meter + guard
       const my = y + h + 5;
-      ctx.fillStyle = 'rgba(10,8,30,0.6)'; roundRect(ctx, x, my, bw, 7, 3.5); ctx.fill();
+      ctx.fillStyle = 'rgba(10,8,30,0.6)'; roundRect(ctx, x, my, bw, 10, 5); ctx.fill();
       const ready = f.meter >= MOVES.wave.cost;
       ctx.fillStyle = ready ? `hsl(${45 + Math.sin(now / 90) * 8},100%,60%)` : '#4aa8ff';
-      roundRect(ctx, dir > 0 ? x : x + bw - bw * f.meter / 100, my, Math.max(0, bw * f.meter / 100), 7, 3.5); ctx.fill();
-      if (f.guard < 100) { ctx.fillStyle = f.guard < 30 ? '#ff6b6b' : 'rgba(159,227,255,0.85)'; roundRect(ctx, dir > 0 ? x : x + bw - bw * f.guard / 100, my + 9, Math.max(0, bw * f.guard / 100), 4, 2); ctx.fill(); }
+      roundRect(ctx, dir > 0 ? x : x + bw - bw * f.meter / 100, my, Math.max(0, bw * f.meter / 100), 10, 5); ctx.fill();
+      // the half-way mark: Tide Wave is ready past it
+      ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillRect(x + bw * (dir > 0 ? MOVES.wave.cost / 100 : 1 - MOVES.wave.cost / 100) - 1, my, 2, 10);
+      const gy = my + 13;
+      ctx.fillStyle = 'rgba(10,8,30,0.6)'; roundRect(ctx, x, gy, bw, 7, 3.5); ctx.fill();
+      const low = f.guard < 30;
+      ctx.fillStyle = low ? `rgba(255,107,107,${0.7 + 0.3 * Math.sin(now / 80)})` : 'rgba(159,227,255,0.9)';
+      roundRect(ctx, dir > 0 ? x : x + bw - bw * f.guard / 100, gy, Math.max(0, bw * f.guard / 100), 7, 3.5); ctx.fill();
+      ctx.font = `900 9px ${FONT}`; ctx.textBaseline = 'middle'; ctx.textAlign = dir > 0 ? 'left' : 'right';
+      ctx.fillStyle = ready ? '#3a2400' : '#fff';
+      ctx.fillText(ready ? '⚡ WAVE READY' : 'METER', dir > 0 ? x + 4 : x + bw - 4, my + 5.5);
+      if (low && i === 0) { ctx.fillStyle = '#ff6b6b'; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(now / 80); ctx.font = `900 11px ${FONT}`; ctx.fillText('GUARD LOW – stop blocking!', x, gy + 16); ctx.globalAlpha = 1; }
       ctx.fillStyle = '#fff'; ctx.font = `900 12px ${FONT}`; ctx.textBaseline = 'alphabetic';
       ctx.textAlign = dir > 0 ? 'left' : 'right'; ctx.fillText(`${icon} ${name}`, bx, y - 6);
       ctx.restore();
@@ -470,6 +503,21 @@ export default class ShadowTideView {
       ctx.fillStyle = t.col; ctx.fillText(t.text, t.x, y);
       ctx.restore();
     }
+  }
+
+  drawCoach(ctx, now) {
+    const c = this.coachMsg;
+    if (!c) return;
+    const t = (now - c.t0) / c.dur;
+    if (t > 1) { this.coachMsg = null; return; }
+    const a = t < 0.08 ? t / 0.08 : t > 0.85 ? (1 - t) / 0.15 : 1;
+    ctx.save(); ctx.globalAlpha = a;
+    ctx.font = `800 13px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const w = Math.min(this.W - 20, ctx.measureText(c.text).width + 28), y = this.H * 0.55;
+    ctx.fillStyle = 'rgba(8,20,48,0.88)'; roundRect(ctx, this.W / 2 - w / 2, y - 16, w, 32, 16); ctx.fill();
+    ctx.strokeStyle = '#9fe3ff'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#fff'; fitText(ctx, '💡 ' + c.text, this.W / 2, y + 1, w - 20, 13, `800 {s}px ${FONT}`);
+    ctx.restore();
   }
 
   drawBanners(ctx, now) {
