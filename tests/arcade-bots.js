@@ -23,6 +23,16 @@ function quizBot(sim, rng) {
 }
 
 export const BOTS = {
+  // Plays the first legal card (colour of its biggest suit for wilds), shouts RUSH most of the time, catches when it can.
+  reefrush(sim, rng) {
+    if (sim.phase === 'result') { sim.nextRound(); return; }
+    if (sim.exposed >= 0) { sim.catchRush(); return; }
+    if (sim.phase === 'drawn') { sim.play(sim.drawn, rng.int(4), rng.next() < 0.9); return; }
+    const hand = sim.hands[0];
+    const id = hand.find((c) => sim.playable(c));
+    if (id === undefined) { sim.draw(); return; }
+    sim.play(id, rng.int(4), rng.next() < 0.9);
+  },
   // Peeks, packs weak hands as the stake climbs, raises monsters, shows when two are left.
   teenpatti(sim, rng) {
     const h = sim.h;
