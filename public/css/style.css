@@ -1002,9 +1002,6 @@ body.cozy[data-vibe="lunar"] .logo::after { content: '🏮'; }
 .vibe-head { margin: 14px 0 6px; font-size: 1rem; }
 
 
-.duel-score { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 8px 0; }
-.duel-score > div { display: flex; flex-direction: column; align-items: center; opacity: .7; }
-.duel-score > div.win { opacity: 1; transform: scale(1.1); }
 
 .quiz-opts.halved { grid-template-columns: 1fr; }
 .quiz-opts.halved .quiz-opt.gone { display: none; }
