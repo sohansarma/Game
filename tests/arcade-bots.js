@@ -6,6 +6,7 @@ import { name as chessSq } from '../public/js/arcade/chess.js';
 import { aiChoose as ludoAI } from '../public/js/arcade/ludo.js';
 import { autoStep as bluffStep } from '../public/js/arcade/bluff.js';
 import { strength } from '../public/js/arcade/teenpatti.js';
+import { botShot as poolBotShot, botPlace as poolBotPlace } from '../public/js/arcade/eightball.js';
 import { useDict } from '../public/js/arcade/wordreef.js';
 import { botShot } from '../public/js/arcade/carrom.js';
 import WORDREEF_DICT from '../public/js/arcade/wordreef-dict.js';
@@ -23,6 +24,15 @@ function quizBot(sim, rng) {
 }
 
 export const BOTS = {
+  // Plays like a mid-skill pool bot: places the cue ball, takes the best shot it can find.
+  eightball(sim, rng) {
+    if (sim.pendingNext) { sim.nextRack(); return; }
+    const r = sim.rack;
+    if (!sim.myTurn) { sim.quit(); return; }
+    if (r.inHand) { const p = poolBotPlace(r, 0, rng); sim.place(p.x, p.y); return; }
+    const s = poolBotShot(r, 0, 0.55, rng);
+    if (!sim.shoot(s.dx, s.dy, s.power, s.sx, s.sy)) sim.quit();
+  },
   // Slices the lowest fruit it can see with a short horizontal swipe (skipping bombs); misses some on purpose.
   slicesplash(sim, rng) {
     sim.advance(sim.tick + 4);

@@ -21,8 +21,9 @@ import carrom from './carrom.js';
 import teenpatti from './teenpatti.js';
 import reefrush from './reefrush.js';
 import slicesplash from './slicesplash.js';
+import eightball from './eightball.js';
 
-export const ARCADE = [chess, ludo, bluff, stack, tictac, eels, quiz, words, solitaire, wordreef, carrom, teenpatti, reefrush, slicesplash];
+export const ARCADE = [chess, ludo, bluff, stack, tictac, eels, quiz, words, solitaire, wordreef, carrom, teenpatti, reefrush, slicesplash, eightball];
 
 export const ARCADE_BY_ID = Object.fromEntries(ARCADE.map((g) => [g.id, g]));
 

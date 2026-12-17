@@ -1,0 +1,516 @@
+// Reef Pool – 8-ball against a ladder of sea-creature bots. Pure, deterministic
+// physics + rules + bots (no DOM). Same trick as Carrom: only + − × ÷ and sqrt
+// (which IEEE-754 rounds identically everywhere), a fixed time step and a
+// fixed update order, so the server can replay every shot from the log.
+//
+// Table: 1000 wide × 2000 tall (portrait), six pockets, 15 balls + cue ball.
+// Rules (simplified WPA 8-ball):
+//  – Break, then the first ball you legally pocket on an open table gives
+//    you solids (1–7) or stripes (9–15). Pocket your group, then the 8.
+//  – Keep shooting while you pocket one of your balls without a foul.
+//  – Fouls (opponent gets ball-in-hand): cue ball pocketed, no ball hit,
+//    wrong ball hit first, or nothing reaches a cushion after the contact.
+//  – Pocket the 8 early, or scratch on it, and you lose the rack.
+// English: aim the cue off-centre – top spin (follow), back spin (draw) and
+// side spin that bends the bounce off cushions.
+//
+// Ranked play is a ladder: win a rack to meet a sharper bot, lose a rack and
+// the run ends. Faster, cleaner wins score more.
+
+import { Rng } from '../rng.js';
+import { seedCheck } from './fx.js';
+
+export const TW = 1000, TH = 2000;
+export const R = 25;                       // ball radius
+export const CUSH = 14;                    // cushion thickness (visual) – centres stay R from the cloth edge
+export const MAXV = 48;                    // cue ball speed at full power (units per tick)
+export const POCKETS = [
+  { x: 14, y: 14, r: 56 }, { x: TW - 14, y: 14, r: 56 },
+  { x: -2, y: TH / 2, r: 50 }, { x: TW + 2, y: TH / 2, r: 50 },
+  { x: 14, y: TH - 14, r: 56 }, { x: TW - 14, y: TH - 14, r: 56 },
+];
+export const HEAD_Y = TH * 0.75;           // head string: cue ball in hand on the break goes behind it
+export const FOOT = { x: TW / 2, y: TH * 0.27 };
+
+const SUB = 3, ROLL = 0.9992, DEC = 0.05, STOP = 0.07;
+const WALL_E = 0.8, BALL_E = 0.96, MAX_TICKS = 1800, MAX_SHOTS = 70;
+
+export const isSolid = (id) => id >= 1 && id <= 7;
+export const isStripe = (id) => id >= 9 && id <= 15;
+export const groupOf = (id) => (isSolid(id) ? 'solid' : isStripe(id) ? 'stripe' : id === 8 ? 'eight' : 'cue');
+
+const dist2 = (ax, ay, bx, by) => (ax - bx) * (ax - bx) + (ay - by) * (ay - by);
+const norm = (x, y) => { const l = Math.sqrt(x * x + y * y) || 1; return [x / l, y / l]; };
+
+export class Table {
+  constructor(rng) {
+    this.balls = [];
+    for (let i = 0; i < 16; i++) this.balls.push({ id: i, x: 0, y: 0, vx: 0, vy: 0, on: true });
+    this.rack(rng);
+    this.events = [];
+  }
+
+  /** Triangle at the foot spot: 8 in the middle, a solid and a stripe in the back corners. */
+  rack(rng) {
+    const ids = [];
+    for (let i = 1; i <= 15; i++) if (i !== 8) ids.push(i);
+    rng.shuffle(ids);
+    const rows = [[0], [0, 0], [0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0, 0]];
+    const place = [];
+    const dx = R * 2 + 0.4, dy = R * Math.sqrt(3) + 0.4;
+    for (let r = 0; r < 5; r++) for (let c = 0; c <= r; c++) place.push({ r, c, x: FOOT.x + (c - r / 2) * dx, y: FOOT.y - r * dy });
+    // 8 goes in the centre of row 3 (index 4)
+    let k = 0;
+    const centre = place.findIndex((p) => p.r === 2 && p.c === 1);
+    const corners = place.filter((p) => p.r === 4 && (p.c === 0 || p.c === 4));
+    const solid = ids.find(isSolid), stripe = ids.find(isStripe);
+    const rest = ids.filter((i) => i !== solid && i !== stripe);
+    rng.shuffle(rest);
+    const assign = new Map();
+    assign.set(centre, 8);
+    const cornerIdx = corners.map((c) => place.indexOf(c));
+    assign.set(cornerIdx[0], rng.next() < 0.5 ? solid : stripe);
+    assign.set(cornerIdx[1], assign.get(cornerIdx[0]) === solid ? stripe : solid);
+    for (let i = 0; i < place.length; i++) {
+      if (assign.has(i)) continue;
+      assign.set(i, rest[k++]);
+    }
+    place.forEach((p, i) => { const b = this.balls[assign.get(i)]; b.x = p.x; b.y = p.y; b.vx = b.vy = 0; b.on = true; });
+    const cue = this.balls[0];
+    cue.x = TW / 2; cue.y = HEAD_Y + 180; cue.vx = cue.vy = 0; cue.on = true;
+    this.balls[0].top = 0; this.balls[0].side = 0;
+  }
+
+  get moving() { return this.balls.some((b) => b.on && (b.vx !== 0 || b.vy !== 0)); }
+
+  /**
+   * Strike the cue ball: (dx,dy) direction, power 0..1000, spin (sx = side, sy = top(+)/back(-)), each −100..100.
+   * Runs the physics to rest. Returns { first, pocketed, cushion, scratch, ticks } and fills this.events.
+   * If `frames` is an array, the position of every ball is pushed each tick (for animation).
+   */
+  shoot(dx, dy, power, sx, sy, frames = null) {
+    const cue = this.balls[0];
+    const [ux, uy] = norm(dx, dy);
+    const speed = MAXV * (power / 1000) * (power / 1000);
+    cue.vx = ux * speed; cue.vy = uy * speed;
+    cue.top = sy / 100; cue.side = sx / 100;
+    this.events = [];
+    const res = { first: 0, pocketed: [], cushion: false, scratch: false, ticks: 0, hits: 0 };
+    const balls = this.balls;
+    for (let t = 0; t < MAX_TICKS; t++) {
+      for (let s = 0; s < SUB; s++) {
+        for (const b of balls) if (b.on && (b.vx !== 0 || b.vy !== 0)) { b.x += b.vx / SUB; b.y += b.vy / SUB; }
+        // ball–ball
+        for (let i = 0; i < 16; i++) {
+          const a = balls[i];
+          if (!a.on) continue;
+          for (let j = i + 1; j < 16; j++) {
+            const b = balls[j];
+            if (!b.on) continue;
+            if (a.vx === 0 && a.vy === 0 && b.vx === 0 && b.vy === 0) continue;
+            const d2 = dist2(a.x, a.y, b.x, b.y);
+            if (d2 >= 4 * R * R || d2 === 0) continue;
+            const d = Math.sqrt(d2);
+            const nx = (b.x - a.x) / d, ny = (b.y - a.y) / d;
+            const rv = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+            const over = (2 * R - d) / 2;
+            a.x -= nx * over; a.y -= ny * over; b.x += nx * over; b.y += ny * over;
+            if (rv <= 0) continue;
+            // the cue ball's first touch: remember who, and apply top/back spin
+            const cueHit = a.id === 0 ? b : b.id === 0 ? a : null;
+            let pre = null;
+            if (cueHit && !res.first) {
+              res.first = cueHit.id;
+              const c = balls[0], sp = Math.sqrt(c.vx * c.vx + c.vy * c.vy);
+              pre = sp > 0 ? [c.vx / sp, c.vy / sp, sp] : null;
+            }
+            const j2 = (rv * (1 + BALL_E)) / 2;
+            a.vx -= j2 * nx; a.vy -= j2 * ny; b.vx += j2 * nx; b.vy += j2 * ny;
+            res.hits++;
+            this.events.push({ t: 'hit', tick: t, a: a.id, b: b.id, v: rv, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+            if (pre && balls[0].top) {
+              const c = balls[0];
+              c.vx += pre[0] * pre[2] * c.top * 0.42; c.vy += pre[1] * pre[2] * c.top * 0.42;
+              c.top = 0;
+            }
+          }
+        }
+        // cushions
+        for (const b of balls) {
+          if (!b.on || (b.vx === 0 && b.vy === 0)) continue;
+          let hit = 0;
+          if (b.x < R) { b.x = R + (R - b.x); if (b.vx < 0) { b.vx = -b.vx * WALL_E; hit = 1; if (b.id === 0 && b.side) { b.vy += b.side * Math.abs(b.vx) * 0.5; } } }
+          else if (b.x > TW - R) { b.x = (TW - R) - (b.x - (TW - R)); if (b.vx > 0) { b.vx = -b.vx * WALL_E; hit = 1; if (b.id === 0 && b.side) { b.vy -= b.side * Math.abs(b.vx) * 0.5; } } }
+          if (b.y < R) { b.y = R + (R - b.y); if (b.vy < 0) { b.vy = -b.vy * WALL_E; hit = 2; if (b.id === 0 && b.side) { b.vx -= b.side * Math.abs(b.vy) * 0.5; } } }
+          else if (b.y > TH - R) { b.y = (TH - R) - (b.y - (TH - R)); if (b.vy > 0) { b.vy = -b.vy * WALL_E; hit = 2; if (b.id === 0 && b.side) { b.vx += b.side * Math.abs(b.vy) * 0.5; } } }
+          if (hit) {
+            if (res.first) res.cushion = true;
+            if (b.id === 0) b.side *= 0.55;
+            this.events.push({ t: 'rail', tick: t, id: b.id, v: Math.sqrt(b.vx * b.vx + b.vy * b.vy), x: b.x, y: b.y });
+          }
+        }
+        // pockets
+        for (let pi = 0; pi < 6; pi++) {
+          const p = POCKETS[pi];
+          for (const b of balls) {
+            if (!b.on) continue;
+            if (dist2(b.x, b.y, p.x, p.y) < p.r * p.r) {
+              b.on = false; b.vx = b.vy = 0;
+              this.events.push({ t: 'pocket', tick: t, id: b.id, pocket: pi, x: p.x, y: p.y });
+              if (b.id === 0) res.scratch = true; else res.pocketed.push(b.id);
+            }
+          }
+        }
+      }
+      // friction: a little rolling drag plus a steady slow-down
+      let any = false;
+      for (const b of balls) {
+        if (!b.on || (b.vx === 0 && b.vy === 0)) continue;
+        const sp = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+        const ns = sp * ROLL - DEC;
+        if (ns <= STOP) { b.vx = 0; b.vy = 0; } else { b.vx *= ns / sp; b.vy *= ns / sp; any = true; }
+      }
+      if (frames) frames.push(balls.map((b) => (b.on ? [b.x, b.y] : null)));
+      res.ticks = t + 1;
+      if (!any) break;
+    }
+    for (const b of balls) { b.vx = 0; b.vy = 0; }
+    return res;
+  }
+
+  /** Is the straight path from (ax,ay) to (bx,by) free of balls (other than `skip`) for a ball of radius R? */
+  clear(ax, ay, bx, by, skip = []) {
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    for (const b of this.balls) {
+      if (!b.on || skip.includes(b.id)) continue;
+      let t = l2 ? ((b.x - ax) * dx + (b.y - ay) * dy) / l2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      if (dist2(b.x, b.y, ax + dx * t, ay + dy * t) < (2 * R - 1) * (2 * R - 1)) return false;
+    }
+    return true;
+  }
+
+  /** Can the cue ball sit at (x,y)? */
+  free(x, y, headOnly = false) {
+    if (x < R + 2 || x > TW - R - 2 || y < R + 2 || y > TH - R - 2) return false;
+    if (headOnly && y < HEAD_Y) return false;
+    for (const b of this.balls) if (b.on && b.id !== 0 && dist2(b.x, b.y, x, y) < 4 * R * R) return false;
+    return true;
+  }
+}
+
+// ------------------------------------------------------------------ one rack
+export const BOTS = [
+  { name: 'Pip the Pufferfish', icon: '🐡', skill: 0.3, hue: 45 },
+  { name: 'Ollie the Octopus', icon: '🐙', skill: 0.45, hue: 285 },
+  { name: 'Shelly', icon: '🐢', skill: 0.58, hue: 140 },
+  { name: 'Captain Crab', icon: '🦀', skill: 0.7, hue: 10 },
+  { name: 'Marina the Mermaid', icon: '🧜', skill: 0.82, hue: 190 },
+  { name: 'Kraken', icon: '🦑', skill: 0.92, hue: 330 },
+  { name: 'Poseidon', icon: '🔱', skill: 0.98, hue: 55 },
+];
+
+export class Rack {
+  constructor(rng, bot, breaker = 0) {
+    this.rng = rng;
+    this.bot = bot;
+    this.table = new Table(rng);
+    this.turn = breaker;
+    this.groups = [null, null];     // 'solid' | 'stripe' per side
+    this.inHand = true;             // the breaker places the cue ball behind the head string
+    this.breakShot = true;
+    this.shots = [0, 0];
+    this.fouls = [0, 0];
+    this.winner = -1;
+    this.reason = '';
+    this.last = null;               // result of the last shot, for messages
+    this.potted = [[], []];         // balls each side has pocketed
+    this.total = 0;
+  }
+
+  group(side) { return this.groups[side]; }
+  remaining(side) {
+    const g = this.groups[side];
+    if (!g) return 7;
+    return this.table.balls.filter((b) => b.on && groupOf(b.id) === g).length;
+  }
+  /** The side may shoot the 8 only when its group is cleared. */
+  onEight(side) { return !!this.groups[side] && this.remaining(side) === 0; }
+
+  legalFirst(side, id) {
+    if (!id) return false;
+    if (this.onEight(side)) return id === 8;
+    if (!this.groups[side]) return id !== 8;
+    return groupOf(id) === this.groups[side];
+  }
+
+  place(x, y) {
+    if (!this.inHand || this.winner >= 0) return false;
+    if (!this.table.free(x, y, this.breakShot)) return false;
+    const c = this.table.balls[0];
+    c.x = x; c.y = y; c.on = true; c.vx = c.vy = 0;
+    this.inHand = false;
+    return true;
+  }
+
+  /** Take a shot for the side whose turn it is. Returns the shot result + verdict. */
+  shot(dx, dy, power, sx, sy, frames = null) {
+    if (this.winner >= 0 || this.inHand) return null;
+    const side = this.turn;
+    const t = this.table;
+    const res = t.shoot(dx, dy, power, sx, sy, frames);
+    this.shots[side]++;
+    this.total++;
+    const pocketed = res.pocketed;
+    const out = { side, ...res, foul: false, why: '', continues: false, events: t.events };
+    // the 8-ball on the break is re-spotted
+    if (this.breakShot && pocketed.includes(8)) {
+      const b = t.balls[8]; b.on = true; b.x = FOOT.x; b.y = FOOT.y - 4 * R * 1.8; b.vx = b.vy = 0;
+      pocketed.splice(pocketed.indexOf(8), 1);
+      out.respot = true;
+    }
+    // fouls
+    const first = res.first;
+    if (res.scratch) { out.foul = true; out.why = 'Scratch!'; }
+    else if (!first) { out.foul = true; out.why = 'Missed everything'; }
+    else if (!this.legalFirst(side, first)) { out.foul = true; out.why = this.groups[side] || first === 8 ? (first === 8 ? 'Hit the 8 first' : 'Wrong ball first') : 'Wrong ball first'; }
+    else if (!pocketed.length && !res.cushion && !(this.breakShot)) { out.foul = true; out.why = 'No rail after contact'; }
+    // 8-ball outcomes
+    const eightIn = pocketed.includes(8);
+    if (eightIn) {
+      const clearedBefore = this.onEight(side);
+      if (clearedBefore && !out.foul) { this.finish(side, 'Sank the 8!'); out.win = true; }
+      else this.finish(1 - side, clearedBefore ? 'Scratched on the 8' : 'Sank the 8 too early');
+      this.last = out;
+      this.breakShot = false;
+      return out;
+    }
+    // assign groups on an open table with the first legal pocketed ball
+    if (!this.groups[0] && !this.groups[1] && !out.foul && !this.breakShot) {
+      const pk = pocketed.find((id) => id !== 8);
+      if (pk) { this.groups[side] = groupOf(pk); this.groups[1 - side] = this.groups[side] === 'solid' ? 'stripe' : 'solid'; out.assigned = this.groups[side]; }
+    } else if (!this.groups[0] && !this.groups[1] && !out.foul && this.breakShot) {
+      // a break that pockets something keeps the table open: no groups yet
+    }
+    const mine = pocketed.filter((id) => (this.groups[side] ? groupOf(id) === this.groups[side] : id !== 8));
+    for (const id of pocketed) this.potted[side].push(id);
+    this.breakShot = false;
+    out.continues = !out.foul && mine.length > 0;
+    if (out.foul) { this.fouls[side]++; this.inHand = true; this.turn = 1 - side; if (res.scratch) { const c = t.balls[0]; c.on = true; c.x = TW / 2; c.y = HEAD_Y + 100; } }
+    else if (!out.continues) this.turn = 1 - side;
+    if (this.total >= MAX_SHOTS && this.winner < 0) {
+      const a = this.remaining(0), b = this.remaining(1);
+      this.finish(a <= b ? 0 : 1, 'Time is up – fewer balls left wins');
+    }
+    this.last = out;
+    return out;
+  }
+
+  finish(w, why) { this.winner = w; this.reason = why; }
+}
+
+// ------------------------------------------------------------------ bots
+/** Picks a shot for `side`. Returns { dx, dy, power, sx, sy }. Deterministic given the rng. */
+export function botShot(rack, side, skill, rng) {
+  const t = rack.table, cue = t.balls[0];
+  const targets = t.balls.filter((b) => b.on && b.id !== 0 && rack.legalFirst(side, b.id));
+  let best = null;
+  for (const b of targets) {
+    for (const p of POCKETS) {
+      const [px, py] = norm(p.x - b.x, p.y - b.y);
+      const gx = b.x - px * 2 * R, gy = b.y - py * 2 * R;       // ghost ball
+      if (gx < R || gx > TW - R || gy < R || gy > TH - R) continue;
+      const [cx, cy] = norm(gx - cue.x, gy - cue.y);
+      const cut = cx * px + cy * py;                              // 1 = straight on
+      if (cut < 0.3) continue;
+      if (!t.clear(cue.x, cue.y, gx, gy, [0, b.id])) continue;
+      if (!t.clear(b.x, b.y, p.x, p.y, [0, b.id])) continue;
+      const d1 = Math.sqrt(dist2(cue.x, cue.y, gx, gy)), d2 = Math.sqrt(dist2(b.x, b.y, p.x, p.y));
+      const score = cut * 3 - (d1 + d2) / 1500 + (b.id === 8 ? 0.5 : 0) + rng.next() * 0.15;
+      if (!best || score > best.score) best = { score, gx, gy, b, p, d1, d2, cut };
+    }
+  }
+  const noise = (1 - skill) * 0.045;
+  if (best) {
+    let [dx, dy] = norm(best.gx - cue.x, best.gy - cue.y);
+    const off = (rng.next() + rng.next() - 1) * noise * (1 + best.d1 / 900);
+    dx += -dy * off; dy += dx * off;
+    const need = Math.sqrt(0.14 * (best.d1 + best.d2)) * (1.12 + (1 - skill) * 0.5) + 2;
+    const power = Math.max(160, Math.min(1000, Math.round(1000 * Math.sqrt(need / MAXV) + (rng.next() - 0.5) * (1 - skill) * 120)));
+    return { dx: Math.round(dx * 10000), dy: Math.round(dy * 10000), power, sx: 0, sy: skill > 0.8 && best.cut > 0.9 ? 18 : 0 };
+  }
+  // no shot: a soft safety on the nearest legal ball
+  let near = null;
+  for (const b of targets) { const d = dist2(cue.x, cue.y, b.x, b.y); if (!near || d < near.d) near = { d, b }; }
+  const tgt = near ? near.b : t.balls.find((b) => b.on && b.id !== 0) || { x: TW / 2, y: TH / 2 };
+  const [dx, dy] = norm(tgt.x - cue.x, tgt.y - cue.y);
+  return { dx: Math.round(dx * 10000), dy: Math.round(dy * 10000), power: 380 + Math.round(rng.next() * 160), sx: 0, sy: 0 };
+}
+
+/** Where a bot puts the cue ball: behind the head string on the break, else the spot with the best shot. */
+export function botPlace(rack, side, rng) {
+  const t = rack.table;
+  if (rack.breakShot) return { x: Math.round(TW / 2 + (rng.next() - 0.5) * 200), y: Math.round(HEAD_Y + 140) };
+  let best = null;
+  const targets = t.balls.filter((b) => b.on && b.id !== 0 && rack.legalFirst(side, b.id));
+  for (let i = 0; i < 40; i++) {
+    const x = Math.round(R + 20 + rng.next() * (TW - 2 * R - 40)), y = Math.round(R + 20 + rng.next() * (TH - 2 * R - 40));
+    if (!t.free(x, y)) continue;
+    let s = rng.next() * 0.2;
+    for (const b of targets) {
+      for (const p of POCKETS) {
+        const [px, py] = norm(p.x - b.x, p.y - b.y);
+        const gx = b.x - px * 2 * R, gy = b.y - py * 2 * R;
+        const [cx, cy] = norm(gx - x, gy - y);
+        if (cx * px + cy * py > 0.8 && t.clear(x, y, gx, gy, [0, b.id]) && t.clear(b.x, b.y, p.x, p.y, [0, b.id])) s += 1;
+      }
+    }
+    if (!best || s > best.s) best = { s, x, y };
+  }
+  return best ? { x: best.x, y: best.y } : { x: TW / 2, y: HEAD_Y + 100 };
+}
+
+// ------------------------------------------------------------------ the ladder run
+export const MAX_RACKS = 8;
+
+class ReefPool {
+  constructor(seed) {
+    this.seed = seed >>> 0;
+    this.rng = new Rng(this.seed ^ 0x8ba11);
+    this.log = [['k', seedCheck(this.seed)]];
+    this.level = 0;          // racks won
+    this.points = 0;
+    this.over = false;
+    this.overReason = '';
+    this.history = [];
+    this.results = [];       // finished racks
+    this.rack = null;
+    this.events = [];        // shot results for the view: { side, res, frames? }
+    this.evN = 0;
+    this.record = false;     // the view turns this on to get animation frames
+    this.newRack();
+  }
+  get score() { return this.points; }
+  get bot() { return BOTS[Math.min(this.level, BOTS.length - 1)]; }
+  get myTurn() { return !this.over && this.rack && this.rack.winner < 0 && this.rack.turn === 0; }
+
+  newRack() {
+    const breaker = this.level % 2; // alternate the break: you, bot, you…
+    this.rack = new Rack(this.rng, this.bot, breaker);
+    this.push({ t: 'rack', n: this.level + 1, bot: this.bot, breaker, balls: this.rack.table.balls.map((b) => [b.x, b.y, b.on]) });
+    this.runBots();
+  }
+
+  push(e) { e.n = this.evN++; this.events.push(e); if (this.events.length > 200) this.events.splice(0, 100); }
+
+  /** Bots act until it is your turn or the rack is decided. */
+  runBots() {
+    let guard = 0;
+    const r = this.rack;
+    while (!this.over && r.winner < 0 && r.turn === 1 && guard++ < 80) {
+      const skill = this.bot.skill;
+      if (r.inHand) {
+        const p = botPlace(r, 1, this.rng);
+        r.place(p.x, p.y);
+        this.push({ t: 'place', side: 1, x: p.x, y: p.y });
+      }
+      const s = botShot(r, 1, skill, this.rng);
+      const frames = this.record ? [] : null;
+      const res = r.shot(s.dx, s.dy, s.power, s.sx, s.sy, frames);
+      this.push({ t: 'shot', side: 1, aim: s, res, frames });
+      this.checkRack();
+    }
+  }
+
+  /** Your cue-ball-in-hand placement. */
+  place(x, y) {
+    const r = this.rack;
+    if (!this.myTurn || !r.inHand) return false;
+    x = Math.round(x); y = Math.round(y);
+    if (!r.place(x, y)) return false;
+    this.log.push(['h', x, y]);
+    this.push({ t: 'place', side: 0, x, y });
+    return true;
+  }
+
+  /** Your shot. dx,dy: aim vector (ints, any scale); power 0..1000; spin −100..100. */
+  shoot(dx, dy, power, sx = 0, sy = 0) {
+    const r = this.rack;
+    if (!this.myTurn || r.inHand) return null;
+    for (const v of [dx, dy, power, sx, sy]) if (!Number.isInteger(v)) return null;
+    if (power < 1 || power > 1000 || Math.abs(sx) > 100 || Math.abs(sy) > 100 || (dx === 0 && dy === 0) || Math.abs(dx) > 10000 || Math.abs(dy) > 10000) return null;
+    const frames = this.record ? [] : null;
+    const res = r.shot(dx, dy, power, sx, sy, frames);
+    this.log.push(['s', dx, dy, power, sx, sy]);
+    this.push({ t: 'shot', side: 0, aim: { dx, dy, power, sx, sy }, res, frames });
+    this.checkRack();
+    this.runBots();
+    return res;
+  }
+
+  checkRack() {
+    const r = this.rack;
+    if (r.winner < 0 || this.over) return;
+    const won = r.winner === 0;
+    let gained = 0;
+    if (won) {
+      const left = r.remaining(1) + (r.groups[1] ? 0 : 0);
+      gained = 100 + 15 * left + Math.max(0, 30 - r.shots[0]) * 3 - 10 * r.fouls[0];
+      gained = Math.max(60, gained);
+      this.points += gained;
+      this.level++;
+    }
+    this.results.push({ won, gained, shots: r.shots[0], reason: r.reason, bot: this.bot.name });
+    this.push({ t: 'rackEnd', won, gained, reason: r.reason, level: this.level });
+    if (!won) { this.over = true; this.overReason = `Beat ${this.level} bot${this.level === 1 ? '' : 's'} · ${r.reason}`; }
+    else if (this.level >= MAX_RACKS) { this.over = true; this.overReason = 'You cleared the whole ladder! 🏆'; this.points += 500; }
+    else this.pendingNext = true;
+  }
+
+  /** After a won rack the view calls this to rack up the next opponent. */
+  nextRack() {
+    if (!this.pendingNext || this.over) return false;
+    this.pendingNext = false;
+    this.log.push(['n']);
+    this.newRack();
+    return true;
+  }
+
+  quit() {
+    if (this.over) return;
+    this.log.push(['q']);
+    this.over = true;
+    this.overReason = `Beat ${this.level} bot${this.level === 1 ? '' : 's'}`;
+  }
+  resign() { this.quit(); }
+}
+
+function replay(seed, log) {
+  const sim = new ReefPool(seed);
+  if (!Array.isArray(log) || !Array.isArray(log[0]) || log[0][0] !== 'k' || log[0][1] !== seedCheck(seed)) return { ok: false, reason: 'wrong deal', sim };
+  for (let i = 1; i < log.length; i++) {
+    const a = log[i];
+    if (!Array.isArray(a)) return { ok: false, reason: 'bad action', sim };
+    if (sim.over) return { ok: false, reason: 'input after game over', sim };
+    if (a[0] === 'q') { sim.quit(); continue; }
+    if (a[0] === 'h') { if (!sim.place(a[1], a[2])) return { ok: false, reason: 'illegal placement', sim }; continue; }
+    if (a[0] === 's') { if (!sim.shoot(a[1], a[2], a[3], a[4], a[5])) return { ok: false, reason: 'illegal shot', sim }; continue; }
+    if (a[0] === 'n') { if (!sim.nextRack()) return { ok: false, reason: 'illegal next', sim }; continue; }
+    return { ok: false, reason: 'unknown action', sim };
+  }
+  return { ok: true, sim };
+}
+
+export default {
+  id: 'eightball',
+  title: 'Reef Pool',
+  icon: '🎱',
+  tagline: '8-ball vs a ladder of sea bots – with real spin',
+  color: ['#0b6b4a', '#07261c'],
+  maxLog: 700,
+  shellsPer: 25,
+  milestone: 600,
+  create: (seed) => new ReefPool(seed),
+  replay,
+};
+export { ReefPool };

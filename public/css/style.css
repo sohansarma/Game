@@ -1029,3 +1029,16 @@ body.cozy[data-vibe="lunar"] .logo::after { content: '🏮'; }
 .pulse { animation: rr-pulse 1s ease-in-out infinite; }
 @keyframes rr-pulse { 50% { transform: scale(1.06); } }
 @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+
+/* Reef Pool controls */
+.pl-controls { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.pl-row { display: flex; gap: 8px; align-items: center; justify-content: center; width: 100%; }
+.pl-fine { padding: 8px 12px; font-size: 1.2rem; }
+.pl-power { flex: 1 1 90px; display: flex; flex-direction: column; gap: 2px; color: #cfe3ff; min-width: 80px; }
+.pl-power small, .pl-spinwrap small { font-size: .65rem; font-weight: 800; text-transform: uppercase; opacity: .8; }
+.pl-power input { width: 100%; }
+.pl-shoot { padding: 12px 16px; }
+.pl-spinwrap { display: flex; flex-direction: column; align-items: center; }
+.pl-spin { position: relative; width: 44px; height: 44px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff, #d8d4c8); border: 2px solid #fff; touch-action: none; cursor: pointer; }
+.pl-dot { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: #e53935; left: 50%; top: 50%; }
+.pl-note { font-size: .85rem; color: #cfe3ff; text-align: center; min-height: 1.2em; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
