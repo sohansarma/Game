@@ -8,7 +8,7 @@ import { seedCheck } from './fx.js';
 
 export const LIVES = 3;
 export const limitFor = (correct) => Math.max(8, 15 - Math.floor(correct / 10) * 2);
-export const multFor = (streak) => Math.min(4, 1 + Math.floor(streak / 3));
+export const multFor = (streak) => Math.min(6, 1 + Math.floor(streak / 3)); // ×6 from a 15-streak: something to chase
 
 export class QuizRun {
   constructor(seed, spec) {

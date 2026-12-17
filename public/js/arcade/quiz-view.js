@@ -137,6 +137,8 @@ export default class QuizView {
       else if (this.sim.streak && this.sim.streak % 3 === 0) setTimeout(() => !this.destroyed && this.fx.text(this.W / 2, this.H * 0.25, `🔥 ${this.sim.streak} streak!`, '#ffb347', 28), 250);
     } else {
       btn?.classList.add('wrong');
+      const chip = this.el.querySelector('.quiz-streak');
+      if (chip) { chip.classList.add('calm'); chip.textContent = '💔 streak lost'; }
       sfx.bad();
       haptic(50);
       this.shake.kick(0.7);
@@ -196,6 +198,7 @@ export default class QuizView {
       this.fx.bubbles(pt.x, pt.y, 10, 60);
       b.disabled = true; b.classList.add('gone');
     }
+    this.el.querySelector('.quiz-opts')?.classList.add('halved'); // the two left re-centre instead of leaving a hole
     this.renderControls();
   }
 
