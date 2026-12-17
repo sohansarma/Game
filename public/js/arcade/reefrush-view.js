@@ -53,15 +53,15 @@ export default class ReefRushView {
   resize() {
     const { W, H: FH, dpr } = fitCanvas(this.canvas);
     // full-screen: the sea table runs under the HUD and the buttons; seats stay between them
-    const ins = playInsets(this.canvas, 104);
+    const ins = playInsets(this.canvas, 82); // the action dock is a fixed 76 px (style.css)
     const H = FH - ins.top - ins.bottom;
     this.W = W; this.H = H; this.FH = FH; this.T = ins.top; this.dpr = dpr;
     this.cw = clamp(Math.min(W * 0.17, H * 0.11), 50, 70);
     this.ch = this.cw * 1.45;
-    this.centre = { x: W / 2, y: H * 0.42 };
-    this.drawPile = { x: W / 2 - this.cw * 0.95, y: H * 0.42 };
-    this.discardPile = { x: W / 2 + this.cw * 0.55, y: H * 0.42 };
-    this.seats = [{ x: W / 2, y: H * 0.8 }, { x: W * 0.15, y: H * 0.2 }, { x: W * 0.5, y: H * 0.1 }, { x: W * 0.85, y: H * 0.2 }];
+    this.centre = { x: W / 2, y: H * 0.46 };
+    this.drawPile = { x: W / 2 - this.cw * 0.95, y: H * 0.46 };
+    this.discardPile = { x: W / 2 + this.cw * 0.55, y: H * 0.46 };
+    this.seats = [{ x: W / 2, y: H - this.ch * 0.5 - 30 }, { x: W * 0.15, y: H * 0.22 }, { x: W * 0.5, y: H * 0.1 }, { x: W * 0.85, y: H * 0.22 }];
   }
 
   // ------------------------------------------------------------ events
@@ -207,8 +207,8 @@ export default class ReefRushView {
     this._ck = key;
     let html = '';
     if (this.picking) {
-      html = `<div class="rr-note">🌈 Pick a colour</div><div class="rr-row">${COLOURS.map((n, c) => `<button class="rr-col" data-col="${c}" style="background:${COLOUR_HEX[c]}" aria-label="${n}"></button>`).join('')}</div>
-        <div class="rr-row"><button class="btn ghost rr-s" data-a="cancel">Back</button></div>`;
+      html = `<div class="rr-pick"><div class="rr-note">🌈 Pick a colour</div><div class="rr-row">${COLOURS.map((n, c) => `<button class="rr-col" data-col="${c}" style="background:${COLOUR_HEX[c]}" aria-label="${n}"></button>`).join('')}</div>
+        <div class="rr-row"><button class="btn ghost rr-s" data-a="cancel">Back</button></div></div>`;
     } else if (this.readyForNext) {
       html = `<div class="rr-row"><button class="btn green rr-main" data-a="next">${s.round >= ROUNDS ? 'Finish' : 'Next round ▶'}</button></div><div class="rr-note">${s.result.winner === 0 ? `+${s.result.gained} points` : 'Better luck next round!'} · ${s.points} total</div>`;
     } else if (this.myTurn) {

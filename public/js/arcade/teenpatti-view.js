@@ -70,18 +70,19 @@ export default class TeenPattiView {
   resize() {
     const { W, H: FH, dpr } = fitCanvas(this.canvas);
     // full-screen: the table runs under the HUD and the betting buttons; seats stay between them
-    const ins = playInsets(this.canvas, 112);
+    const ins = playInsets(this.canvas, 124); // the action dock is a fixed 118 px (style.css)
     const H = FH - ins.top - ins.bottom;
     this.W = W; this.H = H; this.FH = FH; this.T = ins.top; this.dpr = dpr;
-    this.cw = clamp(Math.min(W * 0.2, H * 0.15), 56, 88);       // my card width
+    this.cw = clamp(Math.min(W * 0.2, H * 0.13), 56, 86);       // my card width
     this.ch = this.cw * 1.4;
-    this.mw = clamp(W * 0.085, 26, 36);     // opponent mini card width
-    this.pot = { x: W / 2, y: H * 0.43 };
+    this.mw = clamp(Math.min(W * 0.1, H * 0.062), 28, 42);     // opponent card width
+    this.ar = clamp(Math.min(W * 0.07, H * 0.045), 22, 32);    // avatar radius
+    this.pot = { x: W / 2, y: H * 0.47 };
     this.seats = [
-      { x: W / 2, y: H * 0.79 },
-      { x: W * 0.17, y: H * 0.27 },
-      { x: W * 0.5, y: H * 0.115 },
-      { x: W * 0.83, y: H * 0.27 },
+      { x: W / 2, y: H - this.ch * 0.78 - 30 }, // room under the cards for the hand name + meter
+      { x: W * 0.18, y: H * 0.33 },
+      { x: W * 0.5, y: Math.max(this.ar + 14, H * 0.09) },
+      { x: W * 0.82, y: H * 0.33 },
     ];
   }
 
@@ -326,21 +327,31 @@ export default class TeenPattiView {
 
   drawTable(ctx, now) {
     const { W, H, T, FH } = this;
-    const g = ctx.createRadialGradient(W / 2, H * 0.45, 20, W / 2, H * 0.45, Math.max(W, FH) * 0.7);
-    g.addColorStop(0, '#8e1d34'); g.addColorStop(0.6, '#5b0f20'); g.addColorStop(1, '#2a0710');
-    ctx.fillStyle = g; ctx.fillRect(-20, -T - 20, W + 40, FH + 40);
-    // felt weave
+    // the room: dark wood around the table
+    const room = ctx.createLinearGradient(0, -T, 0, FH - T);
+    room.addColorStop(0, '#2b1220'); room.addColorStop(0.5, '#1c0a14'); room.addColorStop(1, '#12060c');
+    ctx.fillStyle = room; ctx.fillRect(-20, -T - 20, W + 40, FH + 40);
+    // the table: a wooden rail around a maroon felt oval that fills the screen
+    const cx = W / 2, cy = H * 0.5, rx = W * 0.5 - 4, ry = H * 0.5 + 6;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 8;
+    const rail = ctx.createLinearGradient(0, cy - ry, 0, cy + ry);
+    rail.addColorStop(0, '#8a5a2b'); rail.addColorStop(0.5, '#5e3a17'); rail.addColorStop(1, '#3d230c');
+    ctx.fillStyle = rail; ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    const g = ctx.createRadialGradient(cx, cy * 0.9, 20, cx, cy, Math.max(rx, ry));
+    g.addColorStop(0, '#a3243f'); g.addColorStop(0.55, '#74142b'); g.addColorStop(1, '#480b1a');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(cx, cy, rx - 12, ry - 12, 0, 0, Math.PI * 2); ctx.fill();
+    // felt weave, clipped to the felt
+    ctx.save(); ctx.beginPath(); ctx.ellipse(cx, cy, rx - 12, ry - 12, 0, 0, Math.PI * 2); ctx.clip();
     ctx.globalAlpha = 0.05; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
-    for (let x = -FH; x < W; x += 9) { ctx.beginPath(); ctx.moveTo(x, -T); ctx.lineTo(x + FH, FH - T); ctx.stroke(); }
-    ctx.globalAlpha = 1;
-    // gold rail oval + inner line
-    ctx.strokeStyle = 'rgba(255,214,94,0.55)'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.ellipse(W / 2, H * 0.45, W * 0.46, H * 0.4, 0, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,214,94,0.18)'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.ellipse(W / 2, H * 0.45, W * 0.41, H * 0.35, 0, 0, Math.PI * 2); ctx.stroke();
-    // logo watermark
-    ctx.fillStyle = 'rgba(255,214,94,0.07)'; ctx.font = `900 ${W * 0.22}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('TP', W / 2, H * 0.45);
+    for (let x = -H; x < W; x += 9) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + H, H); ctx.stroke(); }
+    ctx.restore();
+    // gold trim + the betting line
+    ctx.strokeStyle = 'rgba(255,214,94,0.7)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(cx, cy, rx - 12, ry - 12, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,214,94,0.16)'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 8]);
+    ctx.beginPath(); ctx.ellipse(cx, cy, rx * 0.62, ry * 0.5, 0, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
   }
 
   drawPot(ctx, now) {
@@ -423,12 +434,12 @@ export default class TeenPattiView {
       const t = clamp((dealt - delay * 0.55) / 0.45, 0, 1);
       if (t <= 0) continue;
       const e = ease.outCubic(t);
-      const cx = lerp(this.pot.x, p.x + (k - 1) * mw * 0.62, e), cy = lerp(this.pot.y, p.y + (i === 2 ? 28 : 30), e);
+      const cx = lerp(this.pot.x, p.x + (k - 1) * mw * 0.62, e), cy = lerp(this.pot.y, p.y + this.ar + mw * 0.45, e);
       if (show && d.reveal[i]) this.cardFace(ctx, cx, cy, mw * 1.05, show.cards[k], (k - 1) * 0.12, d.winner === i);
       else this.cardBack(ctx, cx, cy, mw, (k - 1) * 0.12);
     }
     // avatar
-    const r = clamp(this.W * 0.058, 20, 28);
+    const r = this.ar;
     if (active) { ctx.strokeStyle = `rgba(255,214,94,${0.5 + pulse * 0.5})`; ctx.lineWidth = 3 + pulse * 2; ctx.beginPath(); ctx.arc(p.x, p.y - 10, r + 5 + pulse * 3, 0, Math.PI * 2); ctx.stroke(); }
     const g = ctx.createRadialGradient(p.x - r * 0.3, p.y - 10 - r * 0.3, 2, p.x, p.y - 10, r);
     g.addColorStop(0, `hsl(${P.hue} 70% 62%)`); g.addColorStop(1, `hsl(${P.hue} 60% 32%)`);
@@ -439,7 +450,7 @@ export default class TeenPattiView {
     // name + chips
     ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(30,0,10,0.8)'; ctx.lineWidth = 3;
     ctx.font = `800 ${clamp(this.W * 0.033, 11, 14)}px ${FONT}`;
-    const ty = p.y + 30 + this.mw * 1.4 * 0.55 + 6;
+    const ty = p.y + this.ar + this.mw * 1.4 * 0.45 + this.mw * 0.7 + 10;
     ctx.strokeText(P.name, p.x, ty); ctx.fillText(P.name, p.x, ty);
     ctx.fillStyle = '#ffe9a8'; ctx.font = `700 ${clamp(this.W * 0.031, 10, 13)}px ${FONT}`;
     const tag = folded ? 'PACKED' : d.seen[i] ? '👁 seen' : '🙈 blind';
@@ -489,9 +500,6 @@ export default class TeenPattiView {
     if (folded) { ctx.font = `900 ${clamp(this.W * 0.06, 20, 28)}px ${FONT}`; ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(30,0,10,0.8)'; ctx.lineWidth = 5; ctx.strokeText('PACKED', p.x, p.y); ctx.fillText('PACKED', p.x, p.y); }
     // my chip count
     ctx.globalAlpha = 1;
-    ctx.font = `800 ${clamp(this.W * 0.038, 13, 16)}px ${FONT}`; ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(30,0,10,0.8)'; ctx.lineWidth = 3;
-    const line = `🧑 You · ${fmt(d.chips[0])} chips`;
-    ctx.strokeText(line, p.x, this.H - 12); ctx.fillText(line, p.x, this.H - 12);
     if (d.turn === 0 && s.h.phase === 'bet' && !this.queue.length) {
       const pulse = 0.5 + 0.5 * Math.sin(now / 160);
       ctx.fillStyle = `rgba(255,214,94,${0.7 + pulse * 0.3})`; ctx.font = `900 ${clamp(this.W * 0.04, 13, 17)}px ${FONT}`;
