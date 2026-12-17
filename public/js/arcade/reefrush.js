@@ -7,10 +7,14 @@
 //    (or any Wild). Can't, or won't? Draw one card – play it if it fits.
 //  – Skip jumps the next player · Reverse flips the direction · Draw Two /
 //    Wild Draw Four make the next player draw and lose their turn.
+//  – STACKING: hit by a Draw Two? Play your own Draw Two to pass the whole
+//    stack on (+4 stacks on +4 the same way).
+//  – Wild Draw Four only when you hold no card of the current colour.
 //  – Down to ONE card? Shout RUSH! when you play it – or get caught: 2 cards.
 //    Spot a bot that forgot and hit CATCH to make it draw 2.
 //  – Going out scores the cards left in everyone else's hands
-//    (number = face value, action = 20, Wild = 50).
+//    (number = face value, action = 20, Wild = 50). When a bot goes out, the
+//    cards left in YOUR hand come off your score. Win all 5 rounds: +150.
 //
 // A run is 5 rounds against three bots that get sharper each round; your
 // score is the points you collect. The log is your decisions only – the
@@ -55,6 +59,7 @@ class ReefRush {
     this.overReason = '';
     this.rushes = 0;
     this.catches = 0;
+    this.lost = 0;         // points lost to bots going out
     this.history = [];
     this.events = [];
     this.evN = 0;
@@ -64,7 +69,7 @@ class ReefRush {
   get level() { return Math.min(2, Math.floor(this.round / 2)); }
 
   push(e) {
-    e.n = this.evN++;
+    e.seq = this.evN++;
     e.counts = this.hands.map((h) => h.length);
     e.top = this.top();
     e.colour = this.colour;
@@ -73,6 +78,7 @@ class ReefRush {
     e.drawLeft = this.pile.length;
     e.hand = this.hands[0].slice();
     e.exposed = this.exposed;
+    e.pending = this.pending;
     this.events.push(e);
   }
   top() { return this.discard[this.discard.length - 1]; }
@@ -93,14 +99,19 @@ class ReefRush {
     this.phase = 'turn';   // 'turn' | 'drawn' | 'result'
     this.drawn = null;     // card id just drawn by you (may be played)
     this.exposed = -1;     // a bot at one card that never called RUSH
+    this.pending = 0;      // a Draw Two / Draw Four stack waiting on the current player
+    this.stuck = 0;        // turns passed with nothing left to draw
+    this.voids = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]; // colours each player couldn't follow
     this.result = null;
     this.push({ t: 'deal', first });
     this.runBots();
   }
 
   // ------------------------------------------------------------ rules
-  playable(id) {
+  playable(id, p = this.cur) {
     const c = CARDS[id], t = CARDS[this.top()];
+    if (this.pending) return c.v === t.v && (c.v === VALUES.DRAW2 || c.v === VALUES.WILD4); // only stack on a stack
+    if (c.v === VALUES.WILD4) return !this.hands[p].some((o) => CARDS[o].c === this.colour); // no card of the colour
     return c.c < 0 || c.c === this.colour || c.v === t.v;
   }
   hasPlayable(p) { return this.hands[p].some((id) => this.playable(id)); }
@@ -126,35 +137,35 @@ class ReefRush {
   playCard(p, id, colour = 0, rush = false) {
     if (this.over || this.phase === 'result' || this.cur !== p) return false;
     const idx = this.hands[p].indexOf(id);
-    if (idx < 0 || !this.playable(id)) return false;
+    if (idx < 0 || !this.playable(id, p)) return false;
+    if (card0(id) < 0 && !(colour >= 0 && colour < 4)) return false;
     if (this.phase === 'drawn' && id !== this.drawn) return false;
     const card = CARDS[id];
     this.hands[p].splice(idx, 1);
     this.discard.push(id);
-    this.colour = card.c < 0 ? (colour >= 0 && colour < 4 ? colour : 0) : card.c;
+    this.colour = card.c < 0 ? colour : card.c;
+    this.stuck = 0;
     this.drawn = null;
     this.phase = 'turn';
     if (p === 0 || p === this.exposed) this.exposed = -1; // you can catch a forgetful bot until it (or you) moves on
     this.push({ t: 'play', p, card: id, rush: this.hands[p].length === 1 && rush });
+    // stacking: a draw card adds to the pile-up and passes it on
+    const stackable = card.v === VALUES.DRAW2 || card.v === VALUES.WILD4;
+    if (stackable) this.pending += card.v === VALUES.DRAW2 ? 2 : 4;
     // going out ends the round straight away
     if (this.hands[p].length === 0) { this.endRound(p); return true; }
     if (this.hands[p].length === 1) {
       if (rush) this.push({ t: 'rush', p }), p === 0 && this.rushes++;
       else if (p === 0) {
         // forgot to shout: a bot may catch you
-        if (this.rng.next() < 0.8) { const got = this.drawCards(0, 2); this.push({ t: 'caught', p: 0, by: 1 + this.rng.int(3), got }); }
+        if (this.rng.next() < 0.55 + 0.1 * this.level) { const got = this.drawCards(0, 2); this.push({ t: 'caught', p: 0, by: 1 + this.rng.int(3), got, cnt: got.length }); }
       } else if (this.rng.next() < PLAYERS[p].forget) this.exposed = p; // can be caught by you
       else this.push({ t: 'rush', p });
     }
     let nxt = this.nextOf(p);
     if (card.v === VALUES.REVERSE) { this.dir = -this.dir; nxt = this.nextOf(p); this.push({ t: 'reverse', dir: this.dir }); }
     else if (card.v === VALUES.SKIP) { this.push({ t: 'skip', p: nxt }); nxt = this.nextOf(nxt); }
-    else if (card.v === VALUES.DRAW2 || card.v === VALUES.WILD4) {
-      const n = card.v === VALUES.DRAW2 ? 2 : 4;
-      const got = this.drawCards(nxt, n);
-      this.push({ t: 'penalty', p: nxt, n: got.length, got: nxt === 0 ? got : null });
-      nxt = this.nextOf(nxt);
-    }
+    else if (stackable) this.push({ t: 'stack', p: nxt, cnt: this.pending });
     this.cur = nxt;
     if (card.c < 0) this.push({ t: 'colour', colour: this.colour });
     return true;
@@ -163,17 +174,31 @@ class ReefRush {
   /** Draw one card because you can't (or won't) play. A playable draw may be played or kept. */
   drawTurn(p) {
     if (this.over || this.phase !== 'turn' || this.cur !== p) return false;
-    const got = this.drawCards(p, 1);
     if (p === 0 || p === this.exposed) this.exposed = -1;
-    if (!got.length) { this.cur = this.nextOf(p); this.push({ t: 'draw', p, n: 0 }); return true; }
+    if (this.pending) { // take the whole stack and lose the turn
+      const got = this.drawCards(p, this.pending);
+      this.pending = 0;
+      this.push({ t: 'penalty', p, cnt: got.length, got: p === 0 ? got : null });
+      this.cur = this.nextOf(p);
+      return true;
+    }
+    if (!this.hasPlayable(p)) this.voids[p][this.colour] = 1;
+    const got = this.drawCards(p, 1);
+    if (!got.length) {
+      this.cur = this.nextOf(p);
+      this.push({ t: 'draw', p, cnt: 0 });
+      // nothing left to draw and nobody can play: lowest hand wins the round
+      if (++this.stuck >= 4) { const sizes = this.hands.map((h) => h.reduce((a, id) => a + pointsOf(id), 0)); this.endRound(sizes.indexOf(Math.min(...sizes))); }
+      return true;
+    }
     const id = got[0];
-    if (p !== 0 || !this.playable(id)) {
-      this.push({ t: 'draw', p, n: 1, got: p === 0 ? got : null, played: false });
+    if (!this.playable(id, p)) {
+      this.push({ t: 'draw', p, cnt: 1, got: p === 0 ? got : null, played: false });
       this.cur = this.nextOf(p);
     } else {
       this.phase = 'drawn';
       this.drawn = id;
-      this.push({ t: 'draw', p, n: 1, got, played: false, canPlay: true });
+      this.push({ t: 'draw', p, cnt: 1, got: p === 0 ? got : null, played: false, canPlay: true });
     }
     return true;
   }
@@ -191,22 +216,28 @@ class ReefRush {
     this.exposed = -1;
     const got = this.drawCards(p, 2);
     this.catches++;
-    this.push({ t: 'caught', p, by: 0, got: null, n: got.length });
+    this.push({ t: 'caught', p, by: 0, got: null, cnt: got.length });
     return true;
   }
 
   endRound(winner) {
     const pts = [0, 1, 2, 3].reduce((s, p) => s + (p === winner ? 0 : this.hands[p].reduce((a, id) => a + pointsOf(id), 0)), 0);
     const mine = winner === 0;
-    const gained = mine ? pts : 0;
+    // a bot going out costs you what's left in your hand
+    const loss = mine ? 0 : Math.min(this.points, this.hands[0].reduce((a, id) => a + pointsOf(id), 0));
+    const gained = mine ? pts : -loss;
     this.points += gained;
+    this.lost += loss;
     if (mine) this.roundWins++;
     this.round++;
     this.phase = 'result';
-    this.result = { winner, pts, gained, left: this.hands.map((h) => h.slice()) };
+    this.pending = 0;
+    const sweep = this.round >= ROUNDS && this.roundWins === ROUNDS ? 150 : 0;
+    this.points += sweep;
+    this.result = { winner, pts, gained, loss, sweep, left: this.hands.map((h) => h.slice()) };
     this.history.push({ winner, gained });
-    this.push({ t: 'win', winner, pts, gained });
-    if (this.round >= ROUNDS) { this.over = true; this.overReason = `${this.roundWins} of ${ROUNDS} rounds won`; }
+    this.push({ t: 'win', winner, pts, gained, loss, sweep });
+    if (this.round >= ROUNDS) { this.over = true; this.overReason = sweep ? 'Clean sweep – all 5 rounds!' : `${this.roundWins} of ${ROUNDS} rounds won`; }
   }
 
   // ------------------------------------------------------------ bots
@@ -216,11 +247,21 @@ class ReefRush {
   }
 
   botTurn(p) {
+    if (this.phase === 'drawn') { // a bot plays the card it just drew when it fits
+      const id = this.drawn;
+      this.playCard(p, id, this.botColour(p, id), this.rng.next() >= PLAYERS[p].forget) || this.passDrawn(p);
+      return;
+    }
     const hand = this.hands[p];
     const lvl = this.level;
     const next = this.nextOf(p);
-    const nextSmall = this.hands[next].length <= 2;
-    const ok = hand.filter((id) => this.playable(id));
+    const nextSmall = this.hands[next].length <= 2 || (lvl >= 1 && next === 0 && this.hands[0].length <= 3);
+    const ok = hand.filter((id) => this.playable(id, p));
+    if (this.pending) { // stack back if we can – later bots always do
+      if (ok.length && this.rng.next() < 0.6 + 0.2 * lvl) this.playCard(p, ok[0], this.botColour(p, ok[0]), this.rng.next() >= PLAYERS[p].forget);
+      else this.drawTurn(p);
+      return;
+    }
     if (!ok.length) { this.drawTurn(p); return; }
     // score each playable card
     const colourCount = [0, 0, 0, 0];
@@ -234,14 +275,22 @@ class ReefRush {
         s += pointsOf(id) * 0.05 + colourCount[c.c] * 0.3;
         if (c.v >= VALUES.SKIP && c.v <= VALUES.DRAW2) s += (nextSmall ? 3 : 0.8) + lvl * 0.6; // attack when the next player is close
         if (c.c === this.colour && c.v !== CARDS[this.top()].v) s += 0.2;
+        if (lvl >= 1 && this.voids[next][c.c]) s += 1.2; // they couldn't follow this colour before
       }
       if (hand.length === 2 && c.c >= 0) s += 1; // leave a flexible last card
       if (s > bestS) { bestS = s; best = id; }
     }
-    // pick the colour we hold most of
-    let colour = 0, bc = -1;
-    for (let k = 0; k < 4; k++) { const n = colourCount[k] + (CARDS[best].c === k ? 0 : 0); if (n > bc) { bc = n; colour = k; } }
-    this.playCard(p, best, colour, true);
+    this.playCard(p, best, this.botColour(p, best), this.rng.next() >= PLAYERS[p].forget);
+  }
+
+  /** The colour a bot names for a wild: what it holds most of, or (sharper bots) what the next player lacks. */
+  botColour(p, played) {
+    const count = [0, 0, 0, 0];
+    for (const id of this.hands[p]) if (id !== played && CARDS[id].c >= 0) count[CARDS[id].c] += 1;
+    if (this.level >= 2) { const nx = this.nextOf(p); for (let k = 0; k < 4; k++) if (this.voids[nx][k]) count[k] += 0.8; }
+    let colour = 0;
+    for (let k = 1; k < 4; k++) if (count[k] > count[colour]) colour = k;
+    return colour;
   }
 
   // ------------------------------------------------------------ actions (also the replay format)
@@ -269,6 +318,15 @@ class ReefRush {
   catchRush() { return this.apply(['c']); }
   nextRound() { return this.apply(['n']); }
 
+  /** One line for the end screen. */
+  summary() {
+    const bits = [`🏆 ${this.roundWins} of ${ROUNDS} rounds`];
+    if (this.rushes) bits.push(`📣 ${this.rushes} rush${this.rushes > 1 ? 'es' : ''}`);
+    if (this.catches) bits.push(`🚨 ${this.catches} caught`);
+    if (this.lost) bits.push(`−${this.lost} to bots`);
+    return bits.join(' · ');
+  }
+
   quit() {
     if (this.over) return;
     this.log.push(['q']);
@@ -276,6 +334,23 @@ class ReefRush {
     this.overReason = 'Left the table';
   }
   resign() { this.quit(); }
+}
+
+const card0 = (id) => (CARDS[id] ? CARDS[id].c : 0);
+
+/** Bots take visible time to play, so a run can't be faster than its rounds. */
+function checkTiming(log, ts) {
+  if (!Array.isArray(ts) || ts.length !== log.length) return 'missing timing – please update the game';
+  let prev = 0, rounds = 0, acts = 0;
+  for (let i = 1; i < log.length; i++) {
+    const t = ts[i];
+    if (!Number.isInteger(t) || t < prev || t > 6 * 3600e3) return 'bad timing';
+    prev = t;
+    if (log[i][0] === 'n') rounds++;
+    else if (log[i][0] === 'p' || log[i][0] === 'd') acts++;
+  }
+  if (prev < rounds * 2000 + acts * 250) return 'too fast';
+  return null;
 }
 
 function replay(seed, log) {
@@ -300,8 +375,9 @@ export default {
   tagline: 'Match colours · shout RUSH to win',
   color: ['#0d47a1', '#4a148c'],
   maxLog: 900,
+  checkTiming,
   shellsPer: 15,
-  milestone: 350,
+  milestone: 250,
   create: (seed) => new ReefRush(seed),
   replay,
 };

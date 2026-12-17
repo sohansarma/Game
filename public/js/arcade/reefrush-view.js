@@ -45,6 +45,7 @@ export default class ReefRushView {
 
   destroy() {
     this.destroyed = true;
+    clearTimeout(this.rushTimer);
     cancelAnimationFrame(this.raf);
     this.obs?.disconnect();
     this.canvas.removeEventListener('pointerdown', this.onDown);
@@ -66,9 +67,9 @@ export default class ReefRushView {
 
   // ------------------------------------------------------------ events
   pull() {
-    const evs = this.sim.events.filter((e) => e.n >= this.nextN);
+    const evs = this.sim.events.filter((e) => e.seq >= this.nextN);
     if (!evs.length) return;
-    this.nextN = evs[evs.length - 1].n + 1;
+    this.nextN = evs[evs.length - 1].seq + 1;
     this.queue.push(...evs);
   }
 
@@ -87,7 +88,7 @@ export default class ReefRushView {
 
   playEvent(e) {
     const d = this.disp, P = this.seats;
-    const sync = () => { d.counts = e.counts.slice(); d.drawLeft = e.drawLeft; d.dir = e.dir; d.cur = e.cur; d.exposed = e.exposed; };
+    const sync = () => { d.counts = e.counts.slice(); d.drawLeft = e.drawLeft; d.dir = e.dir; d.cur = e.cur; d.exposed = e.exposed; d.pending = e.pending || 0; };
     if (e.t === 'deal') {
       sync(); d.hand = e.hand.slice(); d.top = e.top; d.colour = e.colour; d.flash = 1;
       this.banner = { text: `Round ${this.sim.round + (this.sim.phase === 'result' ? 0 : 1)} of ${ROUNDS}`, sub: 'Be first to empty your hand', t0: performance.now(), dur: 1500 };
@@ -111,12 +112,19 @@ export default class ReefRushView {
       d.dir = e.dir; sfx.swap(); this.banner = { text: '⇄ Reverse!', t0: performance.now(), dur: 700 }; this.shake.kick(0.3);
     } else if (e.t === 'penalty') {
       d.hand = e.hand.slice(); d.counts = e.counts.slice(); d.drawLeft = e.drawLeft;
-      for (let k = 0; k < e.n; k++) this.fly(this.drawPile, P[e.p], e.got ? e.got[k] : null, k * 110, 380, !!e.got);
-      this.bubble(e.p, `+${e.n} cards 😱`, 1000, true);
+      d.pending = 0;
+      for (let k = 0; k < e.cnt; k++) this.fly(this.drawPile, P[e.p], e.got ? e.got[k] : null, k * 110, 380, !!e.got);
+      this.bubble(e.p, `+${e.cnt} cards 😱`, 1000, true);
+      if (e.cnt >= 6) { this.shake.kick(0.8); this.banner = { text: `😱 +${e.cnt}!`, sub: `${e.p === 0 ? 'You take' : `${PLAYERS[e.p].name} takes`} the whole stack`, t0: performance.now(), dur: 1100 }; }
       sfx.bad(); if (e.p === 0) haptic([30, 30]);
+    } else if (e.t === 'stack') {
+      d.pending = e.cnt; d.cur = e.cur;
+      this.bubble(e.p, e.cnt > 4 ? `🔥 +${e.cnt} stack!` : `+${e.cnt} incoming!`, 1000, true);
+      if (e.cnt > 4) { sfx.special(); this.shake.kick(0.5); } else sfx.bad();
+      if (e.p === 0) haptic([20, 20]);
     } else if (e.t === 'draw') {
       d.hand = e.hand.slice(); d.counts = e.counts.slice(); d.drawLeft = e.drawLeft; d.cur = e.cur;
-      if (e.n) this.fly(this.drawPile, P[e.p], e.got ? e.got[0] : null, 0, 360, !!e.got);
+      if (e.cnt) this.fly(this.drawPile, P[e.p], e.got ? e.got[0] : null, 0, 360, !!e.got);
       if (e.p !== 0) this.bubble(e.p, 'Draws 1', 700);
       sfx.flip();
     } else if (e.t === 'rush') {
@@ -125,7 +133,7 @@ export default class ReefRushView {
       if (e.p === 0) { sfx.coin(); haptic(25); }
     } else if (e.t === 'caught') {
       d.hand = e.hand.slice(); d.counts = e.counts.slice(); d.drawLeft = e.drawLeft; d.exposed = e.exposed;
-      const n = e.got ? e.got.length : e.n || 2;
+      const n = e.got ? e.got.length : e.cnt || 2;
       for (let k = 0; k < n; k++) this.fly(this.drawPile, P[e.p], e.got ? e.got[k] : null, k * 110, 380, !!e.got);
       this.bubble(e.p, e.p === 0 ? '🚨 Caught! +2' : '🚨 Gotcha! +2', 1100, true);
       if (e.by !== 0 && e.p === 0) this.bubble(e.by, 'Forgot RUSH! 😏', 1100);
@@ -137,7 +145,7 @@ export default class ReefRushView {
       this.sim.dispScore = this.sim.points;
       this.banner = {
         text: you ? `🎉 You win the round!` : `${PLAYERS[e.winner].icon} ${PLAYERS[e.winner].name} wins the round`,
-        sub: you ? `+${e.gained} points from their hands` : 'No points this time – next round!',
+        sub: (you ? `+${e.gained} points from their hands` : e.loss ? `−${e.loss} for the cards left in your hand` : 'Nothing lost – your hand was empty-ish!') + (e.sweep ? ` · 🧹 clean sweep +${e.sweep}` : ''),
         t0: performance.now(), dur: 2200, good: you,
       };
       if (you) { sfx.win(); haptic([20, 40, 20]); if (!this.reduced) this.fx.confetti(this.W, this.H, 110); sfx.fanfare(Math.min(6, 3 + Math.floor(e.gained / 40))); }
@@ -149,7 +157,7 @@ export default class ReefRushView {
   }
 
   // ------------------------------------------------------------ input
-  get myTurn() { const s = this.sim; return !this.queue.length && this.wait <= 0 && !s.over && s.phase !== 'result' && s.cur === 0; }
+  get myTurn() { const s = this.sim; return !this.rushWin && !this.queue.length && this.wait <= 0 && !s.over && s.phase !== 'result' && s.cur === 0; }
   get readyForNext() { const s = this.sim; return !this.queue.length && this.wait <= 0 && s.phase === 'result' && !s.over; }
 
   handLayout(n) {
@@ -169,7 +177,7 @@ export default class ReefRushView {
     const hand = this.disp.hand, lay = this.handLayout(hand.length), py = this.seats[0].y;
     for (let i = hand.length - 1; i >= 0; i--) {
       const cx = lay.x0 + i * lay.step;
-      const lift = s.playable(hand[i]) && (s.phase !== 'drawn' || hand[i] === s.drawn) ? -14 : 0;
+      const lift = s.playable(hand[i], 0) && (s.phase !== 'drawn' || hand[i] === s.drawn) ? -14 : 0;
       if (Math.abs(x - cx) <= (i === hand.length - 1 ? this.cw / 2 : lay.step / 2 + 1) && Math.abs(y - (py + lift)) <= this.ch / 2) { this.doPlay(hand[i]); return; }
     }
   }
@@ -177,14 +185,32 @@ export default class ReefRushView {
   doPlay(id) {
     const s = this.sim;
     if (!this.myTurn) return;
-    if (!s.playable(id) || (s.phase === 'drawn' && id !== s.drawn)) { sfx.bad(); this.bubble(0, "Can't play that", 700); return; }
+    if (!s.playable(id, 0) || (s.phase === 'drawn' && id !== s.drawn)) { sfx.bad(); this.bubble(0, "Can't play that", 700); return; }
     if (isWild(id)) { this.picking = id; this._ck = ''; this.renderControls(); sfx.tap(); return; }
     this.commit(id, 0);
   }
   commit(id, colour) {
     const s = this.sim;
     this.picking = null;
+    // second-to-last card and RUSH not armed: a short window to shout it
+    if (this.disp.hand.length === 2 && !this.rush && !this.reduced) {
+      this.rushWin = { id, colour, t0: performance.now() };
+      clearTimeout(this.rushTimer);
+      this.rushTimer = setTimeout(() => this.finishRush(false), 1300);
+      sfx.tap(); haptic(15);
+      this._ck = ''; this.renderControls();
+      return;
+    }
     if (!s.play(id, colour, this.rush)) { sfx.bad(); return; }
+    this.rush = false;
+    this.pull();
+  }
+  finishRush(shout) {
+    const w = this.rushWin;
+    if (!w || this.destroyed) return;
+    this.rushWin = null;
+    clearTimeout(this.rushTimer);
+    if (!this.sim.play(w.id, w.colour, shout)) { sfx.bad(); this._ck = ''; this.renderControls(); return; }
     this.rush = false;
     this.pull();
   }
@@ -201,24 +227,26 @@ export default class ReefRushView {
   renderControls() {
     if (this.destroyed) return;
     const s = this.sim, d = this.disp;
-    const can = (id) => s.playable(id);
-    const key = [this.myTurn, this.readyForNext, s.phase, this.rush, !!this.picking, d.hand.length, d.exposed, this.queue.length ? 1 : 0].join('|');
+    const can = (id) => s.playable(id, 0);
+    const key = [this.myTurn, !!this.rushWin, d.pending, this.readyForNext, s.phase, this.rush, !!this.picking, d.hand.length, d.exposed, this.queue.length ? 1 : 0].join('|');
     if (key === this._ck) return;
     this._ck = key;
     let html = '';
-    if (this.picking) {
+    if (this.rushWin) {
+      html = `<div class="rr-row"><button class="btn green rr-main rr-rush pulse" data-a="shout">📣 RUSH!</button></div><div class="rr-note">One card left – shout it, quick!</div>`;
+    } else if (this.picking) {
       html = `<div class="rr-pick"><div class="rr-note">🌈 Pick a colour</div><div class="rr-row">${COLOURS.map((n, c) => `<button class="rr-col" data-col="${c}" style="background:${COLOUR_HEX[c]}" aria-label="${n}"></button>`).join('')}</div>
         <div class="rr-row"><button class="btn ghost rr-s" data-a="cancel">Back</button></div></div>`;
     } else if (this.readyForNext) {
-      html = `<div class="rr-row"><button class="btn green rr-main" data-a="next">${s.round >= ROUNDS ? 'Finish' : 'Next round ▶'}</button></div><div class="rr-note">${s.result.winner === 0 ? `+${s.result.gained} points` : 'Better luck next round!'} · ${s.points} total</div>`;
+      html = `<div class="rr-row"><button class="btn green rr-main" data-a="next">Next round ▶</button></div><div class="rr-note">${s.result.winner === 0 ? `+${s.result.gained} points` : 'Better luck next round!'} · ${s.points} total</div>`;
     } else if (this.myTurn) {
       const ps = d.hand.some((id) => can(id) && (s.phase !== 'drawn' || id === s.drawn));
       const rushNeeded = d.hand.length === 2;
       html = `<div class="rr-row">
-        ${s.phase === 'drawn' ? '<button class="btn ghost rr-b" data-a="keep">Keep it</button>' : `<button class="btn ${ps ? 'ghost' : 'green'} rr-b" data-a="draw">🂠 Draw${ps ? '' : ' (no play)'}</button>`}
+        ${s.phase === 'drawn' ? '<button class="btn ghost rr-b" data-a="keep">Keep it</button>' : s.pending ? `<button class="btn ${ps ? 'ghost' : 'green'} rr-b" data-a="draw">😱 Take +${s.pending}</button>` : `<button class="btn ${ps ? 'ghost' : 'green'} rr-b" data-a="draw">🂠 Draw${ps ? '' : ' (no play)'}</button>`}
         ${rushNeeded ? `<button class="btn ${this.rush ? 'green' : 'blue'} rr-b rr-rush ${this.rush ? 'on' : 'pulse'}" data-a="rush">📣 RUSH!${this.rush ? ' ✓' : ''}</button>` : ''}
         ${d.exposed >= 0 ? `<button class="btn rr-b rr-catch pulse" data-a="catch">🚨 Catch ${PLAYERS[d.exposed].name}!</button>` : ''}
-      </div><div class="rr-note">${s.phase === 'drawn' ? 'You drew a playable card – tap it, or keep it' : rushNeeded ? 'Two cards left – arm RUSH! before you play!' : ps ? 'Tap a lit card to play it' : 'Nothing fits – draw a card'}</div>`;
+      </div><div class="rr-note">${s.pending ? (ps ? `+${s.pending} coming at you – stack yours to pass it on!` : `+${s.pending} stack – nothing to stack, take them`) : s.phase === 'drawn' ? 'You drew a playable card – tap it, or keep it' : rushNeeded ? 'Two cards left – shout RUSH! as you play' : ps ? 'Tap a lit card to play it' : 'Nothing fits – draw a card'}</div>`;
     } else {
       html = `<div class="rr-note">${d.exposed >= 0 ? '' : this.queue.length || this.wait > 0 ? '…' : s.phase === 'turn' && s.cur !== 0 ? `${PLAYERS[s.cur].icon} ${PLAYERS[s.cur].name} is thinking…` : ''}</div>
       ${d.exposed >= 0 ? `<div class="rr-row"><button class="btn rr-b rr-catch pulse" data-a="catch">🚨 Catch ${PLAYERS[d.exposed].name}!</button></div>` : ''}`;
@@ -232,6 +260,7 @@ export default class ReefRushView {
         else if (a === 'keep') this.doKeep();
         else if (a === 'rush') { this.rush = !this.rush; sfx.tap(); this._ck = ''; this.renderControls(); }
         else if (a === 'catch') this.doCatch();
+        else if (a === 'shout') this.finishRush(true);
         else if (a === 'next') this.nextRound();
         else if (a === 'cancel') { this.picking = null; this._ck = ''; this.renderControls(); }
       };
@@ -383,7 +412,7 @@ export default class ReefRushView {
     const mine = this.myTurn;
     for (let i = 0; i < hand.length; i++) {
       const id = hand[i];
-      const ok = mine && s.playable(id) && (s.phase !== 'drawn' || id === s.drawn);
+      const ok = mine && s.playable(id, 0) && (s.phase !== 'drawn' || id === s.drawn);
       const pulse = ok ? 0.5 + 0.5 * Math.sin(now / 240 + i) : 0;
       this.card(ctx, id, lay.x0 + i * lay.step, py + (ok ? -14 - pulse * 3 : 0), this.cw, { dim: mine && !ok, glow: ok && id === s.drawn });
     }
@@ -437,6 +466,7 @@ export function hud(sim) {
 }
 
 export const HOW = `<div class="tip">🌈 Play a card that matches the top card's <b>colour or number</b>. Can't? <b>Draw</b> one – if it fits you may play it. First to empty their hand wins the round.</div>
-<div class="tip">⚡ <b>⊘ Skip</b> jumps the next player · <b>⇄ Reverse</b> flips direction · <b>+2</b> makes the next player draw two · <b>W</b> Wild picks any colour · <b>+4</b> Wild makes the next player draw four.</div>
-<div class="tip">📣 Down to <b>two cards</b>? Tap <b>RUSH!</b> before you play your second-to-last card – forget and a bot may catch you for +2! Spot a bot that forgot and hit <b>🚨 Catch</b>.</div>
-<div class="tip">🏆 Going out scores the cards in everyone else's hands (numbers = face value, actions = 20, Wilds = 50). ${ROUNDS} rounds – the bots get sharper each one.</div>`;
+<div class="tip">⚡ <b>⊘ Skip</b> jumps the next player · <b>⇄ Reverse</b> flips direction · <b>+2</b> makes the next player draw two · <b>W</b> Wild picks any colour · <b>+4</b> Wild draws four – only when you hold nothing in the current colour.</div>
+<div class="tip">🔥 <b>Stacking:</b> hit by a +2? Play your own +2 to pass the whole stack on (+4 on +4 too). Nothing to stack? You take them all.</div>
+<div class="tip">📣 Playing your second-to-last card? Shout <b>RUSH!</b> – you get a second to tap it. Forget and a bot may catch you for +2. Spot a bot that forgot and hit <b>🚨 Catch</b>.</div>
+<div class="tip">🏆 Going out scores the cards in everyone else's hands (numbers = face value, actions = 20, Wilds = 50). When a bot goes out, the cards left in <b>your</b> hand come off your score. Win all ${ROUNDS} rounds for a 🧹 +150 sweep.</div>`;
