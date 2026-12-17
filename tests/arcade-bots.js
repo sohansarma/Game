@@ -23,6 +23,17 @@ function quizBot(sim, rng) {
 }
 
 export const BOTS = {
+  // Slices the lowest fruit it can see with a short horizontal swipe (skipping bombs); misses some on purpose.
+  slicesplash(sim, rng) {
+    sim.advance(sim.tick + 4);
+    if (sim.over) return;
+    if (sim.tick > 60 * 90) { sim.quit(); return; }
+    const targets = sim.items.filter((it) => !it.sliced && it.y < 1500 && it.y > 200 && (it.kind !== 'bomb'));
+    targets.sort((a, b) => b.y - a.y);
+    const it = targets[0];
+    if (!it || rng.next() < 0.3) return;
+    sim.swipeSeg(sim.tick, it.x - 70, it.y, it.x + 70, it.y, 1);
+  },
   // Plays the first legal card (colour of its biggest suit for wilds), shouts RUSH most of the time, catches when it can.
   reefrush(sim, rng) {
     if (sim.phase === 'result') { sim.nextRound(); return; }

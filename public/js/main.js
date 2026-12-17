@@ -1595,6 +1595,7 @@ const VIEWS = {
   carrom: () => import('./arcade/carrom-view.js'),
   teenpatti: () => import('./arcade/teenpatti-view.js'),
   reefrush: () => import('./arcade/reefrush-view.js'),
+  slicesplash: () => import('./arcade/slicesplash-view.js'),
 };
 
 /** The stress buster: an endless sheet of bubble wrap. No score, no timer. */
@@ -1673,7 +1674,7 @@ function hubGames() {
 /** Shell Swap first, then the games you play most (or a good starter set), at most 8 incl. the hot game. */
 function featuredGames(games, hot) {
   const s = load();
-  const starters = ['tidepop', 'wordreef', 'carrom', 'teenpatti', 'reefrush', 'quiz', 'ludo', 'chess', 'solitaire', 'eels'];
+  const starters = ['tidepop', 'wordreef', 'carrom', 'teenpatti', 'slicesplash', 'reefrush', 'quiz', 'ludo', 'chess', 'solitaire', 'eels'];
   const score = (g) => (s.played?.[g.id] || 0) * 10 + (starters.includes(g.id) ? 9 - starters.indexOf(g.id) : 0);
   const pick = [games.find((g) => g.id === 'tidepop'), ...games.filter((g) => g.id !== 'tidepop').sort((a, b) => score(b) - score(a))].filter(Boolean).slice(0, 8);
   if (hot && !pick.includes(hot)) pick[pick.length - 1] = hot;
