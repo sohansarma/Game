@@ -1,7 +1,7 @@
 // Word Wise: learn a new word with every question. Three kinds of question
 // (what does it mean / which word fits / fill the gap) and after each answer
 // a card shows the meaning and an example. Same survival rules as Reef Quiz.
-import { QuizRun, quizReplay } from './quiz.js';
+import { QuizRun, quizReplay, quizTiming } from './quiz.js';
 import { WORDS } from './words-bank.js';
 
 const byLevel = (lv) => WORDS.map((w, i) => (w[3] === lv ? i : -1)).filter((i) => i >= 0);
@@ -36,4 +36,5 @@ export default {
   milestone: 5000,
   create: (seed) => new QuizRun(seed, SPEC),
   replay: quizReplay(SPEC),
+  checkTiming: quizTiming,
 };

@@ -1,5 +1,5 @@
 // Reef Quiz: general-knowledge survival quiz (see quiz.js for the rules).
-import { QuizRun, quizReplay } from './quiz.js';
+import { QuizRun, quizReplay, quizTiming } from './quiz.js';
 import { GK, CATS } from './quiz-bank.js';
 
 export const SPEC = {
@@ -23,4 +23,5 @@ export default {
   milestone: 6000,
   create: (seed) => new QuizRun(seed, SPEC),
   replay: quizReplay(SPEC),
+  checkTiming: quizTiming,
 };

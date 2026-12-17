@@ -10,10 +10,22 @@ import { Rng } from '../public/js/rng.js';
 import { BOTS } from './arcade-bots.js';
 
 /** Timestamps a plausible human would produce for a log (3–7 s between actions). */
-function humanTs(log, seed = 1) {
+function humanTs(log, seed = 1, sim = null) {
   const rng = new Rng(seed * 31 + 7);
-  let t = 0;
-  return log.map((_, i) => (i ? (t += 3000 + rng.int(4000)) : 0));
+  let t = 0, qStart = 0;
+  return log.map((a, i) => {
+    if (!i) return 0;
+    if (!sim?.limits || !Array.isArray(a)) return (t += 3000 + rng.int(4000)); // not a quiz
+    const limit = sim?.limits[i] || 15;
+    if (a[0] === 'a') { // quiz: answer exactly as late as the clock it claims
+      t = Math.max(t + 200, qStart + Math.max(1000, (limit - (a[3] || 0)) * 1000 + 300 + rng.int(500)));
+      return (qStart = t);
+    }
+    if (a[0] === 't') return (qStart = t = Math.max(t, qStart + (limit + 1) * 1000 + rng.int(900)));
+    if (a[0] === 'f') return (t += 300);
+    if (a[0] === 's' && sim?.limits) { t += 3000; return (qStart = t); }
+    return (t += 3000 + rng.int(4000));
+  });
 }
 
 function play(game, seed, botSeed = 1) {
@@ -40,12 +52,12 @@ for (const g of ARCADE) {
       const sim = play(g, seed, seed * 7);
       assert.ok(sim.over, 'run finished');
       assert.ok(sim.log.length <= g.maxLog, `log within limit (${sim.log.length})`);
-      const v = verifyArcade(g.id, 'all', seed, sim.log, humanTs(sim.log, seed));
+      const v = verifyArcade(g.id, 'all', seed, sim.log, humanTs(sim.log, seed, sim));
       assert.ok(v.ok, v.reason);
       assert.equal(v.score, sim.score);
       scores.push(sim.score);
       // wrong seed or garbage actions must not verify to the same score
-      const other = verifyArcade(g.id, 'all', seed + 1, sim.log, humanTs(sim.log, seed));
+      const other = verifyArcade(g.id, 'all', seed + 1, sim.log, humanTs(sim.log, seed, sim));
       assert.ok(!other.ok || other.score !== sim.score || sim.score === 0);
     }
     assert.ok(Math.max(...scores) > 0, 'bot scores points');
@@ -80,13 +92,13 @@ test('server verifies arcade submissions (endless + daily)', async () => {
   const key = dayKey();
   for (const g of ARCADE) {
     const sim = play(g, 4242, 3);
-    const ok = await post('/api/scores', { board: g.id, key: 'all', seed: 4242, log: sim.log, ts: humanTs(sim.log), score: sim.score, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
+    const ok = await post('/api/scores', { board: g.id, key: 'all', seed: 4242, log: sim.log, ts: humanTs(sim.log, 1, sim), score: sim.score, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
     assert.equal(ok.status, 200, `${g.id}: ${ok.body.error}`);
     assert.equal(ok.body.verified, sim.score);
-    const forged = await post('/api/scores', { board: g.id, key: 'all', seed: 4242, log: sim.log, ts: humanTs(sim.log), score: sim.score + 10, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
+    const forged = await post('/api/scores', { board: g.id, key: 'all', seed: 4242, log: sim.log, ts: humanTs(sim.log, 1, sim), score: sim.score + 10, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
     assert.equal(forged.status, 422, `${g.id} forged score rejected`);
     const daily = play(g, arcadeSeed(g.id, true, key, 0), 5);
-    const d = await post('/api/scores', { board: g.id + 'Daily', key, seed: 0, log: daily.log, ts: humanTs(daily.log), v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
+    const d = await post('/api/scores', { board: g.id + 'Daily', key, seed: 0, log: daily.log, ts: humanTs(daily.log, 1, daily), v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
     assert.equal(d.status, 200, `${g.id} daily: ${d.body.error}`);
     const closed = await post('/api/scores', { board: g.id + 'Daily', key: '2001-01-01', seed: 0, log: daily.log, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
     assert.equal(closed.status, 422);
@@ -103,4 +115,14 @@ test('Word Reef rejects solver-speed and metronome runs, and runs without timing
   assert.equal(verifyArcade('wordreef', 'all', 99, sim.log, sim.log.map((_, i) => i * 50)).ok, false, 'instant solver');
   assert.equal(verifyArcade('wordreef', 'all', 99, sim.log, sim.log.map((_, i) => i * 2500)).ok, false, 'metronome');
   assert.equal(verifyArcade('wordreef', 'all', 99, sim.log, humanTs(sim.log).slice(0, n - 1)).ok, false, 'length mismatch');
+});
+
+test('Quiz rejects impossible claimed times and instant answers', () => {
+  const g = ARCADE.find((x) => x.id === 'quiz');
+  const sim = play(g, 7, 2);
+  assert.ok(verifyArcade('quiz', 'all', 7, sim.log, humanTs(sim.log, 3, sim)).ok);
+  assert.equal(verifyArcade('quiz', 'all', 7, sim.log, sim.log.map((_, i) => i * 300)).ok, false, 'instant');
+  const cheat = sim.log.map((a) => (a[0] === 'a' ? ['a', a[1], a[2], 15] : a));
+  const r = verifyArcade('quiz', 'all', 7, cheat, sim.log.map((_, i) => i * 2000));
+  assert.equal(r.ok, false);
 });

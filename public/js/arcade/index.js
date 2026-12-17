@@ -58,7 +58,7 @@ export function verifyArcade(board, key, seed, log, ts) {
   if (!r.ok) return { ok: false, reason: r.reason || 'invalid run' };
   if (!r.sim.over) return { ok: false, reason: 'game not finished' };
   if (game.checkTiming) {
-    const bad = game.checkTiming(log, ts);
+    const bad = game.checkTiming(log, ts, r.sim);
     if (bad) return { ok: false, reason: bad };
   }
   return { ok: true, score: r.sim.score };

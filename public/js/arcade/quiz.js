@@ -30,6 +30,7 @@ export class QuizRun {
     this.over = false;
     this.overReason = '';
     this.q = null;
+    this.limits = {}; // log index -> seconds the question allowed (for the timing check)
     this.next();
   }
   get score() { return this.points; }
@@ -57,12 +58,14 @@ export class QuizRun {
     if (this.over || !q || !Number.isInteger(choice) || choice < 0 || choice > 3 || q.removed.includes(choice)) return { ok: false };
     const left = Math.max(0, Math.min(q.limit, Math.floor(Number(secs) || 0)));
     this.log.push(['a', q.id, choice, left]);
+    this.limits[this.log.length - 1] = q.limit;
     return this.settle(q, choice === q.answer, left, choice);
   }
   timeout() {
     const q = this.q;
     if (this.over || !q) return { ok: false };
     this.log.push(['t', q.id]);
+    this.limits[this.log.length - 1] = q.limit;
     return this.settle(q, false, 0, -1);
   }
   settle(q, right, left, choice) {
@@ -103,7 +106,8 @@ export class QuizRun {
     this.log.push(['f', q.id]);
     this.fifty--;
     const wrong = [0, 1, 2, 3].filter((i) => i !== q.answer);
-    q.removed = this.rng.shuffle(wrong).slice(0, 2);
+    // own little rng: using a lifeline must not change the options of later questions (fair duels)
+    q.removed = new Rng(this.seed ^ (q.id * 7919) ^ 0x50).shuffle(wrong).slice(0, 2);
     return { ok: true, removed: q.removed };
   }
   /** Skip – a free pass to the next question. */
@@ -139,4 +143,37 @@ export function quizReplay(spec) {
     }
     return { ok: true, sim };
   };
+}
+
+/**
+ * Anti-cheat: the seconds-left in each answer is claimed by the client, so check it against
+ * real elapsed time. You can't have 14 s left if you took 6 s; a timeout needs the full clock.
+ */
+export function quizTiming(log, ts, sim) {
+  if (!Array.isArray(ts) || ts.length !== log.length) return 'missing timing – please update the game';
+  let qStart = 0, prev = 0, answers = 0;
+  const times = [];
+  for (let i = 1; i < log.length; i++) {
+    if (!Number.isInteger(ts[i]) || ts[i] < prev || ts[i] > 6 * 3600e3) return 'bad timing';
+    prev = ts[i];
+    const [k, , , left] = log[i];
+    if (k === 'a') {
+      const took = ts[i] - qStart;
+      const limit = sim.limits[i] || 15;
+      if (took < 900) return 'too fast';
+      if (left > limit - Math.floor(took / 1000) + 1) return 'claimed time is impossible';
+      times.push(took);
+      answers++;
+      qStart = ts[i];
+    } else if (k === 't') {
+      if (ts[i] - qStart < ((sim.limits[i] || 15) - 1.5) * 1000) return 'timeout too fast';
+      qStart = ts[i];
+    } else if (k === 's') qStart = ts[i];
+  }
+  if (answers >= 10) {
+    const mean = times.reduce((a, b) => a + b, 0) / answers;
+    const sd = Math.sqrt(times.reduce((a, b) => a + (b - mean) ** 2, 0) / answers);
+    if (sd < 0.1 * mean) return 'too regular';
+  }
+  return null;
 }

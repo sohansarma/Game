@@ -1383,7 +1383,7 @@ async function pauseMenu() {
     if (run.kind === 'level') startLevel(run.n);
     else if (run.kind === 'deep') playMatch({ kind: 'deep', key: run.key, cfg: deepConfig(run.key) });
     else if (run.kind === 'daily') playMatch({ kind: 'daily', key: run.key, cfg: run.cfg, practice: true });
-    else if (run.kind === 'arcade') playArcade(run.id, { daily: run.daily });
+    else if (run.kind === 'arcade') playArcade(run.id, run.duel ? { daily: false, seed: run.playSeed, duel: run.duel } : { daily: run.daily });
     else if (run.kind === 'bluffParty') bluffParty(run.conf);
     else if (run.kind === 'local') playLocal(run.id, run.makeSim, run.title);
   } else if (r === 'leave') view?.hooks.onQuit?.();
@@ -2231,7 +2231,7 @@ async function endDuel(run) {
   if (w >= 0) duel.wins[w]++;
   w >= 0 ? sfx.win() : sfx.tap();
   const r = await modal(`<h2>${g.icon} ${w < 0 ? "It's a tie!" : `🏆 ${esc(duel.names[w])} wins!`}</h2>
-    <div class="big-score small">${esc(duel.names[0])} ${fmt(a)} <span class="muted">vs</span> ${fmt(b)} ${esc(duel.names[1])}</div>
+    <div class="duel-score"><div class="${w === 0 ? 'win' : ''}"><span class="small muted">${esc(duel.names[0])}</span><b class="big-score">${fmt(a)}</b></div><span class="muted">vs</span><div class="${w === 1 ? 'win' : ''}"><span class="small muted">${esc(duel.names[1])}</span><b class="big-score">${fmt(b)}</b></div></div>
     ${w >= 0 ? `<p>Margin: <b>${fmt(Math.abs(a - b))}</b></p>` : ''}
     <p class="small muted">Match score: ${esc(duel.names[0])} ${duel.wins[0]} – ${duel.wins[1]} ${esc(duel.names[1])}</p>`, {
     dismissable: false,
