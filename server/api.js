@@ -426,6 +426,7 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
     for (const [id, b] of Object.entries(db.boards)) if (id.endsWith(':' + today)) scoresToday += Object.keys(b).length;
     return {
       players: Object.keys(db.players).length,
+      joined: db.joined?.firstOpens || 0,
       accounts: Object.keys(db.accounts || {}).length,
       activeSessions7d: Object.values(db.sessions || {}).filter((x) => t - x.last < 7 * 86400000).length,
       onlineMatches: Object.values(db.matches || {}).filter((m) => t - m.at < 3600000).length,
@@ -525,6 +526,8 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
         const timed = TIMED_EVENTS.has(e) && Number.isInteger(body.n) && body.n >= 0 && body.n <= 4 * 3600;
         if (TIMED_EVENTS.has(e) && !timed) throw fail(400, 'bad event');
         if (!(timed && body.c === 0)) ev[b] = (ev[b] || 0) + 1;
+        // all-time count of devices that ever opened the game (never pruned, unlike the daily tallies)
+        if (e === 'open' && b === 'd0') { db.joined ||= {}; db.joined.firstOpens = (db.joined.firstOpens || 0) + 1; }
         if (timed && body.n) { const t = (d[e + 'Secs'] ||= {}); t[b] = (t[b] || 0) + body.n; }
         store.dirty();
         return send(res, 200, { ok: true }, origin);

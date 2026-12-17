@@ -293,7 +293,8 @@ function renderTotals() {
   const totals = platform;
   if (!totals) { box.innerHTML = '<div class="empty">This server doesn\'t report totals yet.</div>'; return; }
   const T = [
-    ['Players (all time)', totals.players, 'Everyone who has posted to a leaderboard'],
+    ['Joined (all time)', totals.joined, 'Devices that opened the game for the first time since this counter began (includes people who never posted a score)'],
+    ['Players (all time)', totals.players, 'Registered players: posted a score or joined a league/match'],
     ['Accounts', totals.accounts, 'Signed-up usernames'],
     ['Signed in this week', totals.activeSessions7d, 'Account sessions used in the last 7 days'],
     ['Scores today', totals.scoresToday, 'Players on today\'s daily boards'],
