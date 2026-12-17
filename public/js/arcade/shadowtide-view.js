@@ -22,6 +22,7 @@ const POSES = {
   kick:  { lean: -0.28, crouch: 4, fa: [0.2, 2.4], ba: [-0.4, 2.2], fl: [1.55, -0.02], bl: [-0.35, -0.1] },
   heavy: { lean: 0.42, crouch: 18, fa: [1.65, 0.05], ba: [1.5, 0.1], fl: [0.9, -0.7], bl: [-0.7, -0.15] },
   wave:  { lean: 0.3, crouch: 12, fa: [1.6, 0.05], ba: [1.5, 0.05], fl: [0.7, -0.6], bl: [-0.6, -0.2] },
+  throw: { lean: 0.35, crouch: 14, fa: [1.25, 1.1], ba: [1.1, 1.3], fl: [0.6, -0.5], bl: [-0.6, -0.25] },
 };
 const KEYS_POSE = ['lean', 'crouch', 'fa', 'ba', 'fl', 'bl'];
 
@@ -137,7 +138,13 @@ export default class ShadowTideView {
   push() {
     const sim = this.sim;
     if (sim.over || this.paused()) return;
-    const mask = (this.touch | this.keys) & 127;
+    let mask = (this.touch | this.keys) & 127;
+    // a tap pressed and let go inside one tick (e.g. during hit-stop) would never be seen by the fight:
+    // keep the freshly pressed bits down until the next tick, then let go
+    const fresh = mask & ~sim.mask;
+    if (fresh) { this.freshBits = fresh; this.freshTick = sim.tick; }
+    const lost = sim.mask & ~mask & (this.freshBits || 0);
+    if (lost && sim.tick === this.freshTick) { mask |= lost; this.redo = true; }
     const before = sim.log.length;
     sim.input(sim.tick, mask);
     if (sim.log.length !== before) this.hooks.onChange?.(sim);
@@ -156,7 +163,7 @@ export default class ShadowTideView {
     switch (e.t) {
       case 'round': this.banners.push({ text: `ROUND ${e.round}`, sub: `${e.bot.icon} ${e.bot.name}`, t0: performance.now(), dur: 1500, col: '#ffe27a' }); sfx.shuffle(); break;
       case 'fight': this.banners.push({ text: 'FIGHT!', t0: performance.now(), dur: 900, col: '#ff6b6b', big: true }); sfx.fanfare(2); break;
-      case 'swing': e.mv === 'wave' ? sfx.zap() : e.mv === 'heavy' ? sfx.swap() : sfx.tap(); if (e.mv === 'wave') this.waves.push({ side: e.side, t0: performance.now(), x: f[e.side].x, face: f[e.side].face }); break;
+      case 'swing': e.mv === 'wave' ? sfx.zap() : e.mv === 'heavy' || e.mv === 'throw' ? sfx.swap() : sfx.tap(); if (e.mv === 'wave') this.waves.push({ side: e.side, t0: performance.now(), x: f[e.side].x, face: f[e.side].face }); break;
       case 'jump': sfx.chessMove(); break;
       case 'land': if (e.heavy) { this.shake.kick(0.5); sfx.chessCapture(); this.fx.burst(this.cx(e.x), this.gy, ['#8d83b8', '#4a4570'], 10, 140); } break;
       case 'hit': {
@@ -166,16 +173,24 @@ export default class ShadowTideView {
         this.flash = Math.max(this.flash, big ? 0.35 : 0.12);
         this.hitStop = big ? 70 : 35;
         this.texts.push({ x: sx + (Math.random() - 0.5) * 20, y: sy - 20, text: `${Math.round(e.dmg)}`, t0: performance.now(), dur: 700, col: e.side === 1 ? '#ffe27a' : '#ff7b7b', size: big ? 26 : 20 });
+        if (e.mv === 'throw') this.banners.push({ text: e.side === 1 ? 'THROW!' : 'THROWN!', t0: performance.now(), dur: 800, col: e.side === 1 ? '#7cff9b' : '#ff6b6b' });
+        else if (e.chain >= 2 && e.side === 1) this.texts.push({ x: sx, y: sy - 60, text: e.chain >= 3 ? 'STRING ×3!' : 'STRING ×2', t0: performance.now(), dur: 800, col: '#9fe3ff', size: e.chain >= 3 ? 26 : 21 });
         if (e.combo >= 2 && e.side === 1) this.texts.push({ x: this.W * 0.2, y: this.H * 0.3 + e.combo * 4, text: `${e.combo} HIT COMBO!`, t0: performance.now(), dur: 900, col: '#ffd45e', size: 22 + Math.min(e.combo, 6) * 2, fixed: true });
         big ? sfx.boom() : sfx.chessCapture();
         haptic(e.side === 0 ? (big ? [30, 20, 30] : 18) : 8);
         break;
       }
+      case 'parry':
+        this.guardFlash[e.side] = 1; this.flash = Math.max(this.flash, 0.3); this.hitStop = 90;
+        this.fx.burst(sx, sy, ['#fff', '#9fe3ff', '#7cffcf'], 30, 380); this.fx.ring?.(sx, sy, '#9fe3ff', 60);
+        this.banners.push({ text: e.side === 0 ? 'PARRY!' : 'PARRIED!', sub: e.side === 0 ? 'Punish them!' : '', t0: performance.now(), dur: 850, col: e.side === 0 ? '#9fe3ff' : '#ff6b6b' });
+        sfx.special(); haptic(e.side === 0 ? [15, 30, 15] : 20);
+        break;
       case 'block': this.guardFlash[e.side] = 1; this.fx.burst(sx, sy, ['#9fe3ff', '#fff'], 8, 160); sfx.tap(); haptic(6); break;
       case 'guardbreak': this.shake.kick(0.8); this.fx.burst(sx, sy, ['#fff', '#9fe3ff', '#ffe27a'], 28, 380); this.banners.push({ text: e.side === 0 ? 'GUARD BROKEN!' : 'GUARD BREAK!', t0: performance.now(), dur: 900, col: e.side === 0 ? '#ff6b6b' : '#7cff9b' }); sfx.bad(); haptic([30, 20, 30]); break;
       case 'ko': {
         this.flash = 0.6; this.shake.kick(this.reduced ? 0 : 1.2);
-        this.banners.push({ text: e.how === 'time' ? 'TIME!' : 'K.O.!', sub: e.winner === 0 ? `+${e.gained}${e.perfect ? ' · PERFECT!' : ''}` : 'You lost the round', t0: performance.now(), dur: 2300, col: e.winner === 0 ? '#7cff9b' : '#ff6b6b', big: true });
+        this.banners.push({ text: e.how === 'time' ? 'TIME!' : 'K.O.!', sub: e.winner === 0 ? `+${e.gained}${e.perfect ? ' · PERFECT!' : e.style >= 40 ? ` · style +${e.style}` : ''}` : 'You lost the round', t0: performance.now(), dur: 2300, col: e.winner === 0 ? '#7cff9b' : '#ff6b6b', big: true });
         if (e.winner === 0) { sfx.win(); if (!this.reduced) this.fx.confetti(this.W, this.H, 60); } else sfx.lose();
         break;
       }
@@ -200,6 +215,7 @@ export default class ShadowTideView {
         while (this.acc >= STEP && n < 4 && !sim.over) { this.acc -= STEP; n++; sim.advance(sim.tick + 1); }
         if (this.acc > STEP * 4) this.acc = 0;
       }
+      if (this.redo && sim.tick > this.freshTick) { this.redo = false; this.freshBits = 0; this.push(); }
     }
     const evs = sim.events.filter((e) => e.n >= this.nextN);
     if (evs.length) { this.nextN = evs[evs.length - 1].n + 1; for (const e of evs) this.handle(e); }
@@ -484,4 +500,6 @@ export function hud(sim) {
 export const HOW = `<div class="tip">🥷 <b>Best of 3 rounds</b> against eight sea fighters, each tougher than the last. Lose a match and the run ends.</div>
 <div class="tip">◀ ▶ move · ⬆ jump · 🛡 <b>hold to block</b> (blocking drains your guard – an empty guard is a guard break!) · 👊 quick jab · 🦶 longer kick · 💥 heavy strike (knocks down).</div>
 <div class="tip">⚡ Landing and taking hits fills your meter. At half full, <b>Tide Wave</b> hits from far away and knocks down. It glows when ready.</div>
-<div class="tip">🧠 Watch the wind-up: block or step back, then punish the recovery. Combos get weaker the longer they go. Keyboard: arrows/WASD, J jab, K kick, L heavy, I wave.</div>`;
+<div class="tip">🔗 <b>Strings:</b> when a 👊 or 🦶 lands, tap again right away to chain it – 👊 👊 🦶 is a 3-hit string. It only works on a hit, so don't just mash: the fighters learn a move you keep repeating.</div>
+<div class="tip">✨ <b>Parry:</b> tap 🛡 just as a hit arrives – no damage, and they reel open. <b>Throw:</b> hold ▶ toward them and 👊 up close – it goes straight through a block.</div>
+<div class="tip">🏅 Rounds pay for health left and time, plus <b>style</b>: strings, parries, throws and using lots of different moves. Keyboard: arrows/WASD, J jab, K kick, L heavy, I wave, S block.</div>`;

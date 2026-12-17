@@ -8,6 +8,12 @@
 //  – Blocking soaks almost all damage but drains your GUARD; an empty guard
 //    is a guard break (you are stunned and open). Hits fill the meter.
 //  – Chained hits are scaled down, so combos help but don't win on their own.
+//  – STRINGS: land a jab and press again during its recovery to cancel into
+//    the next hit (👊 👊 🦶 – up to three). Only on hit, so confirm, don't mash.
+//  – PARRY: tap block just before a hit lands – no damage, the attacker reels.
+//  – THROW: forward + 👊 up close – can't be blocked, so turtling loses.
+//  – Style pays: combos, parries, throws and using many moves score extra;
+//    leaning on one move doesn't.
 //  – Lose a match and the run is over. Clear all eight sea fighters to be champion.
 //
 // The log is the player's button state over time: [tick, mask] whenever it
@@ -28,27 +34,32 @@ export const GRAV = 1.15, JUMP = 20.5;
 const BODY = 62; // fighters can't stand closer than this on the ground
 
 export const MOVES = {
-  jab:   { su: 4,  ac: 3,  rc: 9,  dmg: 5,  reach: 125, stun: 16, push: 7,  gain: 7,  kd: false },
+  jab:   { su: 4,  ac: 3,  rc: 9,  dmg: 5,  reach: 125, stun: 11, push: 7,  gain: 7,  kd: false },
   kick:  { su: 9,  ac: 4,  rc: 16, dmg: 10, reach: 172, stun: 22, push: 20, gain: 10, kd: false },
   heavy: { su: 15, ac: 4,  rc: 24, dmg: 15, reach: 150, stun: 32, push: 26, gain: 14, kd: true, lunge: 6 },
   wave:  { su: 10, ac: 8,  rc: 24, dmg: 20, reach: 320, stun: 36, push: 34, gain: 0,  kd: true, cost: 50, chip: 0.3 },
   air:   { su: 0,  ac: 16, rc: 0,  dmg: 8,  reach: 118, stun: 20, push: 14, gain: 8,  kd: false, air: true },
+  throw: { su: 3,  ac: 2,  rc: 22, dmg: 12, reach: 92,  stun: 0,  push: 24, gain: 12, kd: true, grab: true },
 };
+export const PARRY = 4;       // ticks: a block pressed this close before a hit parries it
+const PARRY_STUN = 30;        // how long a parried attacker reels
+const COMBO_GAP = 26;         // hits within this many ticks of the last one count as one combo
+const CHAIN_MAX = 3;          // hits in a string
 for (const m of Object.values(MOVES)) m.len = m.su + m.ac + m.rc;
 
 export const BOTS = [
-  { name: 'Pip the Pufferfish', icon: '🐡', color: '#ffb74d', react: 18, block: 0.25, aggr: 0.5, spec: 0.1,  jump: 0.04, think: 14, range: 150, hp: 100 },
-  { name: 'Clawdia Crab',       icon: '🦀', color: '#ef5350', react: 14, block: 0.34, aggr: 0.56, spec: 0.2,  jump: 0.05, think: 11, range: 160, hp: 105 },
-  { name: 'Sly Moray',          icon: '🐍', color: '#66bb6a', react: 14, block: 0.38, aggr: 0.58, spec: 0.25,  jump: 0.07, think: 10, range: 160, hp: 108 },
-  { name: 'Stingray Sue',       icon: '🪁', color: '#7e57c2', react: 13, block: 0.41, aggr: 0.6, spec: 0.3,  jump: 0.08, think: 10, range: 170, hp: 110 },
-  { name: 'Hammer Shark',       icon: '🦈', color: '#42a5f5', react: 13, block: 0.43, aggr: 0.62, spec: 0.35, jump: 0.08, think: 10, range: 170, hp: 113 },
-  { name: 'Octo-Sensei',        icon: '🐙', color: '#ec407a', react: 13, block: 0.45, aggr: 0.62, spec: 0.4, jump: 0.10, think: 10,  range: 175, hp: 116 },
-  { name: 'Orca Warlord',       icon: '🐋', color: '#26c6da', react: 12,  block: 0.48, aggr: 0.64, spec: 0.45,  jump: 0.10, think: 9,  range: 175, hp: 118 },
-  { name: 'The Kraken',         icon: '🦑', color: '#d500f9', react: 11,  block: 0.5, aggr: 0.66, spec: 0.5,  jump: 0.12, think: 9,  range: 180, hp: 122 },
+  { name: 'Pip the Pufferfish', icon: '🐡', color: '#ffb74d', react: 18, block: 0.25, aggr: 0.5, spec: 0.1,  jump: 0.04, think: 14, range: 150, parry: 0, hp: 100 },
+  { name: 'Clawdia Crab',       icon: '🦀', color: '#ef5350', react: 14, block: 0.34, aggr: 0.56, spec: 0.2,  jump: 0.05, think: 11, range: 160, parry: 0, hp: 105 },
+  { name: 'Sly Moray',          icon: '🐍', color: '#66bb6a', react: 14, block: 0.38, aggr: 0.58, spec: 0.25,  jump: 0.07, think: 10, range: 160, parry: 0.08, hp: 108 },
+  { name: 'Stingray Sue',       icon: '🪁', color: '#7e57c2', react: 13, block: 0.41, aggr: 0.6, spec: 0.3,  jump: 0.08, think: 10, range: 170, parry: 0.12, hp: 110 },
+  { name: 'Hammer Shark',       icon: '🦈', color: '#42a5f5', react: 13, block: 0.43, aggr: 0.62, spec: 0.35, jump: 0.08, think: 10, range: 170, parry: 0.18, hp: 113 },
+  { name: 'Octo-Sensei',        icon: '🐙', color: '#ec407a', react: 13, block: 0.45, aggr: 0.62, spec: 0.4, jump: 0.10, think: 10,  range: 175, parry: 0.24, hp: 116 },
+  { name: 'Orca Warlord',       icon: '🐋', color: '#26c6da', react: 12,  block: 0.48, aggr: 0.64, spec: 0.45,  jump: 0.10, think: 9,  range: 175, parry: 0.3, hp: 118 },
+  { name: 'The Kraken',         icon: '🦑', color: '#d500f9', react: 11,  block: 0.5, aggr: 0.66, spec: 0.5,  jump: 0.12, think: 9,  range: 180, parry: 0.38, hp: 122 },
 ];
 
 function mkFighter(x, face, hp) {
-  return { x, y: 0, vx: 0, vy: 0, face, hp, max: hp, guard: 100, meter: 0, st: 'idle', f: 0, mv: null, name: '', done: false, stun: 0, buf: null, prev: 0, atkId: 0, combo: 0, inv: false, taken: 0, gb: false };
+  return { x, y: 0, vx: 0, vy: 0, face, hp, max: hp, guard: 100, meter: 0, st: 'idle', f: 0, mv: null, name: '', done: false, stun: 0, buf: null, prev: 0, atkId: 0, combo: 0, inv: false, taken: 0, gb: false, lastHit: -99, bAt: -99, chain: 0, conf: false };
 }
 
 class ShadowTide {
@@ -67,7 +78,7 @@ class ShadowTide {
     this.wins = [0, 0];
     this.round = 1;
     this.rounds = [];          // results for the HUD
-    this.stats = { hits: 0, blocks: 0, kos: 0, combo: 0 };
+    this.stats = { hits: 0, blocks: 0, kos: 0, combo: 0, parries: 0, throws: 0 };
     this.startMatch();
   }
   get score() { return this.points; }
@@ -86,7 +97,8 @@ class ShadowTide {
     this.phase = 'intro';
     this.pt = INTRO;
     this.clock = ROUND_TICKS;
-    this.ai = { think: 10, hold: 0, mask: 0, seen: -1 };
+    this.ai = { think: 10, hold: 0, mask: 0, seen: -1, last: '', rep: 0 };
+    this.style = { pts: 0, used: {} }; // this round's style points and the moves you landed
     this.push({ t: 'round', round: this.round, wins: this.wins.slice(), bot: this.bot, level: this.level });
   }
 
@@ -140,6 +152,7 @@ class ShadowTide {
   act(f, o, mask, side) {
     const rising = mask & ~f.prev;
     f.prev = mask;
+    if (side === 0 && (rising & B)) f.bAt = this.tick; // the bot's parries are decided by its AI
     if (rising & (P | K | S)) {
       const nb = rising & (P | K | S);
       // two buttons landing within a tick of each other make a HEAVY; a held button doesn't
@@ -151,15 +164,23 @@ class ShadowTide {
 
     switch (f.st) {
       case 'hit':
-        if (--f.stun <= 0) { f.st = f.y > 0 ? 'air' : 'idle'; f.gb = false; f.combo = 0; }
+        if (--f.stun <= 0) { f.st = f.y > 0 ? 'air' : 'idle'; f.gb = false; }
         return;
       case 'down':
-        if (--f.stun <= 0) { f.st = 'idle'; f.inv = false; f.combo = 0; }
+        if (--f.stun <= 0) { f.st = 'idle'; f.inv = false; }
         else if (f.stun < 22) f.inv = true;
         return;
       case 'ko':
         return;
       case 'atk':
+        // a string: a landed jab or kick cancels into the next hit during its recovery
+        if (f.conf && f.buf && (f.buf.bits & (P | K)) && f.chain < CHAIN_MAX - 1 && f.y === 0 && f.f >= f.mv.su + f.mv.ac && (f.name === 'jab' || f.name === 'kick')) {
+          const bits = f.buf.bits, mv = (bits & P) && (bits & K) ? MOVES.heavy : bits & K ? MOVES.kick : MOVES.jab;
+          const name = mv === MOVES.heavy ? 'heavy' : mv === MOVES.kick ? 'kick' : 'jab';
+          f.buf = null; f.mv = mv; f.name = name; f.f = Math.max(0, mv.su - 3); f.done = false; f.conf = false; f.atkId++; f.chain++;
+          this.push({ t: 'swing', side, mv: name, x: f.x, y: f.y, chain: f.chain + 1 });
+          return;
+        }
         f.f++;
         if (f.mv.lunge && f.f > f.mv.su && f.f <= f.mv.su + f.mv.ac) f.vx = f.face * f.mv.lunge;
         else if (!f.mv.air) f.vx = 0;
@@ -171,13 +192,15 @@ class ShadowTide {
     if (f.buf) {
       const bits = f.buf.bits;
       let mv = null, name = '';
+      const toward = o.x >= f.x ? R : L;
       if (f.y > 0) { if (bits & (P | K)) { mv = MOVES.air; name = 'air'; } }
       else if ((bits & S) && f.meter >= MOVES.wave.cost) { mv = MOVES.wave; name = 'wave'; f.meter -= MOVES.wave.cost; }
+      else if ((bits & P) && !(bits & K) && (mask & toward) && Math.abs(o.x - f.x) <= MOVES.throw.reach && o.y === 0 && o.st !== 'down' && o.st !== 'ko') { mv = MOVES.throw; name = 'throw'; }
       else if ((bits & P) && (bits & K)) { mv = MOVES.heavy; name = 'heavy'; }
       else if (bits & K) { mv = MOVES.kick; name = 'kick'; }
       else if (bits & P) { mv = MOVES.jab; name = 'jab'; }
       if (mv) {
-        f.buf = null; f.st = 'atk'; f.mv = mv; f.name = name; f.f = 0; f.done = false; f.atkId++;
+        f.buf = null; f.st = 'atk'; f.mv = mv; f.name = name; f.f = 0; f.done = false; f.conf = false; f.chain = 0; f.atkId++;
         if (f.y === 0) f.vx = 0;
         this.push({ t: 'swing', side, mv: name, x: f.x, y: f.y });
         return;
@@ -211,8 +234,17 @@ class ShadowTide {
 
   land(a, d, m, side) {
     const front = (a.x - d.x) * d.face >= -12;
-    const blocking = d.st === 'block' && front && d.y === 0;
+    const blocking = d.st === 'block' && front && d.y === 0 && !m.grab;
     const dir = a.x < d.x ? 1 : -1;
+    if (blocking && this.tick - d.bAt <= PARRY && !m.air) {
+      // PARRY: perfectly timed – no damage, no guard lost, the attacker reels
+      a.st = 'hit'; a.stun = PARRY_STUN; a.mv = null; a.f = 0; a.vx = -dir * 5; a.chain = 0;
+      d.meter = Math.min(100, d.meter + 14);
+      d.bAt = -99;
+      if (side === 1) { this.stats.parries++; this.style.pts += 25; }
+      this.push({ t: 'parry', side: 1 - side, x: d.x + -dir * 30, y: d.y + 90 });
+      return;
+    }
     if (blocking) {
       d.hp = Math.max(1, d.hp - m.dmg * (m.chip ?? 0.08));
       d.guard -= m.dmg * 2.3;
@@ -227,8 +259,11 @@ class ShadowTide {
       } else this.push({ t: 'block', side: 1 - side, x: d.x + -dir * 30, y: d.y + 90, dmg: m.dmg, mv: a.name });
       return;
     }
-    const prevHit = d.st === 'hit' || d.st === 'down';
+    // a combo is every hit that lands soon after the last one – stun or not – so mashing gets scaled too
+    const prevHit = d.st === 'hit' || d.st === 'down' || this.tick - d.lastHit <= COMBO_GAP;
     d.combo = prevHit ? d.combo + 1 : 1;
+    d.lastHit = this.tick;
+    a.conf = true;
     const dmg = m.dmg * Math.max(0.5, 1 - 0.12 * (d.combo - 1));
     d.hp -= dmg; d.taken += dmg;
     d.meter = Math.min(100, d.meter + dmg * 0.45);
@@ -240,8 +275,14 @@ class ShadowTide {
     } else {
       d.st = 'hit'; d.stun = m.stun; d.vx = dir * m.push * 0.55;
     }
-    if (side === 0) { this.stats.hits++; if (d.combo > this.stats.combo) this.stats.combo = d.combo; }
-    this.push({ t: 'hit', side: 1 - side, x: d.x, y: d.y + 90, dmg: Math.round(dmg * 10) / 10, mv: a.name, combo: d.combo, kd: d.st === 'down' });
+    if (side === 0) {
+      this.stats.hits++; if (d.combo > this.stats.combo) this.stats.combo = d.combo;
+      // style: strings and variety pay, one move over and over doesn't
+      if (a.chain > 0) this.style.pts += 8 * a.chain;
+      if (m.grab) { this.stats.throws++; this.style.pts += 10; }
+      if (!this.style.used[a.name]) { this.style.used[a.name] = 1; this.style.pts += 12; }
+    }
+    this.push({ t: 'hit', side: 1 - side, x: d.x, y: d.y + 90, dmg: Math.round(dmg * 10) / 10, mv: a.name, combo: d.combo, kd: d.st === 'down', chain: a.chain + 1 });
   }
 
   physics(f, o) {
@@ -283,13 +324,14 @@ class ShadowTide {
     winner.st = 'idle'; winner.mv = null; winner.vx = 0;
     let gained = 0;
     if (w === 0) {
-      gained = 60 + Math.round(a.hp * 2) + Math.floor(this.clock / TPS);
-      if (a.taken === 0) gained += 80;
+      const style = Math.min(160, this.style.pts);
+      gained = 60 + Math.round(a.hp * 1.5) + Math.floor(this.clock / TPS) + style;
+      if (a.taken === 0) gained += 40;
       this.points += gained;
       this.stats.kos++;
     }
     this.rounds.push({ w, how, gained, hp: Math.round(a.hp), level: this.level });
-    this.push({ t: 'ko', winner: w, how, gained, perfect: w === 0 && a.taken === 0, wins: this.wins.slice(), x: loser.x });
+    this.push({ t: 'ko', winner: w, how, gained, style: w === 0 ? Math.min(160, this.style.pts) : 0, perfect: w === 0 && a.taken === 0, wins: this.wins.slice(), x: loser.x });
   }
 
   afterRound() {
@@ -327,17 +369,28 @@ class ShadowTide {
   aiMask() {
     const ai = this.ai, e = this.f[1], p = this.f[0], b = this.bot;
     if (e.st === 'hit' || e.st === 'down' || e.st === 'ko' || e.st === 'atk') { ai.mask = 0; ai.hold = 0; return 0; }
-    if (ai.hold > 0) { if (--ai.hold === 0) ai.mask = 0; return ai.mask; }
     const dx = p.x - e.x, dist = Math.abs(dx);
     const toward = dx > 0 ? R : L, away = dx > 0 ? L : R;
     const rng = this.rng;
-    // see an attack coming (after a reaction delay) and defend
-    if (p.st === 'atk' && p.atkId !== ai.seen && p.f >= b.react * 0.5 && dist < p.mv.reach + 70) {
+    // see an attack coming and defend – checked even mid-walk. Sharper bots read it sooner,
+    // and everyone learns a move you keep repeating.
+    if (p.st === 'atk' && p.atkId !== ai.seen && p.f >= Math.max(1, Math.round(b.react * 0.25)) && dist < p.mv.reach + 70) {
       ai.seen = p.atkId;
+      if (p.chain === 0) { ai.rep = p.name === ai.last ? ai.rep + 1 : 0; ai.last = p.name; }
+      const read = Math.min(0.4, Math.max(0, ai.rep - 1) * 0.1);
       const r = rng.next();
-      if (r < b.block) { ai.mask = B; ai.hold = Math.max(6, p.mv.len - p.f + 4); return ai.mask; }
-      if (r < b.block + 0.15) { ai.mask = away; ai.hold = 12; return ai.mask; }
+      if (p.name === 'throw') {
+        // a throw is beaten by backing off (or hitting first), not by blocking
+        if (r < b.block * 0.6) { ai.mask = away; ai.hold = 10; return ai.mask; }
+      } else if (r < b.block + read) {
+        ai.mask = B; ai.hold = Math.max(4, p.mv.su + p.mv.ac - p.f + 2); // drop the guard once it's past, to punish
+        e.bAt = rng.next() < b.parry + read * 0.5 ? this.tick : -99; // a parry, or a plain block
+        return ai.mask;
+      } else if (r < b.block + read + 0.12) { ai.mask = away; ai.hold = 12; return ai.mask; }
     }
+    if (ai.hold > 0) { if (--ai.hold === 0) ai.mask = 0; return ai.mask; }
+    // a player who keeps blocking gets thrown
+    if (p.st === 'block' && dist < MOVES.throw.reach - 6 && rng.next() < 0.04 + this.level * 0.012) { ai.mask = P | toward; ai.hold = 2; return ai.mask; }
     if (ai.think > 0) { ai.think--; return ai.mask; }
     ai.think = Math.max(2, b.think + rng.int(5) - 2);
     ai.mask = 0;
@@ -346,7 +399,8 @@ class ShadowTide {
       ai.mask = dist > 125 ? K : (rng.next() < 0.3 ? P | K : P); ai.hold = 2; return ai.mask;
     }
     // recovering after a whiffed attack?
-    if (p.st === 'atk' && p.f > p.mv.su + p.mv.ac && dist < 200 && rng.next() < b.aggr + 0.2) {
+    if (p.st === 'atk' && p.f > p.mv.su + p.mv.ac && dist < 240 && rng.next() < b.aggr + 0.2) {
+      if (dist > 190) { ai.mask = toward; ai.hold = 4; return ai.mask; } // close in on a long whiff
       ai.mask = dist > 125 ? K : P; ai.hold = 2; return ai.mask;
     }
     if (dist > b.range + 40) {
@@ -408,7 +462,7 @@ export default {
   icon: '🥷',
   tagline: 'Silhouette duels · 8 sea fighters',
   color: ['#37155a', '#0b1030'],
-  maxLog: 6000,
+  maxLog: 12000,
   shellsPer: 60,
   milestone: 1200,
   checkTiming,
