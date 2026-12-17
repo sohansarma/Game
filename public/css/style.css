@@ -1058,3 +1058,7 @@ body.cozy[data-vibe="lunar"] .logo::after { content: '🏮'; }
 /* full-width hub cards size to their content (the 104px minimum is for grid tiles) */
 .card.pass-card, .card.league-card, .card.ad-reward-card { min-height: 0; justify-content: center; }
 .game-card .sub:last-child { margin-top: auto; padding-top: 2px; }
+.pl-shoot.warn { background: linear-gradient(180deg, #ff9a9a, #e53935); color: #fff; box-shadow: 0 5px 0 #8e1b1b; }
+.pl-note { white-space: normal; padding: 0 8px; }
+/* rain beads on the 'window' would look like balls and holes on a game board: keep them off while playing */
+body[data-screen="arcade"] #cozy-glass { display: none; }

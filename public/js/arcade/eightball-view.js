@@ -68,7 +68,7 @@ export default class EightballView {
   resize() {
     const { W, H, dpr } = fitCanvas(this.canvas);
     this.W = W; this.H = H; this.dpr = dpr;
-    const top = 50, bottom = 8, side = 6;
+    const top = 56, bottom = 8, side = 6;
     this.k = Math.min((W - side * 2) / (TW + 56), (H - top - bottom) / (TH + 56));
     this.ox = W / 2 - (TW * this.k) / 2;
     this.oy = top + (H - top - bottom - TH * this.k) / 2;
@@ -110,7 +110,7 @@ export default class EightballView {
     if (m === 'place' && this.myPlace) {
       const p = this.toWorld(e);
       if (this.sim.place(p.x, p.y)) { this.disp.balls[0] = [Math.round(p.x), Math.round(p.y)]; sfx.card(); this.pullEvents(); this.pointer = null; this._ck = ''; this.renderControls(); }
-      else { sfx.bad(); this.hint = this.rack.breakShot ? 'Place the cue ball behind the line' : "Can't place it there"; setTimeout(() => { this.hint = ''; }, 1500); }
+      else { sfx.bad(); this.hint = this.rack.breakShot ? 'Below the line, please' : "Can't place it there"; this.hintAt = p; this.hintT = performance.now(); setTimeout(() => { this.hint = ''; }, 1500); }
     }
   }
   aimAt(p) {
@@ -147,7 +147,8 @@ export default class EightballView {
     if (key === this._ck) return;
     this._ck = key;
     if (this.sim.pendingNext && this.idle) {
-      this.controls.innerHTML = `<div class="pl-controls"><button class="btn green pl-next" data-a="next">Next opponent ▶</button></div>`;
+      const retry = this.rack.winner === 1;
+      this.controls.innerHTML = `<div class="pl-controls"><button class="btn green pl-next" data-a="next">${retry ? `Try again vs ${this.sim.bot.icon} ${this.sim.bot.name.split(' ')[0]} ▶` : `Next: ${this.sim.bot.icon} ${this.sim.bot.name.split(' ')[0]} ▶`}</button></div>`;
     } else if (can) {
       this.controls.innerHTML = `<div class="pl-controls">
         <div class="pl-row">
@@ -159,9 +160,9 @@ export default class EightballView {
         </div></div>`;
       this.wireControls();
     } else if (this.myPlace) {
-      this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">${this.rack.breakShot ? '🎱 Tap to place the cue ball behind the line, then break!' : '✋ Ball in hand – tap anywhere to place the cue ball'}</div></div>`;
+      this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">${this.rack.breakShot ? '🎱 Tap below the line to place the cue ball' : '✋ Ball in hand · tap anywhere to place it'}</div></div>`;
     } else {
-      this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">${this.sim.over ? '' : this.playing || this.queue.length ? '…' : this.rack.turn === 1 ? `${this.sim.bot.icon} ${this.sim.bot.name} is lining up…` : ''}</div></div>`;
+      this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">${this.sim.over ? '' : this.playing ? (this.playing.side === 1 ? `${this.sim.bot.icon} ${this.sim.bot.name.split(' ')[0]} is shooting…` : '🎱 …') : this.rack.turn === 1 || this.queue.some((e) => e.side === 1) ? `${this.sim.bot.icon} ${this.sim.bot.name.split(' ')[0]} is lining up…` : '…'}</div></div>`;
     }
     for (const b of this.controls.querySelectorAll('[data-a="next"]')) b.onclick = () => { if (this.sim.nextRack()) { this.pullEvents(); this._ck = ''; this.renderControls(); } };
   }
@@ -196,7 +197,7 @@ export default class EightballView {
     const d = this.disp;
     if (e.t === 'rack') {
       d.balls = e.balls.map((b) => (b[2] ? [b[0], b[1]] : null));
-      this.banner = { text: `Rack ${e.n} of ${MAX_RACKS}`, sub: `${e.bot.icon} ${e.bot.name}${e.breaker === 1 ? ' breaks' : ' – you break'}`, t0: performance.now(), dur: 1800 };
+      this.banner = { text: e.retry ? `Rematch · ${'❤️'.repeat(e.lives)}` : `Rack ${e.n} of ${MAX_RACKS}`, sub: `${e.bot.icon} ${e.bot.name}${e.breaker === 1 ? ' breaks' : ' · you break'}`, t0: performance.now(), dur: 1800 };
       sfx.shuffle();
       this.wait = 500;
       this.aim = [0, -1];
@@ -211,7 +212,7 @@ export default class EightballView {
     } else if (e.t === 'rackEnd') {
       this.banner = e.won
         ? { text: `🏆 Rack won! +${e.gained}`, sub: e.reason, t0: performance.now(), dur: 2300, good: true }
-        : { text: '💔 Rack lost', sub: e.reason, t0: performance.now(), dur: 2300 };
+        : { text: e.lives > 0 ? `💔 Rack lost · ${e.lives} ${e.lives === 1 ? 'life' : 'lives'} left` : '💔 Rack lost', sub: `${e.reason}${e.gained ? ` · +${e.gained}` : ''}`, t0: performance.now(), dur: 2300 };
       if (e.won) { sfx.win(); haptic([20, 40, 20]); if (!this.reduced) this.fx.confetti(this.W, this.H, 90); sfx.fanfare(Math.min(6, 3 + e.level)); } else sfx.lose();
       this.wait = 1500;
     }
@@ -268,7 +269,15 @@ export default class EightballView {
     for (const d of this.drops) d.t += dt;
     this.drops = this.drops.filter((d) => d.t < 0.5);
     this.fx.update(dt);
+    const mine = this.myAim || this.myPlace;
+    if (mine && !this.wasMine && !this.sim.over) {
+      if (!this.banner || now - this.banner.t0 > this.banner.dur * 0.6) this.banner = { text: '🎯 Your turn', sub: this.rack.inHand ? 'Ball in hand' : '', t0: now, dur: 1100, good: true };
+      haptic(10);
+    }
+    this.wasMine = mine;
     if (this._ck !== undefined) this.renderControls();
+    const shootBtn = this.controls.querySelector('.pl-shoot');
+    if (shootBtn && shootBtn.classList.contains('warn') !== !!this.badAim) shootBtn.classList.toggle('warn', !!this.badAim);
     this.draw(now, dt);
     this.raf = requestAnimationFrame(this.loop);
   }
@@ -297,6 +306,12 @@ export default class EightballView {
     this.drawBalls(ctx, now);
     this.drawCue(ctx, now);
     this.drawHudTop(ctx);
+    if (this.myAim && this.badAim) {
+      const y = this.ty(TH) - 26;
+      ctx.font = `900 14px ${FONT}`; const msg = `⚠ ${this.badAim} – foul!`; const w = ctx.measureText(msg).width + 22;
+      ctx.fillStyle = 'rgba(170,20,35,0.92)'; roundRect(ctx, this.W / 2 - w / 2, y - 14, w, 28, 14); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(msg, this.W / 2, y);
+    }
     this.fx.draw(ctx);
     this.drawBanner(ctx, now);
     ctx.restore();
@@ -372,24 +387,28 @@ export default class EightballView {
     const [ux, uy] = this.aim;
     const hit = this.trace(c.x, c.y, ux, uy);
     const ex = c.x + ux * hit.t, ey = c.y + uy * hit.t;
+    const bad = hit.ball ? !this.rack.legalFirst(0, hit.ball) : false;
+    this.badAim = bad ? (hit.ball === 8 ? 'That hits the 8 first' : `That's ${groupOf(hit.ball) === 'solid' ? 'a solid' : 'a stripe'} – not your ball`) : '';
     // guide line
     ctx.save(); ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 1.6; ctx.setLineDash([7, 5]); ctx.lineDashOffset = -now / 60;
+    ctx.strokeStyle = bad ? 'rgba(255,90,90,0.95)' : 'rgba(255,255,255,0.8)'; ctx.lineWidth = 1.6; ctx.setLineDash([7, 5]); ctx.lineDashOffset = -now / 60;
     ctx.beginPath(); ctx.moveTo(this.tx(c.x + ux * R), this.ty(c.y + uy * R)); ctx.lineTo(this.tx(ex), this.ty(ey)); ctx.stroke(); ctx.setLineDash([]);
     // ghost ball
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.6;
+    ctx.strokeStyle = bad ? '#ff5a5a' : 'rgba(255,255,255,0.9)'; ctx.lineWidth = bad ? 2.4 : 1.6;
     ctx.beginPath(); ctx.arc(this.tx(ex), this.ty(ey), R * this.k, 0, Math.PI * 2); ctx.stroke();
+    if (bad) { ctx.fillStyle = 'rgba(255,90,90,0.25)'; ctx.fill(); }
     if (hit.ball) {
       const b = this.disp.balls[hit.ball];
       let nx = b[0] - ex, ny = b[1] - ey; const nl = Math.hypot(nx, ny) || 1; nx /= nl; ny /= nl;
       // where the object ball goes
       ctx.strokeStyle = colOf(hit.ball); ctx.lineWidth = 2.2;
-      ctx.beginPath(); ctx.moveTo(this.tx(b[0]), this.ty(b[1])); ctx.lineTo(this.tx(b[0] + nx * 380), this.ty(b[1] + ny * 380)); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(this.tx(b[0]), this.ty(b[1])); const guide = this.sim.level >= 6 ? 120 : this.sim.level >= 4 ? 220 : 380; // the top bots give you less help
+      ctx.lineTo(this.tx(b[0] + nx * guide), this.ty(b[1] + ny * guide)); ctx.stroke();
       // where the cue ball deflects (stun)
       const dot = ux * nx + uy * ny; let tx = ux - dot * nx, ty = uy - dot * ny; const tl = Math.hypot(tx, ty);
-      if (tl > 0.05) { tx /= tl; ty /= tl; ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(this.tx(ex), this.ty(ey)); ctx.lineTo(this.tx(ex + tx * 220 * (1 - dot)), this.ty(ey + ty * 220 * (1 - dot))); ctx.stroke(); }
+      if (tl > 0.05 && this.sim.level < 7) { tx /= tl; ty /= tl; ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(this.tx(ex), this.ty(ey)); ctx.lineTo(this.tx(ex + tx * 220 * (1 - dot)), this.ty(ey + ty * 220 * (1 - dot))); ctx.stroke(); }
       // legality hint: aiming at a ball you may not hit first
-      if (!this.rack.legalFirst(0, hit.ball)) { ctx.fillStyle = '#ff6b6b'; ctx.font = `800 11px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText('foul!', this.tx(ex), this.ty(ey) - R * this.k - 6); }
+
     }
     ctx.restore();
   }
@@ -450,40 +469,49 @@ export default class EightballView {
 
   drawHudTop(ctx) {
     const s = this.sim, r = this.rack;
-    const you = r.groups[0], bot = r.groups[1];
     ctx.save(); ctx.textBaseline = 'middle';
-    const row = (x, y, label, group, side) => {
-      ctx.textAlign = 'left';
-      ctx.fillStyle = r.turn === side && r.winner < 0 ? '#ffe27a' : 'rgba(255,255,255,0.85)';
-      ctx.font = `900 ${clamp(this.W * 0.034, 11, 14)}px ${FONT}`;
-      ctx.fillText(label, x, y);
-      const ids = group ? this.rack.table.balls.filter((b) => groupOf(b.id) === group).map((b) => b.id) : [];
-      const gap = Math.min(15, (this.W * 0.36 - 20) / 8);
-      ids.forEach((id, i) => { ctx.globalAlpha = this.disp.balls[id] ? 1 : 0.22; this.miniBall(ctx, x + 6 + i * gap, y + 14, 6.2, id); });
+    const fs = clamp(this.W * 0.034, 11, 14);
+    const gname = (g) => (g === 'solid' ? 'Solids' : g === 'stripe' ? 'Stripes' : 'Table open');
+    const side = (who, label, group, right) => {
+      const x = right ? this.W - 10 : 10, al = right ? 'right' : 'left';
+      const active = r.turn === who && r.winner < 0 && !this.playing;
+      const onEight = group && r.remaining(who) === 0;
+      ctx.textAlign = al;
+      ctx.font = `900 ${fs}px ${FONT}`;
+      ctx.fillStyle = active ? '#ffe27a' : 'rgba(255,255,255,0.85)';
+      if (active) { ctx.shadowColor = '#ffe27a'; ctx.shadowBlur = 8 + Math.sin(performance.now() / 160) * 4; }
+      ctx.fillText(active ? (right ? `▶ ${label}` : `${label} ◀`) : label, x, 12);
+      ctx.shadowBlur = 0;
+      ctx.font = `800 10px ${FONT}`; ctx.fillStyle = group ? (onEight ? '#ffe27a' : 'rgba(255,255,255,0.7)') : 'rgba(255,255,255,0.5)';
+      ctx.fillText(onEight ? `${gname(group)} done · now the 8!` : gname(group), x, 26);
+      const ids = group ? r.table.balls.filter((b) => groupOf(b.id) === group).map((b) => b.id) : [];
+      const gap = Math.min(17, (this.W * 0.42 - 20) / 7);
+      ids.forEach((id, i) => {
+        ctx.globalAlpha = this.disp.balls[id] ? 1 : 0.18;
+        this.miniBall(ctx, right ? x - 7 - (ids.length - 1 - i) * gap : x + 7 + i * gap, 41, 7, id);
+      });
       ctx.globalAlpha = 1;
-      if (!group) { ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = `700 10px ${FONT}`; ctx.fillText('table open', x, y + 14); }
     };
-    row(10, 14, '🧑 You', you, 0);
-    ctx.textAlign = 'right';
-    const bx = this.W - 10;
-    ctx.fillStyle = r.turn === 1 && r.winner < 0 ? '#ffe27a' : 'rgba(255,255,255,0.85)'; ctx.font = `900 ${clamp(this.W * 0.034, 11, 14)}px ${FONT}`;
-    ctx.fillText(`${s.bot.icon} ${s.bot.name.split(' ')[0]}`, bx, 14);
-    const bids = bot ? this.rack.table.balls.filter((b) => groupOf(b.id) === bot).map((b) => b.id) : [];
-    const gap = Math.min(15, (this.W * 0.36 - 20) / 8);
-    bids.forEach((id, i) => { ctx.globalAlpha = this.disp.balls[id] ? 1 : 0.22; this.miniBall(ctx, bx - 6 - (bids.length - 1 - i) * gap, 28, 6.2, id); });
-    ctx.globalAlpha = 1;
-    if (!bot) { ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = `700 10px ${FONT}`; ctx.fillText('table open', bx, 28); }
+    side(0, '🧑 You', r.groups[0], false);
+    side(1, `${s.bot.icon} ${s.bot.name.split(' ')[0]}`, r.groups[1], true);
     // hint
-    if (this.hint) { ctx.textAlign = 'center'; ctx.fillStyle = '#ffd1d1'; ctx.font = `800 12px ${FONT}`; ctx.fillText(this.hint, this.W / 2, 42); }
+    if (this.hint && this.hintAt) {
+      const hx = clamp(this.tx(this.hintAt.x), 70, this.W - 70), hy = this.ty(this.hintAt.y) - R * this.k - 18;
+      ctx.font = `900 13px ${FONT}`; const w = ctx.measureText(this.hint).width + 18;
+      ctx.fillStyle = 'rgba(160,20,30,0.92)'; roundRect(ctx, hx - w / 2, hy - 12, w, 24, 12); ctx.fill();
+      ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.fillText(this.hint, hx, hy);
+    }
     ctx.restore();
   }
 
   miniBall(ctx, x, y, r, id) {
     ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.clip();
-    ctx.fillStyle = isStripe(id) ? '#f7f4ec' : colOf(id); ctx.fillRect(x - r, y - r, r * 2, r * 2);
-    if (isStripe(id)) { ctx.fillStyle = colOf(id); ctx.fillRect(x - r, y - r * 0.5, r * 2, r); }
+    ctx.fillStyle = isStripe(id) ? '#fbf8ef' : colOf(id); ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    if (isStripe(id)) { ctx.fillStyle = colOf(id); ctx.fillRect(x - r, y - r * 0.42, r * 2, r * 0.84); }
     ctx.restore();
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
   }
+
 
   drawBanner(ctx, now) {
     const b = this.banner;
@@ -491,7 +519,7 @@ export default class EightballView {
     const t = (now - b.t0) / b.dur;
     if (t > 1) { this.banner = null; return; }
     const a = t < 0.1 ? t / 0.1 : t > 0.82 ? (1 - t) / 0.18 : 1, s = t < 0.14 ? ease.outBack(t / 0.14) : 1;
-    ctx.save(); ctx.globalAlpha = a; ctx.translate(this.W / 2, this.H * 0.5); ctx.scale(s, s);
+    ctx.save(); ctx.globalAlpha = a; ctx.translate(this.W / 2, this.myAim || this.myPlace ? this.ty(0) + 46 : this.H * 0.5); ctx.scale(s, s);
     const w = Math.min(this.W - 20, 330), h = b.sub ? 64 : 46;
     ctx.fillStyle = b.good ? 'rgba(14,90,60,0.94)' : 'rgba(18,22,38,0.92)'; roundRect(ctx, -w / 2, -h / 2, w, h, 16); ctx.fill();
     ctx.strokeStyle = b.good ? '#7cff9b' : '#ffd45e'; ctx.lineWidth = 3; ctx.stroke();
@@ -507,12 +535,12 @@ export function hud(sim) {
     { label: 'Score', value: String(sim.points), big: true },
     { label: 'Ladder', value: `🪜 ${Math.min(MAX_RACKS, sim.level + 1)}/${MAX_RACKS}` },
     { label: 'Opponent', value: `${sim.bot.icon} ${sim.bot.name.split(' ')[0]}` },
-    { label: 'Shots', value: String(sim.rack ? sim.rack.shots[0] : 0) },
+    { label: 'Lives', value: '❤️'.repeat(Math.max(0, sim.lives)) || '–' },
   ];
 }
 
 export const HOW = `<div class="tip">🎱 <b>8-ball:</b> pocket all your balls (solids 1–7 or stripes 9–15 – whichever you pot first), then sink the <b>8</b> to win the rack.</div>
 <div class="tip">🎯 <b>Drag</b> on the table to aim (the dotted line shows the ball you'll hit and where it goes). Use ⟲ ⟳ for fine aim, set the <b>power</b>, then <b>SHOOT</b>.</div>
 <div class="tip">🌀 Tap the <b>spin</b> ball: hit above centre for <b>follow</b>, below for <b>draw</b> (backspin), left/right to bend the bounce off cushions.</div>
-<div class="tip">❌ <b>Fouls</b> give your opponent <b>ball in hand</b>: scratching, hitting the wrong ball first, missing everything, or no ball reaching a rail. Pot your ball legally to keep your turn. Sink the 8 early and you lose the rack!</div>
-<div class="tip">🪜 Win a rack to face a sharper sea bot – lose one and the run ends. Faster, cleaner wins score more.</div>`;
+<div class="tip">❌ <b>Fouls</b> give your opponent <b>ball in hand</b>: scratching, hitting the wrong ball first, missing everything, or no ball touching a cushion after contact. A red aim line warns you first. Pot your ball legally to keep your turn. Sink the 8 early and you lose the rack!</div>
+<div class="tip">🪜 Win a rack to face a sharper sea bot – eight of them, up to the Leviathan. You have <b>❤️❤️❤️ three lives</b>: a lost rack costs one and you get a rematch. Faster, cleaner wins score more.</div>`;

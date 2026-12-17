@@ -42,6 +42,7 @@ export function showScreen(id, html) {
   // card and board-game tables are dark wood; everything else uses the app's blue
   setThemeColor(el.classList.contains('table-mode') ? '#24170f' : undefined);
   current = id;
+  document.body.dataset.screen = id;
   if (changed) { try { window.dispatchEvent(new CustomEvent('tp-screen', { detail: id })); } catch { /* old browsers */ } }
   if (changed && !document.querySelector('.modal.open')) {
     // move focus into the new screen: back to the control you came from, else its heading

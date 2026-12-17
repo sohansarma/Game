@@ -41,6 +41,10 @@ export const groupOf = (id) => (isSolid(id) ? 'solid' : isStripe(id) ? 'stripe' 
 
 const dist2 = (ax, ay, bx, by) => (ax - bx) * (ax - bx) + (ay - by) * (ay - by);
 const norm = (x, y) => { const l = Math.sqrt(x * x + y * y) || 1; return [x / l, y / l]; };
+/** Cue speed for a power 0..1000: gentle taps are usable, full power is a cannon. */
+export const speedFor = (power) => { const p = power / 1000; return MAXV * p * (0.35 + 0.65 * p); };
+/** The power that gives a cue speed (inverse of speedFor). */
+export const powerFor = (speed) => { const x = Math.min(1, Math.max(0, speed / MAXV)); return Math.round(1000 * ((-0.35 + Math.sqrt(0.1225 + 2.6 * x)) / 1.3)); };
 
 export class Table {
   constructor(rng) {
@@ -91,15 +95,17 @@ export class Table {
   shoot(dx, dy, power, sx, sy, frames = null) {
     const cue = this.balls[0];
     const [ux, uy] = norm(dx, dy);
-    const speed = MAXV * (power / 1000) * (power / 1000);
+    const speed = speedFor(power);
     cue.vx = ux * speed; cue.vy = uy * speed;
     cue.top = sy / 100; cue.side = sx / 100;
     this.events = [];
     const res = { first: 0, pocketed: [], cushion: false, scratch: false, ticks: 0, hits: 0 };
     const balls = this.balls;
+    let trav = 0;
     for (let t = 0; t < MAX_TICKS; t++) {
       for (let s = 0; s < SUB; s++) {
         for (const b of balls) if (b.on && (b.vx !== 0 || b.vy !== 0)) { b.x += b.vx / SUB; b.y += b.vy / SUB; }
+        if (!res.first && cue.on) trav += Math.sqrt(cue.vx * cue.vx + cue.vy * cue.vy) / SUB;
         // ball–ball
         for (let i = 0; i < 16; i++) {
           const a = balls[i];
@@ -130,7 +136,8 @@ export class Table {
             this.events.push({ t: 'hit', tick: t, a: a.id, b: b.id, v: rv, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
             if (pre && balls[0].top) {
               const c = balls[0];
-              c.vx += pre[0] * pre[2] * c.top * 0.42; c.vy += pre[1] * pre[2] * c.top * 0.42;
+              const fade = Math.max(0.3, 1 - trav / 2400);
+              c.vx += pre[0] * pre[2] * c.top * 0.42 * fade; c.vy += pre[1] * pre[2] * c.top * 0.42 * fade;
               c.top = 0;
             }
           }
@@ -154,7 +161,14 @@ export class Table {
           const p = POCKETS[pi];
           for (const b of balls) {
             if (!b.on) continue;
-            if (dist2(b.x, b.y, p.x, p.y) < p.r * p.r) {
+            const d2p = dist2(b.x, b.y, p.x, p.y);
+            if (d2p >= p.r * p.r) continue;
+            if (pi === 2 || pi === 3) {
+              const sp = Math.sqrt(b.vx * b.vx + b.vy * b.vy) || 1;
+              const inward = (pi === 2 ? -b.vx : b.vx) / sp;
+              if (d2p > 32 * 32 && inward < 0.3) continue;
+            }
+            {
               b.on = false; b.vx = b.vy = 0;
               this.events.push({ t: 'pocket', tick: t, id: b.id, pocket: pi, x: p.x, y: p.y });
               if (b.id === 0) res.scratch = true; else res.pocketed.push(b.id);
@@ -201,13 +215,14 @@ export class Table {
 
 // ------------------------------------------------------------------ one rack
 export const BOTS = [
-  { name: 'Pip the Pufferfish', icon: '🐡', skill: 0.3, hue: 45 },
-  { name: 'Ollie the Octopus', icon: '🐙', skill: 0.45, hue: 285 },
-  { name: 'Shelly', icon: '🐢', skill: 0.58, hue: 140 },
-  { name: 'Captain Crab', icon: '🦀', skill: 0.7, hue: 10 },
-  { name: 'Marina the Mermaid', icon: '🧜', skill: 0.82, hue: 190 },
-  { name: 'Kraken', icon: '🦑', skill: 0.92, hue: 330 },
-  { name: 'Poseidon', icon: '🔱', skill: 0.98, hue: 55 },
+  { name: 'Pip the Pufferfish', icon: '🐡', skill: 0.1, hue: 45 },
+  { name: 'Ollie the Octopus', icon: '🐙', skill: 0.28, hue: 285 },
+  { name: 'Shelly', icon: '🐢', skill: 0.44, hue: 140 },
+  { name: 'Captain Crab', icon: '🦀', skill: 0.58, hue: 10 },
+  { name: 'Marina the Mermaid', icon: '🧜', skill: 0.7, hue: 190 },
+  { name: 'Kraken', icon: '🦑', skill: 0.8, hue: 330 },
+  { name: 'Poseidon', icon: '🔱', skill: 0.9, hue: 55 },
+  { name: 'Leviathan', icon: '🐉', skill: 0.97, hue: 160, boss: true },
 ];
 
 export class Rack {
@@ -222,7 +237,6 @@ export class Rack {
     this.shots = [0, 0];
     this.fouls = [0, 0];
     this.winner = -1;
-    this.reason = '';
     this.last = null;               // result of the last shot, for messages
     this.potted = [[], []];         // balls each side has pocketed
     this.total = 0;
@@ -237,9 +251,9 @@ export class Rack {
   /** The side may shoot the 8 only when its group is cleared. */
   onEight(side) { return !!this.groups[side] && this.remaining(side) === 0; }
 
-  legalFirst(side, id) {
+  legalFirst(side, id, onEight = this.onEight(side)) {
     if (!id) return false;
-    if (this.onEight(side)) return id === 8;
+    if (onEight) return id === 8;
     if (!this.groups[side]) return id !== 8;
     return groupOf(id) === this.groups[side];
   }
@@ -258,6 +272,7 @@ export class Rack {
     if (this.winner >= 0 || this.inHand) return null;
     const side = this.turn;
     const t = this.table;
+    const pre8 = this.onEight(side);  // judged on the table as it was before the shot
     const res = t.shoot(dx, dy, power, sx, sy, frames);
     this.shots[side]++;
     this.total++;
@@ -265,7 +280,8 @@ export class Rack {
     const out = { side, ...res, foul: false, why: '', continues: false, events: t.events };
     // the 8-ball on the break is re-spotted
     if (this.breakShot && pocketed.includes(8)) {
-      const b = t.balls[8]; b.on = true; b.x = FOOT.x; b.y = FOOT.y - 4 * R * 1.8; b.vx = b.vy = 0;
+      const b = t.balls[8]; b.on = true; b.x = FOOT.x; b.y = FOOT.y; b.vx = b.vy = 0;
+      while (t.balls.some((o) => o !== b && o.on && dist2(o.x, o.y, b.x, b.y) < 4 * R * R) && b.y > R + 2) b.y -= 2 * R + 1;
       pocketed.splice(pocketed.indexOf(8), 1);
       out.respot = true;
     }
@@ -273,14 +289,14 @@ export class Rack {
     const first = res.first;
     if (res.scratch) { out.foul = true; out.why = 'Scratch!'; }
     else if (!first) { out.foul = true; out.why = 'Missed everything'; }
-    else if (!this.legalFirst(side, first)) { out.foul = true; out.why = this.groups[side] || first === 8 ? (first === 8 ? 'Hit the 8 first' : 'Wrong ball first') : 'Wrong ball first'; }
-    else if (!pocketed.length && !res.cushion && !(this.breakShot)) { out.foul = true; out.why = 'No rail after contact'; }
+    else if (!this.legalFirst(side, first, pre8)) { out.foul = true; out.why = this.groups[side] || first === 8 ? (first === 8 ? 'Hit the 8 first' : 'Wrong ball first') : 'Wrong ball first'; }
+    else if (!pocketed.length && !res.cushion && !(this.breakShot)) { out.foul = true; out.why = 'No ball touched a cushion'; }
     // 8-ball outcomes
     const eightIn = pocketed.includes(8);
     if (eightIn) {
-      const clearedBefore = this.onEight(side);
-      if (clearedBefore && !out.foul) { this.finish(side, 'Sank the 8!'); out.win = true; }
-      else this.finish(1 - side, clearedBefore ? 'Scratched on the 8' : 'Sank the 8 too early');
+      const clearedBefore = pre8;
+      if (clearedBefore && !out.foul) { this.finish(side, 'sank the 8', side); out.win = true; }
+      else this.finish(1 - side, clearedBefore ? 'fouled on the 8' : 'sank the 8 too early', side);
       this.last = out;
       this.breakShot = false;
       return out;
@@ -300,21 +316,34 @@ export class Rack {
     else if (!out.continues) this.turn = 1 - side;
     if (this.total >= MAX_SHOTS && this.winner < 0) {
       const a = this.remaining(0), b = this.remaining(1);
-      this.finish(a <= b ? 0 : 1, 'Time is up – fewer balls left wins');
+      this.finish(this.groups[0] && a < b ? 0 : 1, 'time');
     }
     this.last = out;
     return out;
   }
 
-  finish(w, why) { this.winner = w; this.reason = why; }
+  finish(w, why, by = -1) { this.winner = w; this.why = why; this.by = by; }
+  /** The rack's ending in words, naming who did it. */
+  describe(botName) {
+    if (this.why === 'time') return this.winner === 0 ? 'Shot clock: you had fewer balls left' : `Shot clock: ${botName} had fewer balls left`;
+    return `${this.by === 0 ? 'You' : botName} ${this.why}${this.why === 'sank the 8' ? '!' : ''}`;
+  }
+  get reason() { return this.describe(this.bot.name.split(' ')[0]); }
 }
 
 // ------------------------------------------------------------------ bots
 /** Picks a shot for `side`. Returns { dx, dy, power, sx, sy }. Deterministic given the rng. */
 export function botShot(rack, side, skill, rng) {
   const t = rack.table, cue = t.balls[0];
+  if (rack.breakShot) {
+    // a proper break: full power into the head ball
+    const head = t.balls.filter((b) => b.on && b.id !== 0).reduce((m, b) => (b.y > m.y ? b : m));
+    const [dx, dy] = norm(head.x - cue.x + (rng.next() - 0.5) * 8 * (1 - skill), head.y - cue.y);
+    return { dx: Math.round(dx * 10000), dy: Math.round(dy * 10000), power: Math.round(880 + skill * 120), sx: 0, sy: 0 };
+  }
   const targets = t.balls.filter((b) => b.on && b.id !== 0 && rack.legalFirst(side, b.id));
   let best = null;
+  const options = [];
   for (const b of targets) {
     for (const p of POCKETS) {
       const [px, py] = norm(p.x - b.x, p.y - b.y);
@@ -327,24 +356,33 @@ export function botShot(rack, side, skill, rng) {
       if (!t.clear(b.x, b.y, p.x, p.y, [0, b.id])) continue;
       const d1 = Math.sqrt(dist2(cue.x, cue.y, gx, gy)), d2 = Math.sqrt(dist2(b.x, b.y, p.x, p.y));
       const score = cut * 3 - (d1 + d2) / 1500 + (b.id === 8 ? 0.5 : 0) + rng.next() * 0.15;
-      if (!best || score > best.score) best = { score, gx, gy, b, p, d1, d2, cut };
+      const o = { score, gx, gy, b, p, d1, d2, cut };
+      options.push(o);
+      if (!best || score > best.score) best = o;
     }
   }
-  const noise = (1 - skill) * 0.045;
+  // weaker bots don't always see the best shot
+  if (options.length > 1 && rng.next() < (1 - skill) * 0.45) best = options[rng.int(options.length)];
+  const noise = Math.pow(1 - skill, 1.5) * 0.075;
   if (best) {
     let [dx, dy] = norm(best.gx - cue.x, best.gy - cue.y);
     const off = (rng.next() + rng.next() - 1) * noise * (1 + best.d1 / 900);
     dx += -dy * off; dy += dx * off;
     const need = Math.sqrt(0.14 * (best.d1 + best.d2)) * (1.12 + (1 - skill) * 0.5) + 2;
-    const power = Math.max(160, Math.min(1000, Math.round(1000 * Math.sqrt(need / MAXV) + (rng.next() - 0.5) * (1 - skill) * 120)));
+    const power = Math.max(120, Math.min(1000, powerFor(need) + Math.round((rng.next() - 0.5) * (1 - skill) * 160)));
     return { dx: Math.round(dx * 10000), dy: Math.round(dy * 10000), power, sx: 0, sy: skill > 0.8 && best.cut > 0.9 ? 18 : 0 };
   }
-  // no shot: a soft safety on the nearest legal ball
+  // no pot on: a safety – roll into the nearest legal ball we can see, firmly enough to reach a cushion
   let near = null;
-  for (const b of targets) { const d = dist2(cue.x, cue.y, b.x, b.y); if (!near || d < near.d) near = { d, b }; }
+  for (const b of targets) {
+    const d = dist2(cue.x, cue.y, b.x, b.y);
+    const open = t.clear(cue.x, cue.y, b.x, b.y, [0, b.id]);
+    if (!near || (open && !near.open) || (open === near.open && d < near.d)) near = { d, b, open };
+  }
   const tgt = near ? near.b : t.balls.find((b) => b.on && b.id !== 0) || { x: TW / 2, y: TH / 2 };
   const [dx, dy] = norm(tgt.x - cue.x, tgt.y - cue.y);
-  return { dx: Math.round(dx * 10000), dy: Math.round(dy * 10000), power: 380 + Math.round(rng.next() * 160), sx: 0, sy: 0 };
+  const need = Math.sqrt(0.14 * (Math.sqrt(near ? near.d : 250000) + 500)) * 1.25 + 2;
+  return { dx: Math.round(dx * 10000), dy: Math.round(dy * 10000), power: Math.min(1000, powerFor(need) + Math.round(rng.next() * 60)), sx: 0, sy: 0 };
 }
 
 /** Where a bot puts the cue ball: behind the head string on the break, else the spot with the best shot. */
@@ -372,6 +410,7 @@ export function botPlace(rack, side, rng) {
 
 // ------------------------------------------------------------------ the ladder run
 export const MAX_RACKS = 8;
+export const LIVES = 3;
 
 class ReefPool {
   constructor(seed) {
@@ -379,6 +418,8 @@ class ReefPool {
     this.rng = new Rng(this.seed ^ 0x8ba11);
     this.log = [['k', seedCheck(this.seed)]];
     this.level = 0;          // racks won
+    this.lives = LIVES;      // a lost rack costs a life; you re-rack against the same bot
+    this.racks = 0;          // racks played
     this.points = 0;
     this.over = false;
     this.overReason = '';
@@ -395,9 +436,9 @@ class ReefPool {
   get myTurn() { return !this.over && this.rack && this.rack.winner < 0 && this.rack.turn === 0; }
 
   newRack() {
-    const breaker = this.level % 2; // alternate the break: you, bot, you…
+    const breaker = this.racks++ % 2; // alternate the break: you, bot, you…
     this.rack = new Rack(this.rng, this.bot, breaker);
-    this.push({ t: 'rack', n: this.level + 1, bot: this.bot, breaker, balls: this.rack.table.balls.map((b) => [b.x, b.y, b.on]) });
+    this.push({ t: 'rack', n: this.level + 1, bot: this.bot, breaker, lives: this.lives, retry: this.racks > this.level + 1, balls: this.rack.table.balls.map((b) => [b.x, b.y, b.on]) });
     this.runBots();
   }
 
@@ -410,8 +451,8 @@ class ReefPool {
     while (!this.over && r.winner < 0 && r.turn === 1 && guard++ < 80) {
       const skill = this.bot.skill;
       if (r.inHand) {
-        const p = botPlace(r, 1, this.rng);
-        r.place(p.x, p.y);
+        let p = botPlace(r, 1, this.rng);
+        for (let i = 0; !r.place(p.x, p.y) && i < 60; i++) p = { x: Math.round(R + 30 + this.rng.next() * (TW - 2 * R - 60)), y: Math.round((r.breakShot ? HEAD_Y + 40 : R + 30) + this.rng.next() * (r.breakShot ? TH - HEAD_Y - 100 : TH - 2 * R - 60)) };
         this.push({ t: 'place', side: 1, x: p.x, y: p.y });
       }
       const s = botShot(r, 1, skill, this.rng);
@@ -454,15 +495,21 @@ class ReefPool {
     const won = r.winner === 0;
     let gained = 0;
     if (won) {
-      const left = r.remaining(1) + (r.groups[1] ? 0 : 0);
-      gained = 100 + 15 * left + Math.max(0, 30 - r.shots[0]) * 3 - 10 * r.fouls[0];
-      gained = Math.max(60, gained);
+      const left = r.groups[1] ? Math.min(5, r.remaining(1)) : 0;
+      gained = 100 + 20 * this.level + 12 * left + Math.max(0, 30 - r.shots[0]) * 3 - 12 * r.fouls[0];
+      gained = Math.max(40, gained);
       this.points += gained;
       this.level++;
+    } else {
+      // a little credit for the balls you did sink
+      gained = 5 * r.potted[0].filter((id) => id !== 8 && (!r.groups[0] || groupOf(id) === r.groups[0])).length;
+      this.points += gained;
+      this.lives--;
     }
     this.results.push({ won, gained, shots: r.shots[0], reason: r.reason, bot: this.bot.name });
-    this.push({ t: 'rackEnd', won, gained, reason: r.reason, level: this.level });
-    if (!won) { this.over = true; this.overReason = `Beat ${this.level} bot${this.level === 1 ? '' : 's'} · ${r.reason}`; }
+    this.push({ t: 'rackEnd', won, gained, reason: r.reason, level: this.level, lives: this.lives });
+    if (!won && this.lives <= 0) { this.over = true; this.overReason = `Beat ${this.level} bot${this.level === 1 ? '' : 's'} · ${r.reason}`; }
+    else if (!won) this.pendingNext = true;
     else if (this.level >= MAX_RACKS) { this.over = true; this.overReason = 'You cleared the whole ladder! 🏆'; this.points += 500; }
     else this.pendingNext = true;
   }
