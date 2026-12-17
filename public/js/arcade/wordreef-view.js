@@ -118,7 +118,7 @@ export default class WordReefView {
     if (path.length < 3) return;
     const res = this.sim.play(path);
     if (!res.ok) {
-      this.flash = { text: res.reason === 'unknown' ? `“${(res.word || '').toUpperCase()}” isn't in our reef` : 'Too short', ok: false, t0: performance.now() };
+      this.flash = { text: res.reason === 'unknown' ? `“${(res.word || '').toUpperCase()}” isn't in our reef` : res.reason === 'repeat' ? `“${(res.word || '').toUpperCase()}” – already found this dive` : 'Too short', ok: false, t0: performance.now() };
       this.badPath = { cells: path.slice(), t0: performance.now() };
       sfx.bad(); haptic(30);
       return;

@@ -2207,6 +2207,44 @@ async function arcadeHow(id) {
   return modal(`<h2>${ARCADE_BY_ID[id].icon} How to play</h2>${mod.HOW}`, { buttons: [{ label: 'Got it!', value: true }] });
 }
 
+// ---- 2-player duel for score games: both players get the SAME seeded run, one after the other on one phone.
+const DUEL_GAMES = ['stack', 'quiz', 'words', 'solitaire', 'wordreef'];
+async function startDuel(id, order = ['Player 1', 'Player 2'], seed = randSeed(), round = 1, wins = [0, 0]) {
+  const duel = { names: order, scores: [], idx: 0, seed, round, wins };
+  duelTurn(id, duel);
+}
+async function duelTurn(id, duel) {
+  const who = duel.names[duel.idx];
+  const g = ARCADE_BY_ID[id];
+  await modal(`<h2>${g.icon} ${esc(who)}, you're up!</h2>
+    <p class="muted">${duel.idx ? `${esc(duel.names[0])} scored <b>${fmt(duel.scores[0])}</b>. Beat it – same run, same luck.` : 'Both players get the exact same run, so skill decides.'}</p>
+    <p class="small muted">Round ${duel.round} · wins ${esc(duel.names[0])} ${duel.wins[0]} – ${duel.wins[1]} ${esc(duel.names[1])}</p>`, { buttons: [{ label: `▶ ${who}: go!`, value: true, cls: 'green' }], dismissable: false });
+  playArcade(id, { daily: false, seed: duel.seed, duel });
+}
+async function endDuel(run) {
+  const { duel } = run;
+  const g = ARCADE_BY_ID[run.id];
+  duel.scores[duel.idx] = run.sim.score;
+  if (duel.idx === 0) { duel.idx = 1; sfx.tap(); return duelTurn(run.id, duel); }
+  const [a, b] = duel.scores;
+  const w = a === b ? -1 : a > b ? 0 : 1;
+  if (w >= 0) duel.wins[w]++;
+  w >= 0 ? sfx.win() : sfx.tap();
+  const r = await modal(`<h2>${g.icon} ${w < 0 ? "It's a tie!" : `🏆 ${esc(duel.names[w])} wins!`}</h2>
+    <div class="big-score small">${esc(duel.names[0])} ${fmt(a)} <span class="muted">vs</span> ${fmt(b)} ${esc(duel.names[1])}</div>
+    ${w >= 0 ? `<p>Margin: <b>${fmt(Math.abs(a - b))}</b></p>` : ''}
+    <p class="small muted">Match score: ${esc(duel.names[0])} ${duel.wins[0]} – ${duel.wins[1]} ${esc(duel.names[1])}</p>`, {
+    dismissable: false,
+    buttons: [{ label: '↻ Rematch (new run, loser starts)', value: 'again', cls: 'green' }, { label: '⚔️ Rematch (same run)', value: 'same', cls: 'blue' }, { label: '🕹️ Arcade', value: 'hub', cls: 'ghost' }],
+  });
+  const loserFirst = w === 0 ? [duel.names[1], duel.names[0]] : w === 1 ? duel.names : duel.names;
+  const flip = (arr, wins) => (arr === duel.names ? [arr, wins] : [arr, [wins[1], wins[0]]]);
+  const [names, wns] = flip(loserFirst, duel.wins);
+  if (r === 'again') startDuel(run.id, names, randSeed(), duel.round + 1, wns);
+  else if (r === 'same') startDuel(run.id, names, duel.seed, duel.round + 1, wns);
+  else showHub();
+}
+
 async function arcadeMenu(id) {
   const g = ARCADE_BY_ID[id];
   const st = arcadeStats(id);
@@ -2223,6 +2261,7 @@ async function arcadeMenu(id) {
       ...(id === 'ludo' ? [{ label: '👥 Pass & play · 2–4 players', value: 'party', cls: 'blue' }, { label: '🤖 Quick game vs computer', value: 'cpu', cls: 'blue' }] : []),
       ...(id === 'chess' ? [{ label: `🧩 Daily puzzle${load().chessPuzzles?.days?.[dayKey()] ? ' ✓' : ''}`, value: 'pz-daily', cls: 'green' }, { label: '🧩 Practice puzzles', value: 'pz-more', cls: 'blue' }, { label: '🤖 Play a sea-creature bot', value: 'cpu', cls: 'blue' }, { label: '👥 Pass & play · 2 players', value: 'party', cls: 'blue' }] : []),
       ...(id === 'bluff' ? [{ label: '🌐 Play online with friends', value: 'online', cls: 'blue' }, { label: '👥 Pass & play · 2–4 players', value: 'party', cls: 'blue' }] : []),
+      ...(DUEL_GAMES.includes(id) ? [{ label: '⚔️ 2-player duel · same run, pass the phone', value: 'duel', cls: 'blue' }] : []),
       ...(id === 'carrom' ? [{ label: '👥 Pass & play · 2 players', value: 'local-carrom', cls: 'blue' }] : []),
       ...(id === 'eels' ? [2, 3, 4].map((n) => ({ label: `👥 Pass & play · ${n} players`, value: `local-${n}`, cls: 'blue' })) : []),
       ...(id === 'tictac' ? [{ label: '👥 Pass & play · classic', value: 'local', cls: 'blue' }, { label: '👥 Pass & play · fading shells', value: 'local-fade', cls: 'blue' }] : []),
@@ -2235,6 +2274,7 @@ async function arcadeMenu(id) {
   if (r === 'play') playArcade(id, { daily: false });
   else if (r === 'daily') playArcade(id, { daily: true });
   else if (r === 'lb') showLeaderboard(id + 'Daily');
+  else if (r === 'duel') startDuel(id);
   else if (r === 'how') { await arcadeHow(id); arcadeMenu(id); }
   else if (r === 'friend') versusMenu(id);
   else if (r === 'online') bluffOnlineMenu();
@@ -3376,7 +3416,7 @@ async function endVersus(run) {
   else showHub();
 }
 
-async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
+async function playArcade(id, { daily, seed: forcedSeed, challenge, duel } = {}) {
   leaveGame();
   try { history.pushState({ g: 1 }, ''); } catch { /* sandboxed */ }
   const g = ARCADE_BY_ID[id];
@@ -3395,7 +3435,7 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
   const playSeed = forcedSeed !== undefined ? forcedSeed : arcadeSeed(id, daily, key, runSeed);
   const sim = g.create(playSeed);
   if (colour !== null && sim.setColour) sim.setColour(colour);
-  const run = { kind: 'arcade', id, daily, key, seed: runSeed, playSeed, sim, challenge };
+  const run = { kind: 'arcade', id, daily, key, seed: runSeed, playSeed, sim, challenge, duel };
   currentRun = run;
   setBackground(g.color);
   const s = load();
@@ -3406,7 +3446,7 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
     </div>
     <div class="board-wrap"><canvas id="ar-canvas" aria-label="${esc(g.title)} game area"></canvas></div>
     <div id="ar-controls" class="arcade-controls"></div>
-    <div class="mode-label" id="ar-label">${challenge ? `⚔️ Beat <b>${fmt(challenge.score)}</b> by ${esc(challenge.who)}` : daily ? `📅 Daily challenge · ends in ${hms(msToReset())}` : `${g.icon} ${esc(g.title)} · best ${fmt(arcadeStats(id).best)}`}</div>`);
+    <div class="mode-label" id="ar-label">${duel ? `⚔️ ${esc(duel.names[duel.idx])}'s turn${duel.idx ? ` · beat <b>${fmt(duel.scores[0])}</b>` : ''}` : challenge ? `⚔️ Beat <b>${fmt(challenge.score)}</b> by ${esc(challenge.who)}` : daily ? `📅 Daily challenge · ends in ${hms(msToReset())}` : `${g.icon} ${esc(g.title)} · best ${fmt(arcadeStats(id).best)}`}</div>`);
   applyTable(el, id);
   const refresh = () => {
     const box = $('#ar-hud', el);
@@ -3436,7 +3476,7 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
   $('#ar-pause', el).onclick = () => { sfx.tap(); pauseMenu(); };
   refresh();
   // first time: a short in-game tip instead of a wall of rules (How to play stays in the menu)
-  if (!arcadeStats(id).games) {
+  if (!arcadeStats(id).games && !duel) {
     const first = (mod.HOW || '').match(/<div class="tip">([\s\S]*?)<\/div>/);
     if (first) setTimeout(() => toast(first[1].replace(/<[^>]+>/g, '').trim()), 600);
   }
@@ -3445,6 +3485,7 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
 async function endArcade(run) {
   if (run.ended) return;
   run.ended = true;
+  if (run.duel) return endDuel(run);
   const g = ARCADE_BY_ID[run.id];
   const score = run.sim.score;
   const prev = arcadeStats(run.id);
@@ -3474,6 +3515,7 @@ async function endArcade(run) {
   const board = run.daily ? run.id + 'Daily' : run.id;
   const p = modal(`<h2>${g.icon} ${run.sim.overReason || 'Game over!'}</h2>
     <div class="big-score">${fmt(score)}</div>
+    ${(() => { const m = run.sim.missedWord?.(); return m ? `<p class="small muted">👀 Still hiding in the reef: <b>${m.word.toUpperCase()}</b> – could you have spotted it?</p>` : ''; })()}
     ${isBest ? '<p>🎉 New personal best!</p>' : `<p class="muted">Best: ${fmt(prev.best)}</p>`}
     ${run.daily ? `<p class="small muted">Daily challenge · ${score > prevBest && prevBest ? 'improved your best today!' : prevBest ? `today's best ${fmt(Math.max(prevBest, score))}` : 'first try today'}</p>` : ''}
     ${run.challenge && score === run.challenge.score ? `<div class="tip">⚔️ <b>It's a tie</b> with ${esc(run.challenge.who)} at ${fmt(score)}! Rematch to settle it.</div>` : ''}

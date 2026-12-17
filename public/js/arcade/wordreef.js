@@ -12,9 +12,15 @@ export const COLS = 6, ROWS = 6, TURNS = 20, SHUFFLES = 2;
 // (lazily, when you open Word Reef) and by the server for verification.
 let DICT = '';
 let WORDSET = null;
+// Kid-safe: slurs, profanity and sexual/violent words never count, even though they are in the raw list.
+const BLOCKED = new Set(('nigger niggers nigga niggas fag fags faggot faggots fagot dyke dykes cunt cunts shit shits shitty shite fuck fucks fucked fucker fucking whore whores slut sluts bitch bitches bastard bastards ' +
+  'rape rapes raped rapist rapists penis penises vagina vaginas anus anal porn porno sex sexy sexes tits tit titty boob boobs cock cocks dick dicks dildo piss pissed pisser pisses crap damn damned hell ' +
+  'jihad jihads kike kikes spic spics chink chinks gook gooks wop wops coon coons paki retard retards tard whack nazi nazis cum cums jizz twat twats wank wanker arse arses ass asses asshole butt butts turd turds ' +
+  'suicide molest molests semen').split(' '));
+const cleanWords = () => DICT.split(' ').filter((w) => !BLOCKED.has(w));
 export function useDict(str) { if (str !== DICT) { DICT = str; WORDSET = null; PREFIX = null; } }
 export function isWord(w) {
-  if (!WORDSET) WORDSET = new Set(DICT.split(' '));
+  if (!WORDSET) WORDSET = new Set(cleanWords());
   return WORDSET.has(w);
 }
 
@@ -65,6 +71,7 @@ class WordReef {
     const word = this.wordOf(path);
     if (word.length < 3) return { ok: false, word, reason: 'short' };
     if (!isWord(word)) return { ok: false, word, reason: 'unknown' };
+    if (this.found.some((f) => f.word === word)) return { ok: false, word, reason: 'repeat' };
     return { ok: true, word };
   }
   scoreOf(path, word) {
@@ -123,6 +130,9 @@ class WordReef {
   }
   resign() { this.quit(); }
 
+  /** The longest word still sitting on the board – shown after the run so you learn what you missed. */
+  missedWord() { return this.findWord(4, 8) || this.findWord(3, 3); }
+
   /** A playable word path (used for hints and the test bot). Depth-limited search. */
   findWord(minLen = 3, maxLen = 6) {
     let best = null;
@@ -145,7 +155,7 @@ let PREFIX = null;
 function prefixSet() {
   if (!PREFIX) {
     PREFIX = new Set();
-    for (const w of DICT.split(' ')) for (let k = 1; k < w.length; k++) PREFIX.add(w.slice(0, k));
+    for (const w of cleanWords()) for (let k = 1; k < w.length; k++) PREFIX.add(w.slice(0, k));
   }
   return PREFIX;
 }
