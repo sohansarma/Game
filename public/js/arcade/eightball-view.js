@@ -134,6 +134,7 @@ export default class EightballView {
     if (!res) { sfx.bad(); return; }
     haptic(15);
     this.pull = 1;
+    this.hooks.onChange?.(this.sim);
     this.pullEvents();
     this._ck = '';
     this.renderControls();

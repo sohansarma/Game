@@ -37,14 +37,14 @@ export const MOVES = {
 for (const m of Object.values(MOVES)) m.len = m.su + m.ac + m.rc;
 
 export const BOTS = [
-  { name: 'Pip the Pufferfish', icon: '🐡', color: '#ffb74d', react: 24, block: 0.12, aggr: 0.30, spec: 0.0,  jump: 0.04, think: 18, range: 150, hp: 90 },
-  { name: 'Clawdia Crab',       icon: '🦀', color: '#ef5350', react: 20, block: 0.25, aggr: 0.40, spec: 0.1,  jump: 0.05, think: 15, range: 160, hp: 100 },
-  { name: 'Sly Moray',          icon: '🐍', color: '#66bb6a', react: 17, block: 0.35, aggr: 0.46, spec: 0.2,  jump: 0.07, think: 13, range: 160, hp: 105 },
-  { name: 'Stingray Sue',       icon: '🪁', color: '#7e57c2', react: 14, block: 0.42, aggr: 0.52, spec: 0.3,  jump: 0.08, think: 11, range: 170, hp: 110 },
-  { name: 'Hammer Shark',       icon: '🦈', color: '#42a5f5', react: 12, block: 0.50, aggr: 0.58, spec: 0.35, jump: 0.08, think: 10, range: 170, hp: 115 },
-  { name: 'Octo-Sensei',        icon: '🐙', color: '#ec407a', react: 10, block: 0.56, aggr: 0.64, spec: 0.45, jump: 0.10, think: 8,  range: 175, hp: 120 },
-  { name: 'Orca Warlord',       icon: '🐋', color: '#26c6da', react: 9,  block: 0.62, aggr: 0.70, spec: 0.5,  jump: 0.10, think: 7,  range: 175, hp: 125 },
-  { name: 'The Kraken',         icon: '🦑', color: '#d500f9', react: 8,  block: 0.66, aggr: 0.78, spec: 0.6,  jump: 0.12, think: 6,  range: 180, hp: 135 },
+  { name: 'Pip the Pufferfish', icon: '🐡', color: '#ffb74d', react: 18, block: 0.25, aggr: 0.5, spec: 0.1,  jump: 0.04, think: 14, range: 150, hp: 100 },
+  { name: 'Clawdia Crab',       icon: '🦀', color: '#ef5350', react: 14, block: 0.34, aggr: 0.56, spec: 0.2,  jump: 0.05, think: 11, range: 160, hp: 105 },
+  { name: 'Sly Moray',          icon: '🐍', color: '#66bb6a', react: 14, block: 0.38, aggr: 0.58, spec: 0.25,  jump: 0.07, think: 10, range: 160, hp: 108 },
+  { name: 'Stingray Sue',       icon: '🪁', color: '#7e57c2', react: 13, block: 0.41, aggr: 0.6, spec: 0.3,  jump: 0.08, think: 10, range: 170, hp: 110 },
+  { name: 'Hammer Shark',       icon: '🦈', color: '#42a5f5', react: 13, block: 0.43, aggr: 0.62, spec: 0.35, jump: 0.08, think: 10, range: 170, hp: 113 },
+  { name: 'Octo-Sensei',        icon: '🐙', color: '#ec407a', react: 13, block: 0.45, aggr: 0.62, spec: 0.4, jump: 0.10, think: 10,  range: 175, hp: 116 },
+  { name: 'Orca Warlord',       icon: '🐋', color: '#26c6da', react: 12,  block: 0.48, aggr: 0.64, spec: 0.45,  jump: 0.10, think: 9,  range: 175, hp: 118 },
+  { name: 'The Kraken',         icon: '🦑', color: '#d500f9', react: 11,  block: 0.5, aggr: 0.66, spec: 0.5,  jump: 0.12, think: 9,  range: 180, hp: 122 },
 ];
 
 function mkFighter(x, face, hp) {
