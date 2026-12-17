@@ -18,8 +18,9 @@ import words from './wordwise.js';
 import solitaire from './solitaire.js';
 import wordreef from './wordreef.js';
 import carrom from './carrom.js';
+import teenpatti from './teenpatti.js';
 
-export const ARCADE = [chess, ludo, bluff, stack, tictac, eels, quiz, words, solitaire, wordreef, carrom];
+export const ARCADE = [chess, ludo, bluff, stack, tictac, eels, quiz, words, solitaire, wordreef, carrom, teenpatti];
 
 export const ARCADE_BY_ID = Object.fromEntries(ARCADE.map((g) => [g.id, g]));
 

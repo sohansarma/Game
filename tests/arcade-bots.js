@@ -5,6 +5,7 @@ import { name as chessSq } from '../public/js/arcade/chess.js';
 
 import { aiChoose as ludoAI } from '../public/js/arcade/ludo.js';
 import { autoStep as bluffStep } from '../public/js/arcade/bluff.js';
+import { strength } from '../public/js/arcade/teenpatti.js';
 import { useDict } from '../public/js/arcade/wordreef.js';
 import { botShot } from '../public/js/arcade/carrom.js';
 import WORDREEF_DICT from '../public/js/arcade/wordreef-dict.js';
@@ -22,6 +23,18 @@ function quizBot(sim, rng) {
 }
 
 export const BOTS = {
+  // Peeks, packs weak hands as the stake climbs, raises monsters, shows when two are left.
+  teenpatti(sim, rng) {
+    const h = sim.h;
+    if (h.phase === 'result') { sim.nextHand(); return; }
+    if (!h.seen[0] && rng.next() < 0.6) sim.see();
+    const s = h.seen[0] ? strength(h.cards[0]) : 0.5;
+    const ratio = h.stake / sim.boot;
+    if (h.seen[0] && s < 0.2 + 0.08 * Math.log2(ratio)) sim.pack();
+    else if (sim.canShow() && s > 0.5) sim.show();
+    else if (h.seen[0] && s > 0.85 && sim.canRaise(0)) sim.raise();
+    else if (!sim.chaal()) sim.pack();
+  },
   // Aims like a middling bot from the bottom line.
   carrom(sim, rng) {
     if (sim.log.length > 120) { sim.quit(); return; }

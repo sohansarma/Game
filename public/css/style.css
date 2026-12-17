@@ -1005,3 +1005,12 @@ body.cozy[data-vibe="lunar"] .logo::after { content: '🏮'; }
 
 .quiz-opts.halved { grid-template-columns: 1fr; }
 .quiz-opts.halved .quiz-opt.gone { display: none; }
+
+/* Teen Patti controls */
+.tp-controls { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.tp-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; width: 100%; }
+.tp-row .tp-b { flex: 1 1 0; min-width: 72px; max-width: 120px; padding: 10px 6px; display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
+.tp-row .tp-b small { font-size: .78rem; opacity: .85; font-weight: 800; }
+.tp-row .tp-main { min-width: 200px; }
+.tp-row .tp-s { padding: 6px 12px; font-size: .85rem; }
+.tp-note { font-size: .85rem; color: #ffe9a8; text-align: center; min-height: 1.2em; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
