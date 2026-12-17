@@ -2277,7 +2277,7 @@ function applyTable(el, id) {
   el.classList.toggle('bluff-clean', id === 'bluff');
   // the canvas games fill the whole screen: a slim floating HUD on top, buttons floating at the bottom
   el.classList.toggle('immersive', IMMERSIVE.has(id));
-  el.classList.toggle('hud-min', id === 'slicesplash');
+  el.classList.toggle('hud-min', id === 'slicesplash' || id === 'eightball');
   el.style.backgroundImage = on ? tableBackgroundCSS() : '';
   // Android tints its status and navigation bars with the theme colour: match the wooden table
   setThemeColor(on ? TABLE_THEME : undefined);
