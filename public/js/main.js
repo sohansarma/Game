@@ -3502,6 +3502,7 @@ async function endArcade(run) {
   const p = modal(`<h2>${g.icon} ${run.sim.overReason || 'Game over!'}</h2>
     <div class="big-score">${fmt(score)}</div>
     ${(() => { const m = run.sim.missedWord?.(); return m ? `<p class="small muted">👀 Still hiding in the reef: <b>${m.word.toUpperCase()}</b> – could you have spotted it?</p>` : ''; })()}
+    ${(() => { const t = run.sim.summary?.(); return t ? `<p class="small">${esc(t)}</p>` : ''; })()}
     ${isBest ? '<p>🎉 New personal best!</p>' : `<p class="muted">Best: ${fmt(prev.best)}</p>`}
     ${run.daily ? `<p class="small muted">Daily challenge · ${score > prevBest && prevBest ? 'improved your best today!' : prevBest ? `today's best ${fmt(Math.max(prevBest, score))}` : 'first try today'}</p>` : ''}
     ${run.challenge && score === run.challenge.score ? `<div class="tip">⚔️ <b>It's a tie</b> with ${esc(run.challenge.who)} at ${fmt(score)}! Rematch to settle it.</div>` : ''}

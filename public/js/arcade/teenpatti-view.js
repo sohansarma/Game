@@ -8,7 +8,8 @@ import { sfx, haptic } from '../audio.js';
 
 const FONT = "ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif";
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
-const DELAY = { deal: 1100, see: 520, chaal: 700, raise: 800, pack: 650, showask: 800, show: 2300, win: 2000 };
+const DELAY = { deal: 950, see: 320, chaal: 460, raise: 620, pack: 460, showask: 700, show: 2600, win: 2000, sideask: 900, side: 1500, sidenay: 600, limit: 1200 };
+const say = (i, k) => { const l = PLAYERS[i].talk?.[k]; return l ? l[Math.floor(Math.random() * l.length)] : null; };
 
 export default class TeenPattiView {
   constructor({ canvas, controls, sim, hooks, reducedMotion }) {
@@ -64,6 +65,9 @@ export default class TeenPattiView {
       hand: null,      // the hand being played
       stake: 0,
       showHands: null,
+      put: [0, 0, 0, 0],   // chips each seat has in this hand
+      last: ['', '', '', ''], // each seat's last move, sticky
+      peekAt: null,     // an opponent's hand you saw in a side show
     };
   }
 
@@ -79,7 +83,7 @@ export default class TeenPattiView {
     this.ar = clamp(Math.min(W * 0.07, H * 0.045), 22, 32);    // avatar radius
     this.pot = { x: W / 2, y: H * 0.47 };
     this.seats = [
-      { x: W / 2, y: H - this.ch * 0.78 - 30 }, // room under the cards for the hand name + meter
+      { x: W / 2, y: H - this.ch * 0.78 - 40 }, // room under the cards for the hand name + meter
       { x: W * 0.18, y: H * 0.33 },
       { x: W * 0.5, y: Math.max(this.ar + 14, H * 0.09) },
       { x: W * 0.82, y: H * 0.33 },
@@ -99,12 +103,15 @@ export default class TeenPattiView {
     const d = this.disp, s = this.sim;
     const seat = (i) => this.seats[i];
     d.pot = e.pot;
+    if (e.put) d.put = e.put.slice();
     if (e.t === 'deal') {
       this.resetDisp();
       this.disp.hand = s.handNo + (s.h.phase === 'result' ? 0 : 1);
       this.disp.pot = e.pot;
       this.disp.chips = e.chips.slice();
       sim_ref(this).dispChips = this.disp.chips;
+      this.disp.put = e.put ? e.put.slice() : this.disp.put;
+      this.fast = false;
       this.disp.dealt = this.reduced ? 1 : 0;
       this.dealStart = performance.now();
       this.disp.stake = e.boot;
@@ -115,6 +122,7 @@ export default class TeenPattiView {
       if (e.dealer !== undefined) this.bubble(e.dealer, 'Dealer 🎴', 1400);
     } else if (e.t === 'see') {
       d.seen[e.p] = true;
+      d.last[e.p] = 'Seen 👁';
       if (e.p === 0) { this.flipMine(); sfx.flip(); haptic(15); }
       else { this.bubble(e.p, '👀 peeks', 900); sfx.card(); }
     } else if (e.t === 'chaal' || e.t === 'raise') {
@@ -124,40 +132,85 @@ export default class TeenPattiView {
       d.turn = e.p;
       if (e.amt > 0) this.flyCoin(seat(e.p), this.pot, e.amt);
       const blind = !d.seen[e.p];
-      this.bubble(e.p, `${e.t === 'raise' ? 'RAISE' : e.amt ? 'Chaal' : 'All-in'} ${fmt(e.amt)}${blind ? ' 🙈' : ''}`, 1100, e.t === 'raise');
+      const word = e.t === 'raise' ? 'Raised' : e.amt ? 'Chaal' : 'All-in';
+      d.last[e.p] = `${word} ${fmt(e.amt)}`;
+      const line = e.t === 'raise' && e.p ? say(e.p, 'raise') : null;
+      this.bubble(e.p, line && Math.random() < 0.6 ? `${line} (+${fmt(e.amt)})` : `${e.t === 'raise' ? 'RAISE' : word} ${fmt(e.amt)}${blind ? ' 🙈' : ''}`, 1100, e.t === 'raise');
       if (e.t === 'raise') { sfx.special(); this.shake.kick(0.4); } else sfx.coin();
     } else if (e.t === 'pack') {
       d.folded[e.p] = true;
-      this.bubble(e.p, 'Pack 🏳️', 1000);
+      d.last[e.p] = 'Packed';
+      const line = e.p && Math.random() < 0.35 ? say(e.p, 'pack') : null;
+      this.bubble(e.p, line ? `🏳️ ${line}` : 'Pack 🏳️', 1000);
       sfx.swap();
       if (e.p === 0) haptic(10);
     } else if (e.t === 'showask') {
       d.chips = e.chips.slice();
       sim_ref(this).dispChips = d.chips;
-      this.bubble(e.p, `SHOW! ${fmt(e.amt)}`, 1200, true);
+      d.last[e.p] = 'Asked SHOW';
+      const line = e.p ? say(e.p, 'show') : null;
+      this.bubble(e.p, line ? `${line} 🎴` : `SHOW! ${fmt(e.amt)}`, 1200, true);
       if (e.amt > 0) this.flyCoin(seat(e.p), this.pot, e.amt);
       sfx.bluff();
       this.shake.kick(0.8);
     } else if (e.t === 'show') {
       d.showHands = e.hands;
+      this.why = e.why;
+      const gap = this.fast ? 120 : Math.min(800, 1900 / e.hands.length);
+      this.wait = this.reduced || this.fast ? 300 : 500 + gap * e.hands.length + 500;
+      this.banner = { text: '🎴 SHOW!', sub: e.asker >= 0 ? `${e.asker === 0 ? 'You' : PLAYERS[e.asker].name} asked to see` : 'Pot limit – every hand is shown', t0: performance.now(), dur: 900 };
       e.hands.forEach((h, k) => setTimeout(() => {
         if (this.destroyed) return;
         d.reveal[h.p] = true;
         if (h.p === 0) d.flip = [1, 1, 1];
         sfx.flip();
+        if (k === e.hands.length - 1) { sfx.card(); this.shake.kick(0.3); }
         const p = this.seats[h.p];
         this.fx.ring(p.x, p.y, '#ffd45e', 34);
-      }, this.reduced ? 0 : 450 + k * 650));
+      }, this.reduced ? 0 : 450 + k * gap));
+    } else if (e.t === 'limit') {
+      this.banner = { text: '💰 POT LIMIT', sub: 'Every hand still in is shown', t0: performance.now(), dur: 1200 };
+      sfx.special();
+    } else if (e.t === 'sideask') {
+      d.chips = e.chips.slice();
+      sim_ref(this).dispChips = d.chips;
+      d.last[e.p] = `Side show → ${e.to === 0 ? 'you' : PLAYERS[e.to].name}`;
+      if (e.amt > 0) this.flyCoin(seat(e.p), this.pot, e.amt);
+      this.bubble(e.p, e.to === 0 ? 'Side show with you?' : `Side show, ${PLAYERS[e.to].name}?`, 1400, true);
+      sfx.bluff();
+      if (e.to === 0) haptic([15, 30, 15]);
+    } else if (e.t === 'sidenay') {
+      this.bubble(e.p, 'No thanks ✋', 1000);
+      d.last[e.p] = 'Refused side show';
+    } else if (e.t === 'side') {
+      d.folded[e.loser] = true;
+      d.last[e.loser] = 'Lost side show';
+      const me = e.from === 0 || e.to === 0;
+      if (me) { // you see the other hand for a moment
+        const o = e.hands.find((h) => h.p !== 0);
+        d.peekAt = { p: o.p, cards: o.cards, name: o.name, t0: performance.now(), ms: this.fast ? 600 : 2000 };
+      }
+      const w = e.hands.find((h) => h.p !== e.loser), l = e.hands.find((h) => h.p === e.loser);
+      const who = (p) => (p === 0 ? 'You' : PLAYERS[p].name);
+      this.banner = {
+        text: e.loser === 0 ? '🏳️ You lose the side show' : me ? `✅ ${PLAYERS[e.loser].name} packs!` : `${who(e.loser)} packs`,
+        sub: me ? (w.type !== l.type ? `${w.name} beats ${l.name}` : `Higher ${w.name.toLowerCase()}`) : `Side show between ${who(e.from)} and ${who(e.to)}`,
+        t0: performance.now(), dur: 1400, good: me && e.loser !== 0,
+      };
+      me && e.loser !== 0 ? sfx.coin() : sfx.swap();
     } else if (e.t === 'win') {
       d.chips = e.chips.slice();
       sim_ref(this).dispChips = d.chips;
       d.winner = e.winner;
-      d.reveal[e.winner] = true;
+      d.last = ['', '', '', ''];
+      if (e.how === 'show') d.reveal[e.winner] = true;
       const w = seat(e.winner);
       for (let k = 0; k < 7; k++) this.flyCoin(this.pot, w, e.prize / 7, k * 70, true);
       const you = e.winner === 0;
       const who = you ? 'You' : PLAYERS[e.winner].name;
-      const how = e.how === 'pack' ? 'everyone else packed' : `${e.name}${e.type === TYPE.TRAIL ? '! 🔱' : ''}`;
+      const how = e.how === 'pack' ? 'everyone else packed – cards stay hidden' : this.why || `${e.name}${e.type === TYPE.TRAIL ? '! 🔱' : ''}`;
+      this.why = '';
+      if (!you && Math.random() < 0.7) { const l = say(e.winner, 'win'); if (l) this.bubble(e.winner, l, 1800); }
       this.banner = {
         text: you ? `🎉 You win ${fmt(e.prize)}!` : `${PLAYERS[e.winner].icon} ${who} wins ${fmt(e.prize)}`,
         sub: `${how}${e.bonus ? ` · 🙈 blind bonus +${fmt(e.bonus)}` : ''}`,
@@ -189,6 +242,10 @@ export default class TeenPattiView {
     const h = this.sim.h;
     return !this.queue.length && this.wait <= 0 && !this.sim.over && h.phase === 'bet' && h.turn === 0 && !h.folded[0];
   }
+  get mySide() {
+    const h = this.sim.h;
+    return !this.queue.length && this.wait <= 0 && !this.sim.over && h.phase === 'side' && h.side?.to === 0;
+  }
   get readyForNext() {
     return !this.queue.length && this.wait <= 0 && this.sim.h.phase === 'result' && !this.sim.over;
   }
@@ -211,8 +268,16 @@ export default class TeenPattiView {
 
   act(kind) {
     if (!this.myTurn) return;
-    const ok = kind === 'pack' ? this.sim.pack() : kind === 'chaal' ? this.sim.chaal() : kind === 'raise' ? this.sim.raise() : kind === 'show' ? this.sim.show() : false;
+    const ok = kind === 'pack' ? this.sim.pack() : kind === 'chaal' ? this.sim.chaal() : kind === 'raise' ? this.sim.raise() : kind === 'show' ? this.sim.show() : kind === 'side' ? this.sim.sideShow() : false;
     if (!ok) { sfx.bad(); return; }
+    this.advice = '';
+    sfx.tap();
+    this.pull();
+  }
+
+  answer(yes) {
+    if (!this.mySide) return;
+    if (!this.sim.answerSide(yes)) { sfx.bad(); return; }
     this.advice = '';
     sfx.tap();
     this.pull();
@@ -227,7 +292,7 @@ export default class TeenPattiView {
   renderControls() {
     if (this.destroyed) return;
     const s = this.sim, h = s.h;
-    const key = [this.myTurn, this.readyForNext, h.seen[0], s.chips[0], h.stake, this.queue.length ? 1 : 0, h.phase, this.advice].join('|');
+    const key = [this.myTurn, this.mySide, this.fast, this.readyForNext, h.seen[0], s.chips[0], h.stake, this.queue.length ? 1 : 0, h.phase, this.advice].join('|');
     if (key === this._ck) return;
     this._ck = key;
     const money = (n) => fmt(n);
@@ -235,11 +300,19 @@ export default class TeenPattiView {
     if (this.readyForNext) {
       const last = h.result;
       const net = last.net;
-      html = `<div class="tp-row"><button class="btn green tp-main" data-a="next">${s.handNo >= HANDS ? 'Finish' : 'Next hand ▶'}</button></div>
+      html = `<div class="tp-row"><button class="btn green tp-main" data-a="next">Next hand ▶</button></div>
         <div class="tp-note">${net >= 0 ? `📈 +${money(net)}` : `📉 ${money(net)}`} this hand · ${money(s.chips[0])} chips</div>`;
+    } else if (this.mySide) {
+      const from = PLAYERS[h.side.from];
+      html = `<div class="tp-row">
+        <button class="btn ghost tp-b" data-a="no">✋ Refuse</button>
+        <button class="btn green tp-b" data-a="yes">🤝 Accept</button>
+      </div>
+      <div class="tp-row small-row"><button class="btn ghost tp-s" data-a="hint">💡 Hint</button></div>
+      <div class="tp-note">${this.advice || `${from.icon} ${from.name} wants a side show: compare privately, the weaker hand packs.`}</div>`;
     } else if (this.myTurn) {
-      const act = s.active();
-      const heads = act.length === 2;
+      const heads = s.canShow(0);
+      const side = s.canSide(0);
       const costC = s.costOf(0), costR = s.costOf(0, true);
       const blind = !h.seen[0];
       html = `<div class="tp-row">
@@ -247,15 +320,16 @@ export default class TeenPattiView {
         <button class="btn green tp-b" data-a="chaal">Chaal <small>${money(Math.min(costC, s.chips[0]))}</small></button>
         <button class="btn blue tp-b" data-a="raise" ${s.canRaise(0) ? '' : 'disabled'}>Raise <small>${money(costR)}</small></button>
         ${heads ? `<button class="btn tp-b" data-a="show">🎴 Show <small>${money(Math.min(costC, s.chips[0]))}</small></button>` : ''}
+        ${side ? `<button class="btn tp-b" data-a="side">🤝 Side <small>${money(costC)}</small></button>` : ''}
       </div>
       <div class="tp-row small-row">
         ${blind ? '<button class="btn ghost tp-s" data-a="see">👀 See my cards</button>' : ''}
         <button class="btn ghost tp-s" data-a="hint">💡 Hint</button>
       </div>
-      <div class="tp-note">${this.advice || (blind ? '🙈 Playing blind: half the cost, and a win pays +25%' : `Seen players pay double · stake ${money(h.stake)}`)}</div>`;
+      <div class="tp-note">${this.advice || (blind ? '🙈 Playing blind: half the cost, and a blind win pays a bonus' : `Seen players pay double · stake ${money(h.stake)} · pot limit ${money(s.potLimit)}`)}</div>`;
     } else {
       html = `<div class="tp-note">${this.queue.length || this.wait > 0 ? '…' : h.phase === 'bet' && h.turn !== 0 ? `${PLAYERS[h.turn].icon} ${PLAYERS[h.turn].name} is thinking…` : ''}</div>
-      <div class="tp-row small-row">${!h.seen[0] && h.phase === 'bet' && !h.folded[0] ? '<button class="btn ghost tp-s" data-a="see">👀 See my cards</button>' : ''}</div>`;
+      <div class="tp-row small-row">${!h.seen[0] && h.phase === 'bet' && !h.folded[0] ? '<button class="btn ghost tp-s" data-a="see">👀 See my cards</button>' : ''}${h.folded[0] && !this.fast && h.phase !== 'result' ? '<button class="btn ghost tp-s" data-a="skip">⏩ Skip to result</button>' : ''}</div>`;
     }
     this.controls.innerHTML = `<div class="tp-controls">${html}</div>`;
     for (const b of this.controls.querySelectorAll('[data-a]')) {
@@ -264,6 +338,8 @@ export default class TeenPattiView {
         if (a === 'see') this.doSee();
         else if (a === 'hint') { const t = s.advice(); this.advice = t ? `💡 ${t.text}` : ''; this._ck = ''; this.renderControls(); }
         else if (a === 'next') this.nextHand();
+        else if (a === 'yes' || a === 'no') this.answer(a === 'yes');
+        else if (a === 'skip') { this.fast = true; this.wait = 0; this._ck = ''; this.renderControls(); }
         else this.act(a);
       };
     }
@@ -279,7 +355,8 @@ export default class TeenPattiView {
     if (this.wait <= 0 && this.queue.length) {
       const e = this.queue.shift();
       this.playEvent(e);
-      this.wait = this.reduced ? Math.min(250, DELAY[e.t] || 500) : DELAY[e.t] || 500;
+      const d0 = this.reduced ? Math.min(250, DELAY[e.t] || 500) : DELAY[e.t] || 500;
+      this.wait = Math.max(this.wait, this.fast && e.t !== 'win' ? 90 : d0);
       if (e.t === 'win' && this.sim.over && !this.overSent) {
         this.overSent = true;
         setTimeout(() => !this.destroyed && this.hooks.onOver?.(this.sim), this.reduced ? 600 : 2200);
@@ -427,7 +504,9 @@ export default class TeenPattiView {
     ctx.save();
     ctx.globalAlpha = folded ? 0.4 : 1;
     // cards
-    const mw = this.mw, show = d.reveal[i] && d.showHands?.find((h) => h.p === i);
+    const mw = this.mw;
+    const pk = d.peekAt && d.peekAt.p === i && now - d.peekAt.t0 < d.peekAt.ms ? d.peekAt : null;
+    const show = (d.reveal[i] && d.showHands?.find((h) => h.p === i)) || pk;
     const dealt = d.dealt;
     for (let k = 0; k < 3; k++) {
       const delay = (i * 3 + k) / 12;
@@ -435,7 +514,7 @@ export default class TeenPattiView {
       if (t <= 0) continue;
       const e = ease.outCubic(t);
       const cx = lerp(this.pot.x, p.x + (k - 1) * mw * 0.62, e), cy = lerp(this.pot.y, p.y + this.ar + mw * 0.45, e);
-      if (show && d.reveal[i]) this.cardFace(ctx, cx, cy, mw * 1.05, show.cards[k], (k - 1) * 0.12, d.winner === i);
+      if (show) this.cardFace(ctx, cx, cy, mw * 1.05, show.cards[k], (k - 1) * 0.12, d.winner === i);
       else this.cardBack(ctx, cx, cy, mw, (k - 1) * 0.12);
     }
     // avatar
@@ -456,7 +535,22 @@ export default class TeenPattiView {
     const tag = folded ? 'PACKED' : d.seen[i] ? '👁 seen' : '🙈 blind';
     ctx.strokeText(`${fmt(d.chips[i])} · ${tag}`, p.x, ty + 15); ctx.fillText(`${fmt(d.chips[i])} · ${tag}`, p.x, ty + 15);
     if (show) { ctx.fillStyle = d.winner === i ? '#7cff9b' : '#ffd1d1'; ctx.font = `900 ${clamp(this.W * 0.036, 12, 15)}px ${FONT}`; ctx.strokeText(show.name, p.x, ty + 31); ctx.fillText(show.name, p.x, ty + 31); }
+    else if (d.put[i] > 0 || d.last[i]) this.betTag(ctx, p.x, ty + 33, i);
     ctx.restore();
+  }
+
+  /** "in 120 · Raised 40": what a seat has put in this hand, and its last move. */
+  betTag(ctx, x, y, i) {
+    const d = this.disp;
+    const t = [d.put[i] ? `in ${fmt(d.put[i])}` : '', d.last[i]].filter(Boolean).join(' · ');
+    if (!t) return;
+    ctx.font = `800 ${clamp(this.W * 0.029, 10, 12)}px ${FONT}`;
+    const w = Math.min(ctx.measureText(t).width + 14, this.W * 0.42);
+    const bx = clamp(x, w / 2 + 4, this.W - w / 2 - 4);
+    ctx.fillStyle = 'rgba(20,0,8,0.6)'; roundRect(ctx, bx - w / 2, y - 9, w, 18, 9); ctx.fill();
+    ctx.fillStyle = /Raised|SHOW|Side/.test(d.last[i]) ? '#ffd45e' : '#f4e3ea';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    fitText(ctx, t, bx, y + 1, w - 10, clamp(this.W * 0.029, 10, 12), `800 {s}px ${FONT}`);
   }
 
   drawMine(ctx, now) {
@@ -498,8 +592,13 @@ export default class TeenPattiView {
       ctx.strokeText(t, p.x, by); ctx.fillText(t, p.x, by);
     }
     if (folded) { ctx.font = `900 ${clamp(this.W * 0.06, 20, 28)}px ${FONT}`; ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(30,0,10,0.8)'; ctx.lineWidth = 5; ctx.strokeText('PACKED', p.x, p.y); ctx.fillText('PACKED', p.x, p.y); }
-    // my chip count
+    // my chip count, what I've put in and my last move
     ctx.globalAlpha = 1;
+    {
+      const t = [`🧑 You · ${fmt(d.chips[0])} chips`, d.put[0] ? `in ${fmt(d.put[0])}` : ''].filter(Boolean).join(' · ');
+      ctx.font = `800 ${clamp(this.W * 0.032, 11, 13)}px ${FONT}`; ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(30,0,10,0.85)'; ctx.lineWidth = 3;
+      ctx.strokeText(t, p.x, this.H - 9); ctx.fillText(t, p.x, this.H - 9);
+    }
     if (d.turn === 0 && s.h.phase === 'bet' && !this.queue.length) {
       const pulse = 0.5 + 0.5 * Math.sin(now / 160);
       ctx.fillStyle = `rgba(255,214,94,${0.7 + pulse * 0.3})`; ctx.font = `900 ${clamp(this.W * 0.04, 13, 17)}px ${FONT}`;
@@ -538,7 +637,7 @@ export default class TeenPattiView {
     const s = t < 0.15 ? ease.outBack(t / 0.15) : 1;
     ctx.save();
     ctx.globalAlpha = a;
-    ctx.translate(this.W / 2, this.H * 0.57); ctx.scale(s, s);
+    ctx.translate(this.W / 2, this.pot.y + 20); ctx.scale(s, s);
     const w = Math.min(this.W - 20, 360), h = b.sub ? 74 : 54;
     ctx.fillStyle = b.good ? 'rgba(20,90,50,0.92)' : 'rgba(30,8,20,0.9)';
     roundRect(ctx, -w / 2, -h / 2, w, h, 18); ctx.fill();
@@ -564,7 +663,9 @@ export function hud(sim) {
 }
 
 export const HOW = `<div class="tip">🎴 Everyone gets <b>3 cards</b>. Bet each round to stay in – the best hand wins the pot. Fold with <b>Pack</b> when it gets too rich.</div>
-<div class="tip">🙈 <b>Blind or seen?</b> Play without looking and every bet costs half – and winning blind pays a <b>+25% bonus</b>. Tap your cards (or 👀) to peek; then you pay double.</div>
-<div class="tip">⬆️ <b>Raise</b> doubles the stake for everyone. <b>Show</b> (only when two are left) turns both hands over – tie goes against whoever asked.</div>
+<div class="tip">🙈 <b>Blind or seen?</b> Play without looking and every bet costs half – a blind win pays a <b>bonus</b>. Tap your cards (or 👀) to peek; then you pay double.</div>
+<div class="tip">⬆️ <b>Raise</b> doubles the stake. <b>Show</b> (two left) turns both hands over – a tie goes against whoever asked, and a seen player can't call a blind one.</div>
+<div class="tip">🤝 <b>Side show</b> (three or more left, both seen): ask the player before you to compare privately – the weaker hand packs. They can refuse.</div>
+<div class="tip">💰 When the pot reaches <b>32 boots</b> every hand still in is shown.</div>
 <div class="tip">🏅 Best to worst: <b>Trail</b> (three of a kind) · <b>Pure sequence</b> (run, same suit) · <b>Sequence</b> (run) · <b>Colour</b> (flush) · <b>Pair</b> · <b>High card</b>. A‑K‑Q is the top run, A‑2‑3 the second best.</div>
-<div class="tip">🏁 You get ${HANDS} hands from 2,000 chips while the boot climbs (10 → 20 → 40). Your final chips are your score.</div>`;
+<div class="tip">🏁 ${HANDS} hands from 2,000 chips while the boot climbs (10 → 20 → 40). Your final chips are your score. 💡 Hint shows your odds.</div>`;

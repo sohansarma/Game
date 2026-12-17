@@ -69,11 +69,13 @@ export const BOTS = {
   teenpatti(sim, rng) {
     const h = sim.h;
     if (h.phase === 'result') { sim.nextHand(); return; }
+    if (h.phase === 'side') { sim.answerSide(strength(h.cards[0]) > 0.6); return; }
     if (!h.seen[0] && rng.next() < 0.6) sim.see();
     const s = h.seen[0] ? strength(h.cards[0]) : 0.5;
     const ratio = h.stake / sim.boot;
     if (h.seen[0] && s < 0.2 + 0.08 * Math.log2(ratio)) sim.pack();
     else if (sim.canShow() && s > 0.5) sim.show();
+    else if (sim.canSide() && s < 0.5 && rng.next() < 0.5) sim.sideShow();
     else if (h.seen[0] && s > 0.85 && sim.canRaise(0)) sim.raise();
     else if (!sim.chaal()) sim.pack();
   },
