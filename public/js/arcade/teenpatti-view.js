@@ -3,7 +3,7 @@
 // hands turn over one by one. The engine (teenpatti.js) has already played the
 // bots; this file replays its events with timing so every move is readable.
 import { PLAYERS, SUITS, RANKS, TYPE, evalHand, strength, HANDS, rankOf, suitOf } from './teenpatti.js';
-import { Particles, Shake, ease, roundRect, fitCanvas, clamp, lerp, fitText } from './fx.js';
+import { Particles, Shake, ease, roundRect, fitCanvas, playInsets, clamp, lerp, fitText } from './fx.js';
 import { sfx, haptic } from '../audio.js';
 
 const FONT = "ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif";
@@ -68,9 +68,12 @@ export default class TeenPattiView {
   }
 
   resize() {
-    const { W, H, dpr } = fitCanvas(this.canvas);
-    this.W = W; this.H = H; this.dpr = dpr;
-    this.cw = clamp(W * 0.2, 56, 88);       // my card width
+    const { W, H: FH, dpr } = fitCanvas(this.canvas);
+    // full-screen: the table runs under the HUD and the betting buttons; seats stay between them
+    const ins = playInsets(this.canvas, 112);
+    const H = FH - ins.top - ins.bottom;
+    this.W = W; this.H = H; this.FH = FH; this.T = ins.top; this.dpr = dpr;
+    this.cw = clamp(Math.min(W * 0.2, H * 0.15), 56, 88);       // my card width
     this.ch = this.cw * 1.4;
     this.mw = clamp(W * 0.085, 26, 36);     // opponent mini card width
     this.pot = { x: W / 2, y: H * 0.43 };
@@ -191,7 +194,7 @@ export default class TeenPattiView {
 
   tap(e) {
     const r = this.canvas.getBoundingClientRect();
-    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const x = e.clientX - r.left, y = e.clientY - r.top - this.T;
     const p = this.seats[0];
     // tapping your cards peeks at them (same as the See button)
     if (y > p.y - this.ch * 0.8 && y < p.y + this.ch * 0.7 && Math.abs(x - p.x) < this.cw * 2) this.doSee();
@@ -306,8 +309,8 @@ export default class TeenPattiView {
   // ------------------------------------------------------------ drawing
   draw(now, dt) {
     const { ctx, W, H, dpr } = this;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, dpr * this.T);
+    ctx.clearRect(0, -this.T, W, this.FH);
     ctx.save();
     this.shake.apply(ctx, dt, 10);
     this.drawTable(ctx, now);
@@ -322,13 +325,13 @@ export default class TeenPattiView {
   }
 
   drawTable(ctx, now) {
-    const { W, H } = this;
-    const g = ctx.createRadialGradient(W / 2, H * 0.45, 20, W / 2, H * 0.45, Math.max(W, H) * 0.75);
+    const { W, H, T, FH } = this;
+    const g = ctx.createRadialGradient(W / 2, H * 0.45, 20, W / 2, H * 0.45, Math.max(W, FH) * 0.7);
     g.addColorStop(0, '#8e1d34'); g.addColorStop(0.6, '#5b0f20'); g.addColorStop(1, '#2a0710');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = g; ctx.fillRect(-20, -T - 20, W + 40, FH + 40);
     // felt weave
     ctx.globalAlpha = 0.05; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
-    for (let x = -H; x < W; x += 9) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + H, H); ctx.stroke(); }
+    for (let x = -FH; x < W; x += 9) { ctx.beginPath(); ctx.moveTo(x, -T); ctx.lineTo(x + FH, FH - T); ctx.stroke(); }
     ctx.globalAlpha = 1;
     // gold rail oval + inner line
     ctx.strokeStyle = 'rgba(255,214,94,0.55)'; ctx.lineWidth = 3;

@@ -1,8 +1,8 @@
 // Slice Splash renderer + input: a sunlit reef, fruit tossed out of the water,
 // a glowing blade that follows your finger, fruit that burst into juicy halves,
 // combo text, frenzy and freeze moods, and screen-shaking puffer-bombs.
-import { TPS, W, H, FRUIT, MAX_STEP, LIVES } from './slicesplash.js';
-import { Particles, Shake, ease, roundRect, fitCanvas, clamp, lerp } from './fx.js';
+import { TPS, W, H, FRUIT, MAX_STEP, LIVES, READY } from './slicesplash.js';
+import { Particles, Shake, ease, roundRect, fitCanvas, playInsets, clamp, lerp } from './fx.js';
 import { sfx, haptic } from '../audio.js';
 
 const FONT = "ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif";
@@ -45,7 +45,9 @@ export default class SliceSplashView {
     this.prev = performance.now();
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
-    this.banner = { text: 'Slice the fruit!', sub: 'Swipe fast · avoid 🐡', t0: performance.now(), dur: 1800 };
+    this.banner = { text: 'Ready…', sub: 'Swipe to slice · avoid 🐡', t0: performance.now(), dur: (READY / TPS) * 1000 };
+    this.go = false;
+    this.frenzyFlash = 0;
   }
 
   destroy() {
@@ -61,9 +63,16 @@ export default class SliceSplashView {
   resize() {
     const { W: cw, H: ch, dpr } = fitCanvas(this.canvas);
     this.cw = cw; this.ch = ch; this.dpr = dpr;
-    this.k = Math.min(cw / W, ch / H);
+    // fill the screen: fruit never fly into the top ~200 units of the world or past ~90 units from
+    // its sides, so frame the part they use – on a phone that is edge to edge, top to bottom
+    this.k = Math.min(cw / 820, ch / 1400);
     this.ox = (cw - W * this.k) / 2;
     this.oy = ch - H * this.k;
+    // the score and hearts line up with the floating pause button
+    const pb = this.canvas.closest('.screen')?.querySelector('#ar-pause')?.getBoundingClientRect();
+    const r = this.canvas.getBoundingClientRect();
+    this.hudY = pb && pb.height ? pb.top + pb.height / 2 - r.top : 24;
+    playInsets(this.canvas);
   }
 
   toWorld(e) {
@@ -98,6 +107,9 @@ export default class SliceSplashView {
     if (len < 4) return;
     // bring the sim up to "now", then slice; a segment can't be longer than a finger can move
     sim.advance(Math.floor(this.t));
+    // one stroke every 2 ticks at most (the loop flushes the latest point): keeps the run's log small
+    if (sim.lastStroke >= 0 && sim.tick - sim.lastStroke < 2) { this.target = p; return; }
+    this.target = null;
     const dt = Math.max(1, sim.tick - (sim.lastStroke < 0 ? sim.tick - 1 : sim.lastStroke));
     const cap = MAX_STEP * dt;
     if (len > cap) { dx *= cap / len; dy *= cap / len; }
@@ -126,7 +138,8 @@ export default class SliceSplashView {
         const pitch = Math.min(12, e.k - 1);
         sfx.match(1 + pitch);
         haptic(8);
-        this.texts.push({ x: p.x, y: p.y - 10, s: e.combo ? `×${e.k} COMBO +${e.gain}` : `+${e.gain}`, c: e.kind === 'gold' ? '#ffd23f' : e.combo ? '#7cffcf' : '#fff', t0: performance.now(), big: !!e.combo });
+        this.texts.push({ x: p.x, y: p.y - 10, s: e.crit ? `CRITICAL! +${e.gain}` : `+${e.gain}`, c: e.crit ? '#ff5ec4' : e.kind === 'gold' ? '#ffd23f' : e.combo ? '#7cffcf' : '#fff', t0: performance.now(), big: !!e.crit });
+        if (e.crit) { this.fx.ring(p.x, p.y, '#ff5ec4', 50); this.flash = 0.25; this.flashColour = '#ff5ec4'; }
         if (e.k >= 3) { this.shake.kick(0.2 + Math.min(0.4, e.k * 0.05)); if (e.k === 3 || e.k === 5) sfx.fanfare(Math.min(6, e.k)); }
       } else if (e.t === 'bomb') {
         this.flash = 1; this.flashColour = '#ff2d2d';
@@ -146,8 +159,29 @@ export default class SliceSplashView {
         sfx.special(); this.banner = { text: '❄️ FREEZE! Slow motion', t0: performance.now(), dur: 1300 };
         this.fx.burst(p.x, p.y, ['#aeeaff', '#fff'], 30, 260);
       } else if (e.t === 'frenzy') {
-        sfx.fanfare(5); this.banner = { text: '⚡ FRENZY! Double points', t0: performance.now(), dur: 1500 };
+        sfx.fanfare(5); this.banner = { text: '⚡ FRENZY! ×2', sub: 'Fruit from every side · none can hurt you', t0: performance.now(), dur: 1600 };
+        this.shake.kick(0.5);
         if (!this.reduced) this.fx.confetti(this.cw, this.ch, 80);
+      } else if (e.t === 'combo') {
+        // the big shout, Fruit Ninja style
+        this.shout = { n: e.n, x: p.x, y: p.y, t0: performance.now() };
+        if (e.n >= 5) sfx.fanfare(Math.min(6, e.n - 1));
+        haptic([10, 30, 10]);
+      } else if (e.t === 'hack') {
+        const colour = '#fff7e0';
+        this.fx.burst(p.x + (Math.random() - 0.5) * 40, p.y + (Math.random() - 0.5) * 40, [colour, '#8d5a2b', '#fff'], this.reduced ? 4 : 10, 200);
+        this.texts.push({ x: p.x + (Math.random() - 0.5) * 90, y: p.y - 30 - Math.random() * 40, s: `+${e.gain}`, c: '#fff1c4', t0: performance.now(), big: e.n % 5 === 0 });
+        this.shake.kick(0.12); sfx.match(Math.min(14, 2 + e.n)); haptic(6);
+        this.cocoN = e.n; this.cocoPop = 1;
+      } else if (e.t === 'crack') {
+        this.flash = 0.6; this.flashColour = '#fff';
+        this.fx.burst(p.x, p.y, ['#fff', '#8d5a2b', '#ffe9a8', '#7cffcf'], this.reduced ? 12 : 60, 480);
+        this.fx.ring(p.x, p.y, '#ffe9a8', 90);
+        if (!this.reduced) this.fx.confetti(this.cw, this.ch, 60);
+        sfx.fanfare(6); haptic([30, 40, 60]);
+        this.banner = { text: e.n ? `🥥 ${e.n} hits! +${e.gain}` : '🥥 Coconut got away', t0: performance.now(), dur: 1500 };
+        for (const side of [-1, 1]) this.halves.push({ x: e.x, y: e.y, vx: side * 5, vy: -8, rot: 0, spin: side * 0.08, side, ang: 0, variant: 0, kind: 'coco', r: 118, life: 0 });
+        this.cocoN = 0;
       } else if (e.t === 'life') {
         sfx.coin(); this.banner = { text: '❤️ Extra heart!', t0: performance.now(), dur: 1100 }; this.heartPop = 1;
       } else if (e.t === 'over') {
@@ -168,7 +202,11 @@ export default class SliceSplashView {
     if (!sim.over && !this.paused()) {
       this.t += dt * TPS;
       sim.advance(Math.floor(this.t));
+      // a held finger's latest point, waiting out the stroke throttle
+      if (this.down && this.target && sim.tick - sim.lastStroke >= 2) this.addPoint(this.target);
+      if (!this.go && sim.tick >= READY) { this.go = true; this.banner = { text: 'GO!', t0: now, dur: 700 }; sfx.special?.(); }
     }
+    if (sim.frenzy) this.frenzyFlash = Math.min(1, this.frenzyFlash + dt * 3); else this.frenzyFlash = Math.max(0, this.frenzyFlash - dt * 2);
     this.handleEvents();
     if (sim.over && !this.overSent) {
       this.overSent = true;
@@ -181,6 +219,7 @@ export default class SliceSplashView {
     this.splats = this.splats.filter((s) => s.a > 0);
     this.flash = Math.max(0, this.flash - dt * 2.2);
     this.heartPop = Math.max(0, this.heartPop - dt * 2.5);
+    this.cocoPop = Math.max(0, (this.cocoPop || 0) - dt * 6);
     this.fx.update(dt);
     this.draw(now, dt);
     this.raf = requestAnimationFrame(this.loop);
@@ -205,6 +244,11 @@ export default class SliceSplashView {
     for (const it of sim.items) {
       if (it.sliced) continue;
       this.drawItem(ctx, it, now);
+    }
+    // the first puffer of the run gets a warning
+    if (!this.bombWarned) {
+      const b = sim.items.find((it) => it.kind === 'bomb' && !it.sliced && it.y < H - 100);
+      if (b) { this.bombWarned = true; this.banner = { text: "🐡 Puffer = bomb!", sub: "Don't slice it – swipe around", t0: now, dur: 1800 }; }
     }
     // halves
     for (const h of this.halves) this.drawHalf(ctx, h);
@@ -243,9 +287,33 @@ export default class SliceSplashView {
     ctx.fillStyle = 'rgba(0,20,50,0.25)'; ctx.beginPath(); ctx.ellipse(r * 0.15, r * 0.25, r, r * 0.9, 0, 0, Math.PI * 2); ctx.fill();
     if (it.kind === 'gold') { ctx.shadowColor = '#ffd23f'; ctx.shadowBlur = 24 + 8 * Math.sin(now / 120); }
     if (it.kind === 'ice') { ctx.shadowColor = '#aeeaff'; ctx.shadowBlur = 20; }
-    if (it.kind === 'bomb') { ctx.shadowColor = '#ff2d2d'; ctx.shadowBlur = 14 + 8 * Math.sin(now / 90); }
+    if (it.kind === 'bomb') {
+      // a puffer must never read as "a fish to slice": a pulsing red danger ring around it
+      const p = 0.5 + 0.5 * Math.sin(now / 70);
+      ctx.save(); ctx.rotate(-it.rot);
+      ctx.strokeStyle = `rgba(255,40,40,${0.55 + p * 0.4})`; ctx.lineWidth = 3 + p * 2; ctx.setLineDash([8, 6]); ctx.lineDashOffset = -now / 30;
+      ctx.beginPath(); ctx.arc(0, 0, r * (1.18 + p * 0.06), 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+      ctx.font = `900 ${Math.max(13, r * 0.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#ff3b3b';
+      ctx.fillText('⚠', r * 0.95, -r * 0.95);
+      ctx.restore();
+      ctx.shadowColor = '#ff2d2d'; ctx.shadowBlur = 14 + 8 * p;
+    }
+    if (it.kind === 'coco') { ctx.shadowColor = '#ffe9a8'; ctx.shadowBlur = 20 + 14 * Math.sin(now / 80); if (it.until) { const w = Math.sin(now / 30) * 0.08; ctx.rotate(w); ctx.scale(1 + (this.cocoPop || 0) * 0.12, 1 + (this.cocoPop || 0) * 0.12); } }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `${r * 2}px ${FONT}`;
-    ctx.fillText(it.kind === 'bomb' ? '🐡' : it.kind === 'ice' ? '❄️' : FRUIT[it.variant], 0, r * 0.06);
+    ctx.fillStyle = '#fff'; // emoji draw in colour; a translucent fill turns monochrome ones into ghosts
+    ctx.fillText(it.kind === 'bomb' ? '🐡' : it.kind === 'ice' ? '❄️' : it.kind === 'coco' ? '🥥' : FRUIT[it.variant], 0, r * 0.06);
+    if (it.kind === 'coco') {
+      ctx.shadowBlur = 0;
+      if (it.until) {
+        // time left before it splits
+        const left = clamp((it.until - this.sim.tick) / 150, 0, 1);
+        ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+        ctx.beginPath(); ctx.arc(0, 0, r * 1.25, -Math.PI / 2, -Math.PI / 2 + left * Math.PI * 2); ctx.stroke();
+      } else {
+        ctx.font = `900 ${Math.max(14, r * 0.32)}px ${FONT}`; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,30,70,0.7)';
+        ctx.strokeText('HACK IT!', 0, -r * 1.3); ctx.fillText('HACK IT!', 0, -r * 1.3);
+      }
+    }
     if (it.kind === 'gold') { ctx.shadowBlur = 0; ctx.font = `${r * 0.9}px ${FONT}`; ctx.fillText('✨', r * 0.6, -r * 0.6); }
     ctx.restore();
   }
@@ -258,7 +326,8 @@ export default class SliceSplashView {
     ctx.rect(h.side < 0 ? -r * 1.2 : 0, -r * 1.2, r * 1.2, r * 2.4); ctx.clip();
     ctx.globalAlpha = Math.min(1, 1.4 - h.life * 0.4);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `${r * 2}px ${FONT}`;
-    ctx.fillText(FRUIT[h.variant], 0, r * 0.06);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(h.kind === 'coco' ? '🥥' : h.kind === 'gold' ? FRUIT[h.variant] : FRUIT[h.variant], 0, r * 0.06);
     ctx.restore();
   }
 
@@ -268,9 +337,12 @@ export default class SliceSplashView {
     if (pts.length < 2) return;
     const a = pts.map((p) => this.toScreen(p.x, p.y));
     ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // the blade heats up: gold in a frenzy, rainbow on a combo streak
+    const streak = this.sim.swipe.n >= 3, hot = this.sim.frenzy;
     for (let i = 1; i < a.length; i++) {
       const age = (now - pts[i].t) / 220, f = 1 - age;
-      ctx.strokeStyle = `rgba(160,235,255,${0.35 * f})`; ctx.lineWidth = 16 * f + 4;
+      ctx.strokeStyle = streak ? `hsla(${(now / 3 + i * 18) % 360},100%,65%,${0.55 * f})` : hot ? `rgba(255,200,40,${0.5 * f})` : `rgba(160,235,255,${0.35 * f})`;
+      ctx.lineWidth = (streak || hot ? 22 : 16) * f + 4;
       ctx.beginPath(); ctx.moveTo(a[i - 1].x, a[i - 1].y); ctx.lineTo(a[i].x, a[i].y); ctx.stroke();
       ctx.strokeStyle = `rgba(255,255,255,${0.95 * f})`; ctx.lineWidth = 6 * f + 1.2;
       ctx.beginPath(); ctx.moveTo(a[i - 1].x, a[i - 1].y); ctx.lineTo(a[i].x, a[i].y); ctx.stroke();
@@ -297,17 +369,52 @@ export default class SliceSplashView {
     // hearts, top-right (the pause button owns the top-left)
     const max = Math.max(LIVES, sim.lives);
     for (let i = 0; i < max; i++) {
-      const x = this.cw - 22 - (max - 1 - i) * 28, y = 24;
+      const x = this.cw - 22 - (max - 1 - i) * 28, y = this.hudY;
       ctx.save(); ctx.translate(x, y);
       const on = i < sim.lives;
       if (this.heartPop > 0 && i === sim.lives) ctx.scale(1 + this.heartPop * 0.5, 1 + this.heartPop * 0.5);
-      ctx.font = `22px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.globalAlpha = on ? 1 : 0.25;
+      ctx.font = `22px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.globalAlpha = on ? 1 : 0.6;
       ctx.fillText(on ? '❤️' : '🖤', 0, 0); ctx.restore();
     }
     // big score, top centre
     ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'top';
     ctx.font = `900 ${clamp(this.cw * 0.12, 34, 54)}px ${FONT}`; ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(0,30,70,0.6)'; ctx.fillStyle = '#fff';
-    ctx.strokeText(String(sim.points), this.cw / 2, 8); ctx.fillText(String(sim.points), this.cw / 2, 8);
+    const sy = this.hudY - 22;
+    ctx.strokeText(sim.points.toLocaleString(), this.cw / 2, sy); ctx.fillText(sim.points.toLocaleString(), this.cw / 2, sy);
+    // frenzy: a draining golden bar under the score
+    if (this.frenzyFlash > 0) {
+      const left = sim.frenzy ? clamp((sim.frenzyUntil - sim.tick) / (6 * TPS), 0, 1) : 0;
+      const bw = Math.min(220, this.cw * 0.55), by = sy + clamp(this.cw * 0.12, 34, 54) + 6;
+      ctx.globalAlpha = this.frenzyFlash;
+      ctx.fillStyle = 'rgba(0,20,50,0.5)'; roundRect(ctx, this.cw / 2 - bw / 2, by, bw, 10, 5); ctx.fill();
+      ctx.fillStyle = '#ffd23f'; roundRect(ctx, this.cw / 2 - bw / 2, by, Math.max(10, bw * left), 10, 5); ctx.fill();
+      ctx.font = `900 14px ${FONT}`; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(80,40,0,0.8)'; ctx.fillStyle = '#ffe14d';
+      ctx.strokeText('⚡ FRENZY ×2', this.cw / 2, by + 14); ctx.fillText('⚡ FRENZY ×2', this.cw / 2, by + 14);
+    }
+    ctx.restore();
+    this.drawShout(ctx, now);
+  }
+
+  /** "5 FRUIT COMBO!" – big, tilted, and gone in a second. */
+  drawShout(ctx, now) {
+    const sh = this.shout;
+    if (!sh) return;
+    const f = (now - sh.t0) / 1100;
+    if (f > 1) { this.shout = null; return; }
+    const s = f < 0.18 ? ease.outBack(f / 0.18) : 1;
+    ctx.save();
+    ctx.globalAlpha = f > 0.75 ? (1 - f) / 0.25 : 1;
+    ctx.translate(clamp(sh.x, 120, this.cw - 120), clamp(sh.y, this.ch * 0.25, this.ch * 0.7) - f * 30);
+    ctx.rotate(-0.12); ctx.scale(s, s);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const big = clamp(this.cw * 0.1, 30, 46);
+    ctx.font = `900 ${big}px ${FONT}`; ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(60,0,60,0.75)';
+    const g = ctx.createLinearGradient(0, -big / 2, 0, big / 2); g.addColorStop(0, '#fff36b'); g.addColorStop(1, '#ff7a1f');
+    ctx.fillStyle = g;
+    ctx.strokeText(`${sh.n} FRUIT`, 0, -big * 0.45); ctx.fillText(`${sh.n} FRUIT`, 0, -big * 0.45);
+    ctx.font = `900 ${big * 0.7}px ${FONT}`; ctx.fillStyle = '#7cffcf'; ctx.lineWidth = 6;
+    const t = sh.n >= 7 ? 'MEGA COMBO!' : sh.n >= 5 ? 'SUPER COMBO!' : 'COMBO!';
+    ctx.strokeText(t, 0, big * 0.45); ctx.fillText(t, 0, big * 0.45);
     ctx.restore();
   }
 
@@ -336,6 +443,8 @@ export function hud(sim) {
 }
 
 export const HOW = `<div class="tip">🍉 <b>Swipe</b> across the fruit to slice it. Slice several in one swipe for a <b>combo</b> – 3 or more pays extra!</div>
-<div class="tip">❤️ Let a fruit fall and you lose a heart. Slice a <b>🐡 puffer-bomb</b> and you lose one too. Run out and it's over. Every 1,500 points earns a heart back.</div>
-<div class="tip">❄️ <b>Ice</b> slows time for 4 seconds. ✨ A <b>golden fruit</b> starts a 6-second <b>FRENZY</b> – a flood of fruit worth double.</div>
+<div class="tip">❤️ Let a fruit fall and you lose a heart. Slice a <b>🐡 puffer-bomb</b> and you lose one too. Run out and it's over. Your first heart back comes at 750 points, then one every 1,500.</div>
+<div class="tip">❄️ <b>Ice</b> slows time for 4 seconds. ✨ A <b>golden fruit</b> starts a 6-second <b>FRENZY</b>: fruit fly in from the bottom <i>and</i> the sides, worth double, and none of them cost a heart.</div>
+<div class="tip">🥥 Every frenzy ends with a <b>coconut</b>. Hack at it – time stands still and every slash scores more until it splits!</div>
+<div class="tip">💥 Now and then a slice is a <b>CRITICAL</b> for +25. Big combos get a shout – go for 5, 7, 10 in one swipe!</div>
 <div class="tip">🔥 The waves get faster and trickier the longer you last. Keep your swipes fast and flowing!</div>`;

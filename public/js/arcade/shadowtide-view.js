@@ -3,7 +3,7 @@
 // text, big KO banners and touch / keyboard controls. The simulation is
 // already deterministic; this just feeds it your buttons in real time.
 import { TPS, ARENA, MOVES, ROUND_TICKS, L, R, U, B, P, K, S } from './shadowtide.js';
-import { Particles, Shake, ease, roundRect, fitCanvas, clamp, lerp } from './fx.js';
+import { Particles, Shake, ease, roundRect, fitCanvas, playInsets, clamp, lerp } from './fx.js';
 import { sfx, haptic } from '../audio.js';
 
 const FONT = "ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif";
@@ -83,6 +83,7 @@ export default class ShadowTideView {
   resize() {
     const { W, H, dpr } = fitCanvas(this.canvas);
     this.W = W; this.H = H; this.dpr = dpr;
+    this.T = playInsets(this.canvas).top; // the health bars sit just under the floating HUD
   }
 
   // ------------------------------------------------------------ controls
@@ -217,7 +218,7 @@ export default class ShadowTideView {
     ctx.clearRect(0, 0, W, H);
     const [a, b] = sim.f;
     // camera follows both fighters
-    const mid = (a.x + b.x) / 2, want = clamp(Math.abs(a.x - b.x) + 440, 560, 960);
+    const mid = (a.x + b.x) / 2, want = clamp(Math.abs(a.x - b.x) + 380, 480, 900); // portrait + full screen: get in close
     this.cam.w = lerp(this.cam.w, want, 0.08);
     this.cam.x = lerp(this.cam.x, clamp(mid, this.cam.w / 2 - 70, ARENA - this.cam.w / 2 + 70), 0.15);
     this.k = W / this.cam.w;
@@ -400,7 +401,7 @@ export default class ShadowTideView {
   drawHud(ctx, now, dt) {
     const { W, sim } = this;
     const [a, b] = sim.f;
-    const bw = (W - 30 - 64) / 2, y = 52, h = 15;
+    const bw = (W - 30 - 64) / 2, y = Math.max(52, (this.T || 0) + 22), h = 15;
     const bar = (x, dir, f, i, col, name, icon) => {
       this.hpShown[i] = this.hpShown[i] > f.hp ? Math.max(f.hp, this.hpShown[i] - dt * 40) : f.hp;
       ctx.save();

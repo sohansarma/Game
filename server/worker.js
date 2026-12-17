@@ -21,6 +21,7 @@ import { createApi, verifyScore, apiHeaders } from './api.js';
 import { trackChanges, fromRows } from './tracked.js';
 
 const MAX_BODY = 64 * 1024;
+const MAX_SCORE_BODY = 320 * 1024;
 const MAX_SAVE_BODY = 200 * 1024 + 8192;
 const STORE_NAME = 'tidepop-main';
 
@@ -72,7 +73,7 @@ async function api(request, env, url) {
   let body = null;
   if (request.method === 'POST') {
     try {
-      const raw = await readJson(request, url.pathname === '/api/account/save' ? MAX_SAVE_BODY : MAX_BODY);
+      const raw = await readJson(request, url.pathname === '/api/account/save' ? MAX_SAVE_BODY : url.pathname === '/api/scores' ? MAX_SCORE_BODY : MAX_BODY);
       if (url.pathname === '/api/scores') {
         // check the game here, before it reaches the database, so a slow
         // replay never holds up anyone else's request

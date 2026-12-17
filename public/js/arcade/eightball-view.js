@@ -3,7 +3,7 @@
 // shots. The engine has already computed every shot (frames + events); this
 // replays them with sound.
 import { TW, TH, R, POCKETS, HEAD_Y, FOOT, MAX_RACKS, groupOf, isStripe } from './eightball.js';
-import { Particles, Shake, ease, roundRect, fitCanvas, clamp, lerp, fitText } from './fx.js';
+import { Particles, Shake, ease, roundRect, fitCanvas, playInsets, clamp, lerp, fitText } from './fx.js';
 import { sfx, haptic } from '../audio.js';
 
 const FONT = "ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif";
@@ -68,7 +68,10 @@ export default class EightballView {
   resize() {
     const { W, H, dpr } = fitCanvas(this.canvas);
     this.W = W; this.H = H; this.dpr = dpr;
-    const top = 56, bottom = 8, side = 6;
+    // full-screen: the trackers sit under the floating HUD, the table between them and the buttons
+    const ins = playInsets(this.canvas, 46);
+    this.T = ins.top;
+    const top = 56 + ins.top, bottom = 8 + ins.bottom, side = 6;
     this.k = Math.min((W - side * 2) / (TW + 56), (H - top - bottom) / (TH + 56));
     this.ox = W / 2 - (TW * this.k) / 2;
     this.oy = top + (H - top - bottom - TH * this.k) / 2;
@@ -470,6 +473,7 @@ export default class EightballView {
   drawHudTop(ctx) {
     const s = this.sim, r = this.rack;
     ctx.save(); ctx.textBaseline = 'middle';
+    ctx.translate(0, this.T || 0);
     const fs = clamp(this.W * 0.034, 11, 14);
     const gname = (g) => (g === 'solid' ? 'Solids' : g === 'stripe' ? 'Stripes' : 'Table open');
     const side = (who, label, group, right) => {
@@ -496,7 +500,7 @@ export default class EightballView {
     side(1, `${s.bot.icon} ${s.bot.name.split(' ')[0]}`, r.groups[1], true);
     // hint
     if (this.hint && this.hintAt) {
-      const hx = clamp(this.tx(this.hintAt.x), 70, this.W - 70), hy = this.ty(this.hintAt.y) - R * this.k - 18;
+      const hx = clamp(this.tx(this.hintAt.x), 70, this.W - 70), hy = this.ty(this.hintAt.y) - R * this.k - 18 - (this.T || 0);
       ctx.font = `900 13px ${FONT}`; const w = ctx.measureText(this.hint).width + 18;
       ctx.fillStyle = 'rgba(160,20,30,0.92)'; roundRect(ctx, hx - w / 2, hy - 12, w, 24, 12); ctx.fill();
       ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.fillText(this.hint, hx, hy);

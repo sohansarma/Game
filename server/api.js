@@ -17,6 +17,7 @@ useDict(WORDREEF_DICT);
 import * as L from '../public/js/league.js';
 
 const MAX_BODY = 64 * 1024;
+const MAX_SCORE_BODY = 320 * 1024; // long real-time runs (Slice Splash, Shadow Tide) carry big input logs
 // a vote needs a real play: 10+ seconds, some input and a score (an empty throwaway run doesn't earn one)
 const LIMITS = { daily: 60, deep: 600, stars: 400 };
 const TOP_N = 50;
@@ -50,11 +51,12 @@ function readNodeBody(req, max = MAX_BODY) {
     req.on('data', (c) => {
       size += c.length;
       if (size > max) {
-        reject(Object.assign(new Error('body too large'), { status: 413 }));
-        req.destroy();
-      } else chunks.push(c);
+        // keep draining (and dropping) the upload so the client gets a clear 413, not a reset connection
+        if (!chunks.tooBig) { chunks.tooBig = true; chunks.length = 0; reject(Object.assign(new Error('That run is too long to submit'), { status: 413 })); }
+      } else if (!chunks.tooBig) chunks.push(c);
     });
     req.on('end', () => {
+      if (chunks.tooBig) return;
       try {
         resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
       } catch {
@@ -532,7 +534,7 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
         store.dirty();
         return send(res, 200, { ok: true }, origin);
       }
-      const body = await readBody(req, url.pathname === '/api/account/save' ? MAX_SAVE_BYTES + 8192 : MAX_BODY);
+      const body = await readBody(req, url.pathname === '/api/account/save' ? MAX_SAVE_BYTES + 8192 : url.pathname === '/api/scores' ? MAX_SCORE_BODY : MAX_BODY);
       if (url.pathname.startsWith('/api/account/')) return send(res, 200, await accounts.handle(url.pathname.slice(13), body), origin);
 
       switch (url.pathname) {

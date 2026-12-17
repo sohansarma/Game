@@ -2269,11 +2269,15 @@ async function arcadeMenu(id) {
 
 /** Chess, Ludo & Bluff are played on a real-looking wooden table instead of the arcade frame. */
 const TABLE_THEME = '#24170f';
+const IMMERSIVE = new Set(['teenpatti', 'reefrush', 'slicesplash', 'eightball', 'shadowtide']);
 function applyTable(el, id) {
   const on = id === 'chess' || id === 'ludo' || id === 'bluff' || id === 'carrom';
   el.classList.toggle('table-mode', on);
   el.classList.toggle('ludo-clean', id === 'ludo');
   el.classList.toggle('bluff-clean', id === 'bluff');
+  // the canvas games fill the whole screen: a slim floating HUD on top, buttons floating at the bottom
+  el.classList.toggle('immersive', IMMERSIVE.has(id));
+  el.classList.toggle('hud-min', id === 'slicesplash');
   el.style.backgroundImage = on ? tableBackgroundCSS() : '';
   // Android tints its status and navigation bars with the theme colour: match the wooden table
   setThemeColor(on ? TABLE_THEME : undefined);

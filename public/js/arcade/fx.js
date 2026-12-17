@@ -140,6 +140,21 @@ export function fitCanvas(canvas, maxDpr = 3) {
 }
 
 /**
+ * Full-screen ("immersive") games draw under a floating HUD and floating buttons.
+ * Returns how much of the canvas they cover: lay the game out between `top` and
+ * `H - bottom`. `reserve` is the height the game keeps for its own buttons.
+ */
+export function playInsets(canvas, reserve = 0) {
+  const scr = canvas.closest('.screen');
+  if (!scr || !scr.classList.contains('immersive')) return { top: 0, bottom: 0 };
+  const c = canvas.getBoundingClientRect();
+  const hud = scr.querySelector('.hud');
+  const top = hud ? Math.max(0, Math.round(hud.getBoundingClientRect().bottom - c.top + 4)) : 0;
+  const pad = parseFloat(getComputedStyle(scr).paddingBottom) || 0;
+  return { top, bottom: Math.round(reserve + pad) };
+}
+
+/**
  * Draws text that never spills out of its box: shrinks the font (down to
  * `min` px) to fit `maxW`, then ends it with "…" if it still doesn't fit.
  * `font` is a template with {s} for the size, e.g. '800 {s}px ui-rounded'.

@@ -3,7 +3,7 @@
 // colour ring and a spinning direction arrow. The engine has already played
 // the bots; this replays its events with timing, flying cards and bubbles.
 import { PLAYERS, CARDS, COLOUR_HEX, COLOURS, VALUES, ROUNDS, label, isWild } from './reefrush.js';
-import { Particles, Shake, ease, roundRect, fitCanvas, clamp, lerp, fitText } from './fx.js';
+import { Particles, Shake, ease, roundRect, fitCanvas, playInsets, clamp, lerp, fitText } from './fx.js';
 import { sfx, haptic } from '../audio.js';
 
 const FONT = "ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif";
@@ -51,9 +51,12 @@ export default class ReefRushView {
   }
 
   resize() {
-    const { W, H, dpr } = fitCanvas(this.canvas);
-    this.W = W; this.H = H; this.dpr = dpr;
-    this.cw = clamp(W * 0.17, 50, 70);
+    const { W, H: FH, dpr } = fitCanvas(this.canvas);
+    // full-screen: the sea table runs under the HUD and the buttons; seats stay between them
+    const ins = playInsets(this.canvas, 104);
+    const H = FH - ins.top - ins.bottom;
+    this.W = W; this.H = H; this.FH = FH; this.T = ins.top; this.dpr = dpr;
+    this.cw = clamp(Math.min(W * 0.17, H * 0.11), 50, 70);
     this.ch = this.cw * 1.45;
     this.centre = { x: W / 2, y: H * 0.42 };
     this.drawPile = { x: W / 2 - this.cw * 0.95, y: H * 0.42 };
@@ -158,7 +161,7 @@ export default class ReefRushView {
 
   tap(e) {
     const r = this.canvas.getBoundingClientRect();
-    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const x = e.clientX - r.left, y = e.clientY - r.top - this.T;
     if (!this.myTurn) return;
     const s = this.sim;
     // draw pile
@@ -300,16 +303,17 @@ export default class ReefRushView {
 
   draw(now, dt) {
     const { ctx, W, H, dpr } = this, d = this.disp, s = this.sim;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
+    const { T, FH } = this;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, dpr * T);
+    ctx.clearRect(0, -T, W, FH);
     ctx.save();
     this.shake.apply(ctx, dt, 9);
     // table
-    const g = ctx.createRadialGradient(W / 2, H * 0.42, 10, W / 2, H * 0.42, Math.max(W, H) * 0.8);
+    const g = ctx.createRadialGradient(W / 2, H * 0.42, 10, W / 2, H * 0.42, Math.max(W, FH) * 0.75);
     g.addColorStop(0, '#1f5fa8'); g.addColorStop(0.55, '#14407c'); g.addColorStop(1, '#0a1f42');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = g; ctx.fillRect(-20, -T - 20, W + 40, FH + 40);
     ctx.globalAlpha = 0.07; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2;
-    for (let y = 14; y < H; y += 26) { ctx.beginPath(); for (let x = 0; x <= W; x += 10) ctx.lineTo(x, y + Math.sin(x / 22 + now / 900 + y) * 3); ctx.stroke(); }
+    for (let y = 14 - T; y < FH - T; y += 26) { ctx.beginPath(); for (let x = 0; x <= W; x += 10) ctx.lineTo(x, y + Math.sin(x / 22 + now / 900 + y) * 3); ctx.stroke(); }
     ctx.globalAlpha = 1;
     // colour ring around the discard pile + spinning direction arrows
     const col = COLOUR_HEX[d.colour] || '#fff';

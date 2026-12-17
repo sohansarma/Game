@@ -164,8 +164,10 @@ test('bad input handling', async () => {
   assert.equal((await get('/api/leaderboard?board=daily&key=../../x')).status, 400);
   const r = await fetch(base + '/api/scores', { method: 'POST', body: '{not json', headers: { 'content-type': 'application/json' } });
   assert.equal(r.status, 400);
-  const big = await fetch(base + '/api/scores', { method: 'POST', body: 'x'.repeat(70000) }).catch(() => ({ status: 413 }));
+  const big = await fetch(base + '/api/scores', { method: 'POST', body: 'x'.repeat(340000) }).catch(() => ({ status: 413 }));
   assert.equal(big.status, 413);
+  const bigOther = await fetch(base + '/api/event', { method: 'POST', body: 'x'.repeat(70000) }).catch(() => ({ status: 413 }));
+  assert.equal(bigOther.status, 413);
   assert.equal((await post('/api/unknown', {})).status, 404);
 });
 
