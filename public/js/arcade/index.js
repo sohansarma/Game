@@ -43,7 +43,7 @@ export function arcadeSeed(gameId, daily, key, runSeed) {
 }
 
 /** Re-run a submission. Returns { ok, score, reason }. */
-export function verifyArcade(board, key, seed, log) {
+export function verifyArcade(board, key, seed, log, ts) {
   const game = gameForBoard(board);
   if (!game) return { ok: false, reason: 'unknown game' };
   if (!Array.isArray(log) || log.length > game.maxLog) return { ok: false, reason: 'bad log' };
@@ -57,6 +57,10 @@ export function verifyArcade(board, key, seed, log) {
   }
   if (!r.ok) return { ok: false, reason: r.reason || 'invalid run' };
   if (!r.sim.over) return { ok: false, reason: 'game not finished' };
+  if (game.checkTiming) {
+    const bad = game.checkTiming(log, ts);
+    if (bad) return { ok: false, reason: bad };
+  }
   return { ok: true, score: r.sim.score };
 }
 

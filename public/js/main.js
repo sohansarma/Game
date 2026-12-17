@@ -3435,7 +3435,9 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge, duel } = {})
   const playSeed = forcedSeed !== undefined ? forcedSeed : arcadeSeed(id, daily, key, runSeed);
   const sim = g.create(playSeed);
   if (colour !== null && sim.setColour) sim.setColour(colour);
-  const run = { kind: 'arcade', id, daily, key, seed: runSeed, playSeed, sim, challenge, duel };
+  const t0 = performance.now();
+  const run = { kind: 'arcade', id, daily, key, seed: runSeed, playSeed, sim, challenge, duel, ts: [0] };
+  const stamp = run.stamp = () => { while (run.ts.length < sim.log.length) run.ts.push(Math.round(performance.now() - t0)); };
   currentRun = run;
   setBackground(g.color);
   const s = load();
@@ -3449,6 +3451,7 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge, duel } = {})
     <div class="mode-label" id="ar-label">${duel ? `⚔️ ${esc(duel.names[duel.idx])}'s turn${duel.idx ? ` · beat <b>${fmt(duel.scores[0])}</b>` : ''}` : challenge ? `⚔️ Beat <b>${fmt(challenge.score)}</b> by ${esc(challenge.who)}` : daily ? `📅 Daily challenge · ends in ${hms(msToReset())}` : `${g.icon} ${esc(g.title)} · best ${fmt(arcadeStats(id).best)}`}</div>`);
   applyTable(el, id);
   const refresh = () => {
+    stamp();
     const box = $('#ar-hud', el);
     if (box) box.innerHTML = mod.hud(sim).map((h) => `<div class="hstat ${h.warn ? 'warn' : ''} ${h.big ? 'big' : ''}"><span class="lbl">${esc(h.label)}</span><b>${h.value}</b></div>`).join('');
   };
@@ -3485,6 +3488,7 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge, duel } = {})
 async function endArcade(run) {
   if (run.ended) return;
   run.ended = true;
+  run.stamp?.();
   if (run.duel) return endDuel(run);
   const g = ARCADE_BY_ID[run.id];
   const score = run.sim.score;
@@ -3534,7 +3538,7 @@ async function endArcade(run) {
     ],
   });
   let rank = null;
-  (score > 0 ? submitRun({ board, key: run.daily ? run.key : 'all', seed: run.seed, log: run.sim.log, score }) : Promise.resolve({ error: 'Score some points to get on the leaderboard.' })).then((res) => {
+  (score > 0 ? submitRun({ board, key: run.daily ? run.key : 'all', seed: run.seed, log: run.sim.log, ts: run.ts, score }) : Promise.resolve({ error: 'Score some points to get on the leaderboard.' })).then((res) => {
     rank = res?.rank;
     if (res?.rank && run.daily) update((d) => { d.lastRanks = { ...(d.lastRanks || {}), [`${board}:${run.key}`]: res.rank }; });
     const el = $('#r-rank');

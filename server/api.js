@@ -95,7 +95,7 @@ export function verifyScore(body, now = new Date()) {
 
   let score;
   if (BOARDS[board].arcade) {
-    const v = verifyArcade(board, key, Number(body.seed), log);
+    const v = verifyArcade(board, key, Number(body.seed), log, body.ts);
     if (!v.ok) throw failS(422, 'replay failed: ' + v.reason);
     score = v.score;
   } else if (board === 'daily' || board === 'deep') {

@@ -173,8 +173,35 @@ function replay(seed, log) {
   return { ok: true, sim };
 }
 
+/**
+ * Anti-bot: the client sends the time (ms since the run began) of every logged action.
+ * A solver can still fake delays, but it has to spend a human amount of real time per
+ * word and look human doing it. Returns an error string, or null if the run looks human.
+ */
+function checkTiming(log, ts) {
+  if (!Array.isArray(ts) || ts.length !== log.length) return 'missing timing – please update the game';
+  let prev = 0;
+  const gaps = [];
+  for (let i = 0; i < ts.length; i++) {
+    if (!Number.isInteger(ts[i]) || ts[i] < prev || ts[i] > 6 * 3600e3) return 'bad timing';
+    if (i > 1 && log[i][0] === 'w') gaps.push(ts[i] - prev);
+    if (i > 1 && ts[i] - prev < 700) return 'too fast';
+    prev = ts[i];
+  }
+  const words = log.filter((a) => a[0] === 'w').length;
+  if (words >= 5) {
+    const total = ts[ts.length - 1] - ts[0];
+    if (total < words * 2000) return 'too fast';
+    const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+    const sd = Math.sqrt(gaps.reduce((a, b) => a + (b - mean) ** 2, 0) / gaps.length);
+    if (gaps.length >= 8 && sd < 0.12 * mean) return 'too regular';
+  }
+  return null;
+}
+
 export default {
   id: 'wordreef',
+  checkTiming,
   title: 'Word Reef',
   icon: '🔤',
   tagline: 'Swipe letter bubbles into words – no timer, just flow',

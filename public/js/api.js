@@ -53,7 +53,7 @@ function verifyLocally(entry) {
   }
   if (!acceptableKeys(board).includes(entry.key)) throw Object.assign(new Error('this board is closed'), { status: 422 });
   if (BOARDS[board].arcade) {
-    const v = verifyArcade(board, entry.key, Number(entry.seed), entry.log);
+    const v = verifyArcade(board, entry.key, Number(entry.seed), entry.log, entry.ts);
     if (!v.ok) throw Object.assign(new Error('replay failed: ' + v.reason), { status: 422 });
     if (typeof entry.score === 'number' && entry.score !== v.score) throw Object.assign(new Error('score mismatch'), { status: 422 });
     return { score: v.score };
