@@ -86,6 +86,9 @@ async function boot() {
   const tryUnlock = () => { if (unlockAudio()) for (const ev of AUDIO_EVENTS) window.removeEventListener(ev, tryUnlock, true); };
   const AUDIO_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
   for (const ev of AUDIO_EVENTS) window.addEventListener(ev, tryUnlock, { capture: true, passive: true });
+  // Try right away: allowed where the browser permits autoplay (installed app, returning visitor);
+  // otherwise the context waits and the very first tap/key starts the music.
+  tryUnlock();
   for (const ev of ['click', 'touchend']) window.addEventListener(ev, unlockVoice, { once: true, passive: true });
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
