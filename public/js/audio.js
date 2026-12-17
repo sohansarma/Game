@@ -19,11 +19,11 @@ export function configureAudio(s) {
 
 export function unlockAudio() {
   if (ctx) {
-    if (ctx.state === 'suspended') ctx.resume();
-    return;
+    if (ctx.state !== 'running') ctx.resume().catch(() => {});
+    return ctx.state === 'running';
   }
   const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC) return;
+  if (!AC) return true;
   // Play alongside the player's own music/podcast instead of pausing it
   try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch { /* unsupported */ }
   ctx = new AC();
@@ -58,6 +58,8 @@ export function unlockAudio() {
   if (settings.music) startMusic();
   applyNight();
   for (const fn of readyFns.splice(0)) { try { fn(ctx, out); } catch { /* ignore */ } }
+  if (ctx.state !== 'running') ctx.resume().catch(() => {});
+  return ctx.state === 'running';
 }
 
 // ---- shared with the cozy rain ambience (cozy.js)

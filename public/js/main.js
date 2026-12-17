@@ -81,9 +81,12 @@ async function boot() {
   initSunny(load().settings);
   const s = load();
   applySettings();
-  window.addEventListener('pointerdown', unlockAudio, { once: false, passive: true });
+  // Touch taps only count as a "user gesture" on pointerup/touchend/click, so listen to all of them
+  // and keep trying until the AudioContext is really running.
+  const tryUnlock = () => { if (unlockAudio()) for (const ev of AUDIO_EVENTS) window.removeEventListener(ev, tryUnlock, true); };
+  const AUDIO_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
+  for (const ev of AUDIO_EVENTS) window.addEventListener(ev, tryUnlock, { capture: true, passive: true });
   for (const ev of ['click', 'touchend']) window.addEventListener(ev, unlockVoice, { once: true, passive: true });
-  window.addEventListener('keydown', unlockAudio, { once: true });
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // only reload when an UPDATE takes over – not when the very first install claims the page
