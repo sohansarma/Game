@@ -1097,3 +1097,4 @@ body[data-screen="arcade"] #cozy-glass { display: none; }
 .immersive .rr-note { font-size: .78rem; line-height: 1.25; max-height: 2.5em; overflow: hidden; }
 /* full-screen games: tips pop up mid-table, never over the bars or opponents */
 body:has(.screen.immersive.active) #toasts { top: 40%; }
+.immersive .pl-note:not(:empty) { background: rgba(6, 14, 30, .78); border-radius: 999px; padding: 4px 12px; font-size: .78rem; }

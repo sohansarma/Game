@@ -105,9 +105,10 @@ export default class EightballView {
     this.oy = top + this.rail + (availH - TH * this.k) / 2;
     const th = TH * this.k;
     // side controls overlay the table's edges
-    this.powerBox = { x: 4, y: this.oy + th * 0.32, w: 34, h: th * 0.6 };
-    this.spinBtn = { x: W - 22, y: this.oy + th * 0.4 + 120, r: 18 };
-    this.wheelBox = { x: W - 38, y: this.oy + 64, w: 34, h: th * 0.4 };
+    // kept clear of the middle pockets (at half height) and the corners
+    this.powerBox = { x: 4, y: this.oy + th * 0.57, w: 34, h: th * 0.36 };
+    this.wheelBox = { x: W - 38, y: this.oy + th * 0.08, w: 34, h: th * 0.34 };
+    this.spinBtn = { x: W - 22, y: this.oy + th * 0.62, r: 18 };
     this.prerender();
   }
   tx(x) { return this.ox + x * this.k; }
