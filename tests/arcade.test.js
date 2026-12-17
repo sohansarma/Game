@@ -126,3 +126,13 @@ test('Quiz rejects impossible claimed times and instant answers', () => {
   const r = verifyArcade('quiz', 'all', 7, cheat, sim.log.map((_, i) => i * 2000));
   assert.equal(r.ok, false);
 });
+
+test('shadowtide: a run replayed faster than real time is rejected', () => {
+  const g = ARCADE.find((x) => x.id === 'shadowtide');
+  const sim = play(g, 777, 2);
+  const fast = sim.log.map(() => 0);
+  const bad = verifyArcade('shadowtide', 'all', 777, sim.log, fast);
+  assert.equal(bad.ok, false);
+  const real = sim.log.map((a, i) => (i ? Math.round(((a[0] === 'q' ? a[1] : a[0]) * 1000) / 60) + 50 : 0));
+  assert.equal(verifyArcade('shadowtide', 'all', 777, sim.log, real).ok, true);
+});

@@ -44,6 +44,17 @@ export const BOTS = {
     if (!it || rng.next() < 0.3) return;
     sim.swipeSeg(sim.tick, it.x - 70, it.y, it.x + 70, it.y, 1);
   },
+  // Walks in, throws jabs and kicks, blocks now and then; gives up after two minutes of fighting.
+  shadowtide(sim, rng) {
+    sim.advance(sim.tick + 6);
+    if (sim.over) return;
+    if (sim.tick > 60 * 120) { sim.quit(); return; }
+    if (sim.phase !== 'fight') return;
+    const p = sim.f[0], e = sim.f[1], d = Math.abs(e.x - p.x);
+    const r = rng.next();
+    const m = d > 160 ? (e.x > p.x ? 2 : 1) : r < 0.3 ? 32 : r < 0.55 ? 16 : r < 0.65 ? 8 : r < 0.7 ? 4 : r < 0.75 ? 80 : 0;
+    sim.input(sim.tick, m);
+  },
   // Plays the first legal card (colour of its biggest suit for wilds), shouts RUSH most of the time, catches when it can.
   reefrush(sim, rng) {
     if (sim.phase === 'result') { sim.nextRound(); return; }
