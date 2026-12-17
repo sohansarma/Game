@@ -372,7 +372,7 @@ export default {
   id: 'ludo',
   title: 'Ludo',
   icon: '🎲',
-  tagline: 'Roll, race & capture – vs bots or friends',
+  tagline: 'Roll, race & capture · 2–4 players',
   color: ['#ef5350', '#1a237e'],
   maxLog: 6000,
   shellsPer: 20,

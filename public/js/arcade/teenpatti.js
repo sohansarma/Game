@@ -339,7 +339,7 @@ export default {
   id: 'teenpatti',
   title: 'Teen Patti',
   icon: '🎴',
-  tagline: 'Blind or seen? Bluff the table & take the pot',
+  tagline: 'Play blind or seen · bluff for the pot',
   color: ['#8e1a2b', '#2a0a12'],
   maxLog: 700,
   shellsPer: 60,

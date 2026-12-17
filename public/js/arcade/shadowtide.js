@@ -406,7 +406,7 @@ export default {
   id: 'shadowtide',
   title: 'Shadow Tide',
   icon: '🥷',
-  tagline: 'Silhouette duels against the sea\'s deadliest fighters',
+  tagline: 'Silhouette duels · 8 sea fighters',
   color: ['#37155a', '#0b1030'],
   maxLog: 6000,
   shellsPer: 60,

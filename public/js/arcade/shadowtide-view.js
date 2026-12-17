@@ -474,9 +474,9 @@ export default class ShadowTideView {
 export function hud(sim) {
   return [
     { label: 'Score', value: String(sim.points), big: true },
-    { label: 'Fighter', value: `${sim.bot.icon} ${Math.min(sim.level + 1, 8)}/8` },
+    { label: 'Ladder', value: `🪜 ${Math.min(sim.level + 1, 8)}/8` },
+    { label: 'Opponent', value: `${sim.bot.icon} ${sim.bot.name.split(' ')[0]}` },
     { label: 'Rounds', value: `${sim.wins[0]}–${sim.wins[1]}` },
-    { label: 'Best combo', value: String(sim.stats.combo) },
   ];
 }
 

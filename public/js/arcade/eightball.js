@@ -505,7 +505,7 @@ export default {
   id: 'eightball',
   title: 'Reef Pool',
   icon: '🎱',
-  tagline: '8-ball vs a ladder of sea bots – with real spin',
+  tagline: '8-ball with spin · climb a bot ladder',
   color: ['#0b6b4a', '#07261c'],
   maxLog: 700,
   shellsPer: 25,

@@ -297,7 +297,7 @@ export default {
   id: 'reefrush',
   title: 'Reef Rush',
   icon: '🌈',
-  tagline: 'Match colours, play Wilds, shout RUSH! – first out wins',
+  tagline: 'Match colours · shout RUSH to win',
   color: ['#0d47a1', '#4a148c'],
   maxLog: 900,
   shellsPer: 15,

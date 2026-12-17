@@ -504,8 +504,8 @@ export default class EightballView {
 export function hud(sim) {
   return [
     { label: 'Score', value: String(sim.points), big: true },
-    { label: 'Rack', value: `${Math.min(MAX_RACKS, sim.level + 1)}/${MAX_RACKS}` },
-    { label: 'Opponent', value: `${sim.bot.icon}` },
+    { label: 'Ladder', value: `🪜 ${Math.min(MAX_RACKS, sim.level + 1)}/${MAX_RACKS}` },
+    { label: 'Opponent', value: `${sim.bot.icon} ${sim.bot.name.split(' ')[0]}` },
     { label: 'Shots', value: String(sim.rack ? sim.rack.shots[0] : 0) },
   ];
 }

@@ -29,7 +29,7 @@ export default {
   id: 'words',
   title: 'Word Wise',
   icon: '📖',
-  tagline: 'Learn a new word with every bubble',
+  tagline: 'Guess the meaning · learn as you go',
   color: ['#81c784', '#00695c'],
   maxLog: 400,
   shellsPer: 100,

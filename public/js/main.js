@@ -1372,10 +1372,10 @@ async function pauseMenu() {
     buttons: [
       { label: '▶ Resume', value: 'resume', cls: 'green' },
       ...(run?.kind === 'level' || run?.kind === 'deep' || run?.practice || run?.kind === 'arcade' || run?.kind === 'bluffParty' || run?.kind === 'local' ? [{ label: run?.kind === 'bluffParty' ? '🔀 New deal' : run?.kind === 'local' ? '↻ Start over' : '↻ Restart', value: 'restart', cls: 'blue' }] : []),
-      ...(run?.kind === 'arcade' && (run.id === 'ludo' || run.id === 'bluff') ? [{ label: '🏳️ Leave table (save score)', value: 'leave', cls: 'blue' }] : []),
+      ...(run?.kind === 'arcade' && !run.sim?.over ? [{ label: '🏁 End run · save score', value: 'leave', cls: 'blue' }] : []),
       ...(run?.kind === 'bluffOnline' ? [{ label: '🚪 Leave the table (a bot takes your seat)', value: 'leave', cls: 'blue' }] : []),
       { label: '❓ How to play', value: 'help', cls: 'ghost' },
-      { label: run?.kind === 'daily' && !run.practice ? '🏠 Home (progress saved)' : '🏠 Quit to home', value: 'quit', cls: 'ghost' },
+      { label: run?.kind === 'daily' && !run.practice ? '🏠 Home (progress saved)' : run?.kind === 'arcade' && !run.sim?.over ? '🏠 Home · run not saved' : '🏠 Home', value: 'quit', cls: 'ghost' },
     ],
     onOpen: (sheet) => wireSwitches(sheet),
   });
@@ -1642,7 +1642,7 @@ async function playLocal(id, makeSim, title) {
   applyTable(el, id);
   const refresh = () => {
     const box = $('#ar-hud', el);
-    if (box) box.innerHTML = mod.hud(sim).map((h) => `<div class="hstat ${h.warn ? 'warn' : ''} ${h.big ? 'big' : ''}"><span class="lbl">${esc(h.label)}</span><b>${h.value}</b></div>`).join('');
+    if (box) box.innerHTML = mod.hud(sim).map(hstatHtml).join('');
   };
   startPlay(id);
   view = new mod.default({
@@ -2022,14 +2022,19 @@ function showHub() {
       <div id="u-install-slot">${installBannerHtml()}</div>
       <button class="card relax-card" id="u-bubbles" aria-label="Bubble Wrap: stress buster. Pop bubbles to relax"><span class="relax-bubbles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="emoji" aria-hidden="true">🫧</span><span class="grow"><b>Need a break? Bubble Wrap</b><span class="sub">Stress buster · pop, breathe, relax${s.bubblePops ? ` · ${fmt(s.bubblePops)} popped` : ''}</span></span><span class="relax-go" aria-hidden="true">▶</span></button>
       <h3 class="hub-h">🎮 Games</h3>
-      <div class="game-grid">${featuredGames(games, hot).map((g) => {
-        const rk = ranks[g.dailyBoard + ':' + dayKey()];
-        const fresh = !g.everPlayed && games.filter((x) => x.everPlayed).length >= 3;
-        const tag = g.id === hot.id ? '<span class="tag hot">🔥 2× today</span>' : g.played ? `<span class="tag done">${rk ? '#' + rk : '✓'} today</span>` : fresh ? '<span class="tag new">New</span>' : '';
-        return `<button class="game-card ${g.id === hot.id ? 'hot' : ''}" data-g="${g.id}" aria-label="${esc(g.title)}. ${esc(g.tagline)}. Best ${esc(String(g.best).replace(/<[^>]+>/g, ''))}${g.id === hot.id ? '. Hot game: double shells today' : g.played ? '. Played today' : ''}">
+      ${(() => {
+        const featured = featuredGames(games, hot), more = games.filter((g) => !featured.includes(g));
+        const everCount = games.filter((x) => x.everPlayed).length;
+        const card = (g) => {
+          const rk = ranks[g.dailyBoard + ':' + dayKey()];
+          const fresh = !g.everPlayed && everCount >= 3;
+          const tag = g.id === hot.id ? '<span class="tag hot">🔥 2× today</span>' : g.played ? `<span class="tag done">${rk ? '#' + rk : '✓'} today</span>` : fresh ? '<span class="tag new">New</span>' : '';
+          return `<button class="game-card ${g.id === hot.id ? 'hot' : ''}" data-g="${g.id}" aria-label="${esc(g.title)}. ${esc(g.tagline)}. Best ${esc(String(g.best).replace(/<[^>]+>/g, ''))}${g.id === hot.id ? '. Hot game: double shells today' : g.played ? '. Played today' : ''}">
           ${tag}<span class="game-icon" aria-hidden="true">${g.icon}</span><b>${esc(g.title)}</b><span class="sub">${esc(g.tagline)}</span><span class="sub">Best: <b>${g.best}</b></span></button>`;
-      }).join('')}</div>
-      ${games.length > featuredGames(games, hot).length ? `<details class="more-games"${load().moreGamesOpen ? ' open' : ''}><summary>🕹️ More games (${games.length - featuredGames(games, hot).length})</summary><div class="game-grid">${games.filter((g) => !featuredGames(games, hot).includes(g)).map((g) => `<button class="game-card" data-g="${g.id}" aria-label="${esc(g.title)}. ${esc(g.tagline)}"><span class="game-icon" aria-hidden="true">${g.icon}</span><b>${esc(g.title)}</b><span class="sub">${esc(g.tagline)}</span><span class="sub">Best: <b>${g.best}</b></span></button>`).join('')}</div></details>` : ''}
+        };
+        return `<div class="game-grid">${featured.map(card).join('')}</div>
+      ${more.length ? `<details class="more-games"${load().moreGamesOpen ? ' open' : ''}><summary>🕹️ More games (${more.length})</summary><div class="game-grid">${more.sort((a, b) => a.title.localeCompare(b.title)).map(card).join('')}</div></details>` : ''}`;
+      })()}
       ${accountNudgeHtml(load())}
       ${pipHtml(load())}
       <div class="missions">
@@ -2212,6 +2217,9 @@ async function arcadeHow(id) {
   return modal(`<h2>${ARCADE_BY_ID[id].icon} How to play</h2>${mod.HOW}`, { buttons: [{ label: 'Got it!', value: true }] });
 }
 
+/** What the main Play button starts, said the same way for every game. */
+const PLAY_MODE = { chess: 'bot ladder', ludo: 'league vs bots', bluff: 'league vs 3 bots', teenpatti: '15 hands vs 3 bots', reefrush: '5 rounds vs 3 bots', eightball: 'bot ladder', shadowtide: 'fighter ladder', carrom: 'boards vs a bot', tictac: 'tables vs bots' };
+
 async function arcadeMenu(id) {
   const g = ARCADE_BY_ID[id];
   const st = arcadeStats(id);
@@ -2224,7 +2232,7 @@ async function arcadeMenu(id) {
     ${(() => { const t = tierOf(g, st.best); return `<p class="small">${t.tier ? `Rank: <b>${t.tier.icon} ${t.tier.name}</b>` : 'Unranked'}${t.next ? ` · ${t.next.icon} ${t.next.name} at <b>${fmt(t.nextAt)}</b>` : ' · top tier!'}</p>`; })()}
     <div class="tip">📅 The <b>daily challenge</b> is the same for every player today. Best score of the day wins – it ends in <b>${hms(msToReset())}</b>.</div>`, {
     buttons: [
-      { label: g.board ? '▶ Play the ladder' : id === 'bluff' ? '▶ Play the league vs 3 bots' : '▶ Play', value: 'play', cls: 'green' },
+      { label: `▶ Play${PLAY_MODE[id] ? ` · ${PLAY_MODE[id]}` : ''}`, value: 'play', cls: 'green' },
       ...(id === 'ludo' ? [{ label: '👥 Pass & play · 2–4 players', value: 'party', cls: 'blue' }, { label: '🤖 Quick game vs computer', value: 'cpu', cls: 'blue' }] : []),
       ...(id === 'chess' ? [{ label: `🧩 Daily puzzle${load().chessPuzzles?.days?.[dayKey()] ? ' ✓' : ''}`, value: 'pz-daily', cls: 'green' }, { label: '🧩 Practice puzzles', value: 'pz-more', cls: 'blue' }, { label: '🤖 Play a sea-creature bot', value: 'cpu', cls: 'blue' }, { label: '👥 Pass & play · 2 players', value: 'party', cls: 'blue' }] : []),
       ...(id === 'bluff' ? [{ label: '🌐 Play online with friends', value: 'online', cls: 'blue' }, { label: '👥 Pass & play · 2–4 players', value: 'party', cls: 'blue' }] : []),
@@ -2653,7 +2661,7 @@ async function endBluffParty(run) {
     buttons: [
       { label: '🔀 Deal again (same players)', value: 'again', cls: 'green' },
       { label: '👥 Change players', value: 'setup', cls: 'blue' },
-      { label: '🕹️ Arcade', value: 'hub', cls: 'ghost' },
+      { label: '🏠 Home', value: 'hub', cls: 'ghost' },
     ],
   });
   if (r === 'again') bluffParty(run.conf);
@@ -3349,7 +3357,7 @@ async function endVersus(run) {
         ...(run.chessParty ? [] : [{ label: run.casual ? '⚙️ New game' : '↻ Play again', value: 'again', cls: run.casual ? 'ghost' : 'green' }]),
         ...(sim.game.history.length >= 4 ? [{ label: '📈 Review the game', value: 'review', cls: 'blue' }] : []),
         { label: '📋 Copy PGN', value: 'pgn', cls: 'ghost' },
-        { label: '🕹️ Arcade', value: 'hub', cls: 'ghost' },
+        { label: '🏠 Home', value: 'hub', cls: 'ghost' },
       ],
     });
     if (out === 'review') { await chessReview(sim); run.ended = false; return endVersus(run); }
@@ -3373,12 +3381,18 @@ async function endVersus(run) {
   }
   const r = await modal(html, { dismissable: false, buttons: [
     ...(run.party ? [{ label: '↻ Rematch (same players)', value: 'rematch', cls: 'green' }, { label: '⚙️ Change players', value: 'setup', cls: 'blue' }] : [{ label: '↻ Play again', value: 'again', cls: 'green' }]),
-    { label: '🕹️ Arcade', value: 'hub', cls: 'ghost' },
+    { label: '🏠 Home', value: 'hub', cls: 'ghost' },
   ] });
   if (r === 'rematch') ludoParty(run.party);
   else if (r === 'setup') ludoParty();
   else if (r === 'again') (sim.mySide !== undefined && !online ? ludoVsComputer() : versusMenu(id));
   else showHub();
+}
+
+/** One HUD stat; big numeric scores get thousands separators in every game. */
+function hstatHtml(h) {
+  const v = h.big && /^\d+$/.test(String(h.value)) ? fmt(Number(h.value)) : h.value;
+  return `<div class="hstat ${h.warn ? 'warn' : ''} ${h.big ? 'big' : ''}"><span class="lbl">${esc(h.label)}</span><b>${v}</b></div>`;
 }
 
 async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
@@ -3418,7 +3432,7 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
   const refresh = () => {
     stamp();
     const box = $('#ar-hud', el);
-    if (box) box.innerHTML = mod.hud(sim).map((h) => `<div class="hstat ${h.warn ? 'warn' : ''} ${h.big ? 'big' : ''}"><span class="lbl">${esc(h.label)}</span><b>${h.value}</b></div>`).join('');
+    if (box) box.innerHTML = mod.hud(sim).map(hstatHtml).join('');
   };
   startPlay(id);
   view = new mod.default({
@@ -3498,7 +3512,7 @@ async function endArcade(run) {
       ...(run.daily ? [{ label: '📤 Share', value: 'share', cls: 'ghost' }] : []),
       { label: '🏆 Leaderboard', value: 'lb', cls: 'ghost' },
       ...(cozyActive() && isNightTime() ? [{ label: '🌙 Tuck in for the night', value: 'tuck', cls: 'ghost' }] : []),
-      { label: '🕹️ Arcade', value: 'hub', cls: 'ghost' },
+      { label: '🏠 Home', value: 'hub', cls: 'ghost' },
     ],
   });
   let rank = null;

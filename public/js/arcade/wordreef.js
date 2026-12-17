@@ -204,7 +204,7 @@ export default {
   checkTiming,
   title: 'Word Reef',
   icon: '🔤',
-  tagline: 'Swipe letter bubbles into words – no timer, just flow',
+  tagline: 'Swipe letters into words · no timer',
   color: ['#7e57c2', '#0d47a1'],
   maxLog: 40,
   shellsPer: 150,

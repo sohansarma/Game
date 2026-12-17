@@ -425,7 +425,7 @@ export default class ReefRushView {
 
 export function hud(sim) {
   return [
-    { label: 'Points', value: String(sim.points), big: true },
+    { label: 'Score', value: String(sim.points), big: true },
     { label: 'Round', value: `${Math.min(ROUNDS, sim.round + (sim.phase === 'result' ? 0 : 1))}/${ROUNDS}` },
     { label: 'Won', value: `🏆 ${sim.roundWins}` },
     { label: 'Rushes', value: `📣 ${sim.rushes}` },

@@ -16,7 +16,7 @@ export default {
   id: 'quiz',
   title: 'Reef Quiz',
   icon: '🧠',
-  tagline: 'Quick-fire general knowledge – build a streak!',
+  tagline: 'Quick-fire trivia · build a streak',
   color: ['#ffb74d', '#6a1b9a'],
   maxLog: 700,
   shellsPer: 120,

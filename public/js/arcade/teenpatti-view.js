@@ -545,7 +545,7 @@ function sim_ref(view) { return view.sim; }
 export function hud(sim) {
   const c = sim.dispChips ? sim.dispChips[0] : sim.chips[0];
   return [
-    { label: 'Chips', value: fmt(c), big: true },
+    { label: 'Score', value: fmt(c), big: true },
     { label: 'Hand', value: `${Math.min(HANDS, sim.handNo + (sim.h?.phase === 'bet' ? 1 : 0))}/${HANDS}` },
     { label: 'Wins', value: `🏆 ${sim.wins}` },
     { label: 'Boot', value: fmt(sim.boot) },

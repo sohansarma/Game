@@ -261,7 +261,7 @@ export default {
   id: 'tictac',
   title: 'Tic-Tac-Shell',
   icon: '⭕',
-  tagline: 'Three in a row – classic or fading shells',
+  tagline: 'Three in a row · classic or fading',
   color: ['#4dd0e1', '#1a237e'],
   maxLog: 2000,
   shellsPer: 25,

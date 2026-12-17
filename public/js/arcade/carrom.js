@@ -378,7 +378,7 @@ export default {
   id: 'carrom',
   title: 'Carrom',
   icon: '🎯',
-  tagline: 'Flick, cut and pocket – queen and all',
+  tagline: 'Flick, cut & pocket · queen and all',
   color: ['#ffcc80', '#6d4c41'],
   maxLog: 600,
   shellsPer: 40,

@@ -283,7 +283,7 @@ export default {
   id: 'eels',
   title: 'Eels & Ladders',
   icon: '🪜',
-  tagline: 'Race to 100 – climb kelp, dodge eels',
+  tagline: 'Race to 100 · climb kelp, dodge eels',
   color: ['#26c6da', '#283593'],
   maxLog: 1500,
   shellsPer: 30,

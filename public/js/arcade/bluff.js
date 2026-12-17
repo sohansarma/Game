@@ -580,7 +580,7 @@ export default {
   id: 'bluff',
   title: 'Bluff',
   icon: '🃏',
-  tagline: 'Lie with a straight face – call out the liars',
+  tagline: 'Lie boldly · catch the liars',
   color: ['#1b5e20', '#0b1d12'],
   maxLog: 6000,
   shellsPer: 20,

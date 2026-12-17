@@ -149,7 +149,7 @@ export default {
   id: 'stack',
   title: 'Reef Tower',
   icon: '🗼',
-  tagline: 'Tap to stack – perfect drops keep it wide',
+  tagline: 'Tap to stack · nail perfect drops',
   color: ['#ffab91', '#4a148c'],
   maxLog: 6000,
   shellsPer: 20,

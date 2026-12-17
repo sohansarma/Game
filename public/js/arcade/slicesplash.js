@@ -254,7 +254,7 @@ export default {
   id: 'slicesplash',
   title: 'Slice Splash',
   icon: '🍉',
-  tagline: 'Swipe to slice fruit – dodge the puffer-bombs!',
+  tagline: 'Swipe to slice fruit · dodge puffers',
   color: ['#00897b', '#1a237e'],
   maxLog: 4000,
   shellsPer: 80,

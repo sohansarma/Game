@@ -203,7 +203,7 @@ export default {
   id: 'solitaire',
   title: 'Shell Solitaire',
   icon: '🂡',
-  tagline: 'Calm classic patience – one deal at a time',
+  tagline: 'Classic patience · one calm deal',
   color: ['#26a69a', '#004d40'],
   maxLog: 4000,
   shellsPer: 40,

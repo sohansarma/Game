@@ -577,7 +577,7 @@ export default {
   id: 'chess',
   title: 'Chess',
   icon: '♟️',
-  tagline: 'Sea-creature bots, a ladder – or play a friend',
+  tagline: 'Bot ladder · puzzles · play friends',
   color: ['#a1887f', '#263238'],
   maxLog: 3000,
   shellsPer: 15,
