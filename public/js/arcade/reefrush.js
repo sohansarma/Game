@@ -14,7 +14,9 @@
 //    Spot a bot that forgot and hit CATCH to make it draw 2.
 //  – Going out scores the cards left in everyone else's hands
 //    (number = face value, action = 20, Wild = 50). When a bot goes out, the
-//    cards left in YOUR hand come off your score. Win all 5 rounds: +150.
+//    cards left in YOUR hand come off your score
+//    (at most half of what you have banked). Finishing with the lightest hand
+//    of the rest earns 20, the second lightest 8. Win all 5 rounds: +150.
 //
 // A run is 5 rounds against three bots that get sharper each round; your
 // score is the points you collect. The log is your decisions only – the
@@ -223,9 +225,13 @@ class ReefRush {
   endRound(winner) {
     const pts = [0, 1, 2, 3].reduce((s, p) => s + (p === winner ? 0 : this.hands[p].reduce((a, id) => a + pointsOf(id), 0)), 0);
     const mine = winner === 0;
-    // a bot going out costs you what's left in your hand
-    const loss = mine ? 0 : Math.min(this.points, this.hands[0].reduce((a, id) => a + pointsOf(id), 0));
-    const gained = mine ? pts : -loss;
+    // a bot going out costs you what's left in your hand – but never more than half of what you've banked
+    const loss = mine ? 0 : Math.min(Math.floor(this.points / 2), this.hands[0].reduce((a, id) => a + pointsOf(id), 0));
+    // runner-up points: the lightest hand among the others earns 20, the next 8
+    const each = this.hands.map((h) => h.reduce((x, id) => x + pointsOf(id), 0));
+    const rank = mine ? 0 : [1, 2, 3, 0].filter((q) => q !== winner && q !== 0 && (each[q] < each[0] || (each[q] === each[0] && q < 0))).length;
+    const place = mine ? 0 : [20, 8, 0][rank];
+    const gained = mine ? pts : place - loss;
     this.points += gained;
     this.lost += loss;
     if (mine) this.roundWins++;
@@ -234,9 +240,9 @@ class ReefRush {
     this.pending = 0;
     const sweep = this.round >= ROUNDS && this.roundWins === ROUNDS ? 150 : 0;
     this.points += sweep;
-    this.result = { winner, pts, gained, loss, sweep, left: this.hands.map((h) => h.slice()) };
+    this.result = { winner, pts, gained, loss, place, sweep, left: this.hands.map((h) => h.slice()) };
     this.history.push({ winner, gained });
-    this.push({ t: 'win', winner, pts, gained, loss, sweep });
+    this.push({ t: 'win', winner, pts, gained, loss, place, sweep, left: this.result.left, each });
     if (this.round >= ROUNDS) { this.over = true; this.overReason = sweep ? 'Clean sweep – all 5 rounds!' : `${this.roundWins} of ${ROUNDS} rounds won`; }
   }
 

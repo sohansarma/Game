@@ -9,6 +9,12 @@ import { sfx, haptic } from '../audio.js';
 const FONT = "ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif";
 const DELAY = { deal: 1000, play: 760, draw: 640, penalty: 1000, skip: 650, reverse: 650, rush: 760, caught: 1000, colour: 350, win: 2300 };
 
+/** Your hand as shown: by colour, then number, wilds at the end. */
+const sortHand = (h) => h.slice().sort((a, b) => {
+  const A = CARDS[a], B = CARDS[b];
+  return (A.c < 0 ? 9 : A.c) - (B.c < 0 ? 9 : B.c) || A.v - B.v || a - b;
+});
+
 export default class ReefRushView {
   constructor({ canvas, controls, sim, hooks, reducedMotion }) {
     this.canvas = canvas;
@@ -88,20 +94,22 @@ export default class ReefRushView {
 
   playEvent(e) {
     const d = this.disp, P = this.seats;
-    const sync = () => { d.counts = e.counts.slice(); d.drawLeft = e.drawLeft; d.dir = e.dir; d.cur = e.cur; d.exposed = e.exposed; d.pending = e.pending || 0; };
+    const sync = () => { d.counts = e.counts.slice(); d.drawLeft = e.drawLeft; d.dir = e.dir; d.cur = e.cur; d.exposed = e.exposed === this.justCaught ? -1 : e.exposed; d.pending = e.pending || 0; };
     if (e.t === 'deal') {
-      sync(); d.hand = e.hand.slice(); d.top = e.top; d.colour = e.colour; d.flash = 1;
+      d.left = null; d.each = null; this.justCaught = -1;
+      sync(); d.hand = sortHand(e.hand); d.top = e.top; d.colour = e.colour; d.flash = 1;
       this.banner = { text: `Round ${this.sim.round + (this.sim.phase === 'result' ? 0 : 1)} of ${ROUNDS}`, sub: 'Be first to empty your hand', t0: performance.now(), dur: 1500 };
       sfx.shuffle();
       for (let p = 0; p < 4; p++) for (let k = 0; k < 4; k++) this.fly(this.drawPile, P[p], null, k * 55 + p * 70, 380, false);
     } else if (e.t === 'play') {
       this.lastPlayer = e.p;
       const from = e.p === 0 ? this.handSlot(e.card) : P[e.p];
-      d.hand = e.hand.slice(); d.counts = e.counts.slice(); d.drawLeft = e.drawLeft;
+      d.hand = sortHand(e.hand); d.counts = e.counts.slice(); d.drawLeft = e.drawLeft;
       if (e.p === 0) this.rush = false;
       this.fly(from, this.discardPile, e.card, 0, 380);
       setTimeout(() => { if (this.destroyed) return; d.top = e.top; d.colour = e.colour; d.flash = 1; sfx.card(e.p === 0 ? 0 : (e.p - 2) * 0.4); this.fx.ring(this.discardPile.x, this.discardPile.y, COLOUR_HEX[e.colour] || '#fff', 26); }, this.reduced ? 0 : 340);
-      d.cur = e.cur; d.dir = e.dir; d.exposed = e.exposed;
+      d.cur = e.cur; d.dir = e.dir; d.exposed = e.exposed === this.justCaught ? -1 : e.exposed;
+      if (e.p === this.justCaught) this.justCaught = -1;
       if (CARDS[e.card].v === VALUES.WILD4) { sfx.special(); this.shake.kick(0.6); }
     } else if (e.t === 'colour') {
       d.colour = e.colour; d.flash = 1;
@@ -111,7 +119,7 @@ export default class ReefRushView {
     } else if (e.t === 'reverse') {
       d.dir = e.dir; sfx.swap(); this.banner = { text: '⇄ Reverse!', t0: performance.now(), dur: 700 }; this.shake.kick(0.3);
     } else if (e.t === 'penalty') {
-      d.hand = e.hand.slice(); d.counts = e.counts.slice(); d.drawLeft = e.drawLeft;
+      d.hand = sortHand(e.hand); d.counts = e.counts.slice(); d.drawLeft = e.drawLeft;
       d.pending = 0;
       for (let k = 0; k < e.cnt; k++) this.fly(this.drawPile, P[e.p], e.got ? e.got[k] : null, k * 110, 380, !!e.got);
       this.bubble(e.p, `+${e.cnt} cards 😱`, 1000, true);
@@ -123,7 +131,7 @@ export default class ReefRushView {
       if (e.cnt > 4) { sfx.special(); this.shake.kick(0.5); } else sfx.bad();
       if (e.p === 0) haptic([20, 20]);
     } else if (e.t === 'draw') {
-      d.hand = e.hand.slice(); d.counts = e.counts.slice(); d.drawLeft = e.drawLeft; d.cur = e.cur;
+      d.hand = sortHand(e.hand); d.counts = e.counts.slice(); d.drawLeft = e.drawLeft; d.cur = e.cur;
       if (e.cnt) this.fly(this.drawPile, P[e.p], e.got ? e.got[0] : null, 0, 360, !!e.got);
       if (e.p !== 0) this.bubble(e.p, 'Draws 1', 700);
       sfx.flip();
@@ -132,7 +140,7 @@ export default class ReefRushView {
       sfx.special(); this.fx.stars(P[e.p].x, P[e.p].y, 10, 50);
       if (e.p === 0) { sfx.coin(); haptic(25); }
     } else if (e.t === 'caught') {
-      d.hand = e.hand.slice(); d.counts = e.counts.slice(); d.drawLeft = e.drawLeft; d.exposed = e.exposed;
+      d.hand = sortHand(e.hand); d.counts = e.counts.slice(); d.drawLeft = e.drawLeft; d.exposed = e.exposed === this.justCaught ? -1 : e.exposed;
       const n = e.got ? e.got.length : e.cnt || 2;
       for (let k = 0; k < n; k++) this.fly(this.drawPile, P[e.p], e.got ? e.got[k] : null, k * 110, 380, !!e.got);
       this.bubble(e.p, e.p === 0 ? '🚨 Caught! +2' : '🚨 Gotcha! +2', 1100, true);
@@ -141,11 +149,12 @@ export default class ReefRushView {
       if (e.p !== 0) { sfx.win(); haptic(30); }
     } else if (e.t === 'win') {
       d.counts = e.counts.slice(); sync();
+      d.left = e.left; d.each = e.each;
       const you = e.winner === 0;
       this.sim.dispScore = this.sim.points;
       this.banner = {
         text: you ? `🎉 You win the round!` : `${PLAYERS[e.winner].icon} ${PLAYERS[e.winner].name} wins the round`,
-        sub: (you ? `+${e.gained} points from their hands` : e.loss ? `−${e.loss} for the cards left in your hand` : 'Nothing lost – your hand was empty-ish!') + (e.sweep ? ` · 🧹 clean sweep +${e.sweep}` : ''),
+        sub: (you ? `+${e.gained} points from their hands` : [e.place ? `+${e.place} runner-up` : '', e.loss ? `−${e.loss} for the cards left in your hand` : ''].filter(Boolean).join(' · ') || 'No points this round') + (e.sweep ? ` · 🧹 clean sweep +${e.sweep}` : ''),
         t0: performance.now(), dur: 2200, good: you,
       };
       if (you) { sfx.win(); haptic([20, 40, 20]); if (!this.reduced) this.fx.confetti(this.W, this.H, 110); sfx.fanfare(Math.min(6, 3 + Math.floor(e.gained / 40))); }
@@ -170,7 +179,7 @@ export default class ReefRushView {
   tap(e) {
     const r = this.canvas.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top - this.T;
-    if (!this.myTurn) return;
+    if (!this.myTurn) { if (this.queue.length && !this.rushWin) { this.fast = true; this.wait = Math.min(this.wait, 60); } return; }
     const s = this.sim;
     // draw pile
     if (Math.abs(x - this.drawPile.x) < this.cw * 0.6 && Math.abs(y - this.drawPile.y) < this.ch * 0.6) { this.doDraw(); return; }
@@ -178,7 +187,7 @@ export default class ReefRushView {
     for (let i = hand.length - 1; i >= 0; i--) {
       const cx = lay.x0 + i * lay.step;
       const lift = s.playable(hand[i], 0) && (s.phase !== 'drawn' || hand[i] === s.drawn) ? -14 : 0;
-      if (Math.abs(x - cx) <= (i === hand.length - 1 ? this.cw / 2 : lay.step / 2 + 1) && Math.abs(y - (py + lift)) <= this.ch / 2) { this.doPlay(hand[i]); return; }
+      if (Math.abs(x - cx) <= this.cw / 2 && Math.abs(y - (py + lift)) <= this.ch / 2) { this.doPlay(hand[i]); return; } // the top-most card under your finger
     }
   }
 
@@ -193,7 +202,7 @@ export default class ReefRushView {
     const s = this.sim;
     this.picking = null;
     // second-to-last card and RUSH not armed: a short window to shout it
-    if (this.disp.hand.length === 2 && !this.rush && !this.reduced) {
+    if (this.disp.hand.length === 2 && !this.rush) {
       this.rushWin = { id, colour, t0: performance.now() };
       clearTimeout(this.rushTimer);
       this.rushTimer = setTimeout(() => this.finishRush(false), 1300);
@@ -221,7 +230,19 @@ export default class ReefRushView {
     this.pull();
   }
   doKeep() { if (this.myTurn && this.sim.keep()) this.pull(); }
-  doCatch() { if (this.sim.catchRush()) { this.pull(); } }
+  doCatch() {
+    const p = this.disp.exposed;
+    if (!this.sim.catchRush()) { this.disp.exposed = -1; this._ck = ''; this.renderControls(); return; }
+    // show the catch right now, ahead of any bot moves still animating
+    this.justCaught = p;
+    this.disp.exposed = -1;
+    const evs = this.sim.events.filter((e) => e.seq >= this.nextN);
+    this.nextN = evs.length ? evs[evs.length - 1].seq + 1 : this.nextN;
+    const caught = evs.filter((e) => e.t === 'caught'), rest = evs.filter((e) => e.t !== 'caught');
+    this.queue.unshift(...caught); this.queue.push(...rest);
+    this.wait = 0;
+    this._ck = ''; this.renderControls();
+  }
   nextRound() { if (this.readyForNext) { this.sim.nextRound(); this.pull(); } }
 
   renderControls() {
@@ -238,7 +259,7 @@ export default class ReefRushView {
       html = `<div class="rr-pick"><div class="rr-note">🌈 Pick a colour</div><div class="rr-row">${COLOURS.map((n, c) => `<button class="rr-col" data-col="${c}" style="background:${COLOUR_HEX[c]}" aria-label="${n}"></button>`).join('')}</div>
         <div class="rr-row"><button class="btn ghost rr-s" data-a="cancel">Back</button></div></div>`;
     } else if (this.readyForNext) {
-      html = `<div class="rr-row"><button class="btn green rr-main" data-a="next">Next round ▶</button></div><div class="rr-note">${s.result.winner === 0 ? `+${s.result.gained} points` : 'Better luck next round!'} · ${s.points} total</div>`;
+      html = `<div class="rr-row"><button class="btn green rr-main" data-a="next">Next round ▶</button></div><div class="rr-note">${s.result.winner === 0 ? `+${s.result.gained} points` : (s.result.gained >= 0 ? `+${s.result.gained}` : `${s.result.gained}`) + ' this round'} · ${s.points} total</div>`;
     } else if (this.myTurn) {
       const ps = d.hand.some((id) => can(id) && (s.phase !== 'drawn' || id === s.drawn));
       const rushNeeded = d.hand.length === 2;
@@ -248,7 +269,7 @@ export default class ReefRushView {
         ${d.exposed >= 0 ? `<button class="btn rr-b rr-catch pulse" data-a="catch">🚨 Catch ${PLAYERS[d.exposed].name}!</button>` : ''}
       </div><div class="rr-note">${s.pending ? (ps ? `+${s.pending} coming at you – stack yours to pass it on!` : `+${s.pending} stack – nothing to stack, take them`) : s.phase === 'drawn' ? 'You drew a playable card – tap it, or keep it' : rushNeeded ? 'Two cards left – shout RUSH! as you play' : ps ? 'Tap a lit card to play it' : 'Nothing fits – draw a card'}</div>`;
     } else {
-      html = `<div class="rr-note">${d.exposed >= 0 ? '' : this.queue.length || this.wait > 0 ? '…' : s.phase === 'turn' && s.cur !== 0 ? `${PLAYERS[s.cur].icon} ${PLAYERS[s.cur].name} is thinking…` : ''}</div>
+      html = `<div class="rr-note">${d.exposed >= 0 ? '' : this.queue.length || this.wait > 0 ? (this.fast ? '⏩' : 'Tap the table to hurry them along ⏩') : s.phase === 'turn' && s.cur !== 0 ? `${PLAYERS[s.cur].icon} ${PLAYERS[s.cur].name} is thinking…` : ''}</div>
       ${d.exposed >= 0 ? `<div class="rr-row"><button class="btn rr-b rr-catch pulse" data-a="catch">🚨 Catch ${PLAYERS[d.exposed].name}!</button></div>` : ''}`;
     }
     this.controls.innerHTML = `<div class="rr-controls">${html}</div>`;
@@ -279,6 +300,8 @@ export default class ReefRushView {
       const e = this.queue.shift();
       this.playEvent(e);
       this.wait = this.reduced ? Math.min(220, DELAY[e.t] || 400) : DELAY[e.t] || 500;
+      if (this.fast && e.t !== 'win') this.wait = Math.min(this.wait, 140);
+      if (!this.queue.length) this.fast = false; // back to normal speed once it's your move
       if (e.t === 'win' && this.sim.over && !this.overSent) {
         this.overSent = true;
         setTimeout(() => !this.destroyed && this.hooks.onOver?.(this.sim), this.reduced ? 600 : 2400);
@@ -387,11 +410,19 @@ export default class ReefRushView {
     const n = d.counts[p], active = d.cur === p && !this.queue.length;
     const pulse = active ? 0.5 + 0.5 * Math.sin(now / 160) : 0;
     const r = clamp(this.W * 0.055, 19, 26);
-    // fan of backs
-    const show = Math.min(n, 8), w = this.cw * 0.5;
+    // fan of backs – turned face up at the end of a round
+    const left = d.left?.[p];
+    const show = Math.min(left ? left.length : n, 8), w = this.cw * (left ? 0.56 : 0.5);
     for (let k = 0; k < show; k++) {
       const a = (k - (show - 1) / 2) * 0.11;
-      this.card(ctx, null, pos.x + (k - (show - 1) / 2) * w * 0.36, pos.y + r + w * 0.5 + Math.abs(k - (show - 1) / 2) * 1.5, w, { face: false, rot: a });
+      this.card(ctx, left ? left[k] : null, pos.x + (k - (show - 1) / 2) * w * (left ? 0.42 : 0.36), pos.y + r + w * 0.5 + Math.abs(k - (show - 1) / 2) * 1.5, w, { face: !!left, rot: a });
+    }
+    if (left && d.each) {
+      const t = left.length ? `${d.each[p]} pts` : 'OUT! 🏆';
+      ctx.font = `900 ${clamp(this.W * 0.034, 12, 14)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = left.length ? '#ffd45e' : '#7cff9b'; ctx.strokeStyle = 'rgba(0,10,30,0.85)'; ctx.lineWidth = 3;
+      const ty = pos.y + r + w * 1.45 + 10;
+      ctx.strokeText(t, pos.x, ty); ctx.fillText(t, pos.x, ty);
     }
     if (active) { ctx.strokeStyle = `rgba(255,214,94,${0.5 + pulse * 0.5})`; ctx.lineWidth = 3 + pulse * 2; ctx.beginPath(); ctx.arc(pos.x, pos.y, r + 5 + pulse * 3, 0, Math.PI * 2); ctx.stroke(); }
     const g = ctx.createRadialGradient(pos.x - r * 0.3, pos.y - r * 0.3, 2, pos.x, pos.y, r);
@@ -469,4 +500,4 @@ export const HOW = `<div class="tip">🌈 Play a card that matches the top card'
 <div class="tip">⚡ <b>⊘ Skip</b> jumps the next player · <b>⇄ Reverse</b> flips direction · <b>+2</b> makes the next player draw two · <b>W</b> Wild picks any colour · <b>+4</b> Wild draws four – only when you hold nothing in the current colour.</div>
 <div class="tip">🔥 <b>Stacking:</b> hit by a +2? Play your own +2 to pass the whole stack on (+4 on +4 too). Nothing to stack? You take them all.</div>
 <div class="tip">📣 Playing your second-to-last card? Shout <b>RUSH!</b> – you get a second to tap it. Forget and a bot may catch you for +2. Spot a bot that forgot and hit <b>🚨 Catch</b>.</div>
-<div class="tip">🏆 Going out scores the cards in everyone else's hands (numbers = face value, actions = 20, Wilds = 50). When a bot goes out, the cards left in <b>your</b> hand come off your score. Win all ${ROUNDS} rounds for a 🧹 +150 sweep.</div>`;
+<div class="tip">🏆 Going out scores the cards in everyone else's hands (numbers = face value, actions = 20, Wilds = 50). When a bot goes out, the cards left in <b>your</b> hand come off your score (never more than half), and the lightest hand left earns +20 runner-up. Win all ${ROUNDS} rounds for a 🧹 +150 sweep.</div>`;
