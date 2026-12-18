@@ -104,13 +104,13 @@ export default class QuizView {
     const s = this.sim;
     this.controls.innerHTML = `<div class="quiz-life">
       <button class="btn sm blue" data-a="fifty" ${s.fifty > 0 && !this.locked && !this.q?.removed?.length ? '' : 'disabled'}>✂️ 50:50 <small>×${s.fifty}</small></button>
-      <button class="btn sm ${s.bold ? 'orange on' : 'ghost'} quiz-bold" data-a="bold" aria-pressed="${s.bold}" ${this.locked ? 'disabled' : ''}>🔥 Bold ×2</button>
+      <button class="btn sm ${s.bold ? 'orange on' : 'ghost'} quiz-bold" data-a="bold" aria-pressed="${s.bold}" ${this.locked || s.boldLeft <= 0 ? 'disabled' : ''}>🔥 Bold ×2 <small>×${s.boldLeft}</small></button>
       <button class="btn sm blue" data-a="skip" ${s.skips > 0 && !this.locked ? '' : 'disabled'}>⏭️ Skip <small>×${s.skips}</small></button></div>`;
   }
 
   /** 🔥 Bold: double points, but a miss costs two hearts. Stays on until you switch it off. */
   toggleBold() {
-    if (this.locked || this.sim.over) return;
+    if (this.locked || this.sim.over || (!this.sim.bold && this.sim.boldLeft <= 0)) return;
     this.sim.bold = !this.sim.bold;
     sfx.tap();
     haptic(10);
@@ -151,7 +151,7 @@ export default class QuizView {
       if (!this.reduced) { this.fx.burst(pt.x, pt.y, undefined, 26, 260); this.fx.stars(pt.x, pt.y, 8, 50); }
       this.fx.text(pt.x, pt.y - 30, `+${res.gained}${res.mult > 1 ? ` ×${res.mult}` : ''}`, res.bold ? '#ffb347' : '#ffe066', res.bold ? 30 : 26);
       if (res.fast) setTimeout(() => !this.destroyed && this.fx.text(pt.x, pt.y - 62, '⚡ Lightning!', '#80d8ff', 20), 120);
-      if (res.levelUp) setTimeout(() => { if (!this.destroyed) { sfx.fanfare(4); if (!this.reduced) this.fx.confetti(this.W, this.H, 110); this.fx.text(this.W / 2, this.H * 0.35, `⭐ Level ${res.levelUp}!${res.heart ? ' +1 💖' : ''}${res.fifty ? ' +1 ✂️' : ''}`, '#fff', 26); } }, 350);
+      if (res.levelUp) setTimeout(() => { if (!this.destroyed) { sfx.fanfare(4); if (!this.reduced) this.fx.confetti(this.W, this.H, 110); this.fx.text(this.W / 2, this.H * 0.35, `⭐ Level ${res.levelUp}!${res.heart ? ' +1 💖' : ''}${res.fifty ? ' +1 ✂️' : ''}${res.boldUp ? ' +1 🔥' : ''}`, '#fff', 26); } }, 350);
       else if (this.sim.streak && this.sim.streak % 3 === 0) setTimeout(() => !this.destroyed && this.fx.text(this.W / 2, this.H * 0.25, `🔥 ${this.sim.streak} streak!`, '#ffb347', 28), 250);
     } else {
       btn?.classList.add('wrong');
@@ -165,6 +165,7 @@ export default class QuizView {
       for (const x of h.slice(res.bold ? -2 : -1)) x.classList.add('gone', 'pop-out');
     }
     this.hooks.onChange?.(this.sim);
+    this.el.classList.toggle('bold', this.sim.bold);
     this.renderControls();
     const learn = res.q.learn;
     if (learn) {
@@ -242,12 +243,17 @@ export default class QuizView {
     this.raf = requestAnimationFrame(this.loop);
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
-    const paused = !!document.querySelector('.modal.open') || document.hidden;
-    // back from a pause: restart the clock mark so the paused time doesn't count against you
-    if (this.wasPaused && !paused && !this.locked && this.q && this.sim.shown().ok) this.hooks.onChange?.(this.sim);
-    this.wasPaused = paused;
+    // The pause menu covers the question and stops its clock (logged, at most twice a question).
+    // Switching apps or tabs does NOT stop it – no looking answers up while the clock is frozen.
+    const menu = !!document.querySelector('.modal.open');
+    const live = !this.locked && this.q && !this.sim.over;
+    if (menu && live && !this.sim.held && this.sim.hold().ok) this.hooks.onChange?.(this.sim);
+    if (!menu && this.sim.held && this.sim.shown().ok) this.hooks.onChange?.(this.sim);
+    const paused = this.sim.held;
+    const tdt = Math.min(30, (now - (this.lastT ?? now)) / 1000); // real time, also across a hidden tab
+    this.lastT = now;
     if (!this.locked && !paused && this.q) {
-      this.left = Math.max(0, this.left - dt);
+      this.left = Math.max(0, this.left - tdt);
       const f = this.left / this.total;
       if (this.bar) { this.bar.style.setProperty('--t', f.toFixed(4)); this.bar.classList.toggle('low', this.left < 4); }
       const sec = Math.ceil(this.left);
