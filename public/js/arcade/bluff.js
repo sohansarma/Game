@@ -43,9 +43,10 @@ export const DEFAULT_RULES = { fours: false };
 
 export const PLAYERS = [
   { name: 'You', icon: '🧑', hue: 205 },
-  { name: 'Ollie', icon: '🐙', hue: 285 },
-  { name: 'Captain Crab', icon: '🦀', hue: 10 },
-  { name: 'Shelly', icon: '🐢', hue: 140 },
+  // personalities: liar = how often they bluff, caller = how quick they are to shout
+  { name: 'Ollie', icon: '🐙', hue: 285, liar: 1.35, caller: 0.8, style: 'bold liar' },
+  { name: 'Captain Crab', icon: '🦀', hue: 10, liar: 0.75, caller: 1.45, style: 'suspicious' },
+  { name: 'Shelly', icon: '🐢', hue: 140, liar: 1, caller: 1, style: 'steady' },
 ];
 
 const MAX_ACTIONS = 900; // a table that drags on this long is scored as it stands
@@ -253,11 +254,13 @@ function junk(hand, avoid, rng) {
  * `next`: p is the player whose turn it is now (they're the most likely to speak up);
  * the others only shout when they're fairly sure.
  */
-export function aiWantsCall(t, p, skill, rng, next = true) {
+export function aiWantsCall(t, p, skill, rng, next = true, style = null) {
   if (!t.mayCall(p)) return false;
   const L = t.last, R = t.rank, mine = countRank(t.hands[p], R);
   if (t.quads.includes(R)) return rng.next() < 0.6 + skill;
   if (mine + L.n > 4) return rng.next() < 0.45 + skill * 0.6;
+  // more of this rank claimed than can exist: a sharp bot is sure, and says so
+  if (mine + t.roundClaims > 4 && t.hasCards(L.p)) return rng.next() < (next ? 0.5 + skill : 0.2 + skill * 0.6);
   const certain = mine + t.roundClaims > 4 + (skill > 0.6 ? 0 : 2);
   if (!t.hasCards(L.p)) return rng.next() < (next ? 0.7 + skill * 0.3 : 0.35 + skill * 0.3); // they'd go out otherwise
   let prob = 0.06 + 0.07 * (L.n - 1) + 0.09 * mine;
@@ -266,12 +269,14 @@ export function aiWantsCall(t, p, skill, rng, next = true) {
   prob -= Math.min(0.12, t.pileCards * 0.008); // a big pile is a big risk
   prob *= 0.7 + skill * 0.5;
   if (!next) prob *= certain ? 0.6 : 0.3;
+  prob *= style?.caller || 1;
   return rng.next() < Math.max(next ? 0.02 : 0.005, prob);
 }
 
 /** What seat p plays (or passes) when it's their turn. */
-export function aiPlay(t, p, skill, rng) {
+export function aiPlay(t, p, skill, rng, style = null) {
   const hand = t.hands[p];
+  const liar = style?.liar || 1;
   if (t.leading) {
     // lead with the rank you hold the most of (honest), sometimes slipping in a liar
     const counts = RANKS.map((_, r) => countRank(hand, r));
@@ -280,23 +285,26 @@ export function aiPlay(t, p, skill, rng) {
     const r = ranks[rng.int(ranks.length)];
     const cards = hand.filter((c) => rankOf(c) === r).slice(0, 4);
     if (hand.length <= 4 && hand.length > cards.length && rng.next() < 0.35 + skill * 0.4) return { cards: hand.slice(), rank: r }; // all in!
-    if (cards.length < 4 && hand.length > cards.length + 1 && rng.next() < 0.15 + skill * 0.2) cards.push(junk(hand, r, rng));
+    if (cards.length < 4 && hand.length > cards.length + 1 && rng.next() < (0.15 + skill * 0.1) * liar) cards.push(junk(hand, r, rng));
     return { cards, rank: r };
   }
   const R = t.rank;
   const have = hand.filter((c) => rankOf(c) === R);
+  // never claim more of a rank than could exist (4 in the deck, counting what's been claimed)
+  const room = 4 - t.roundClaims;
   if (have.length) {
-    const cards = have.slice(0, 4);
-    if (cards.length < 4 && hand.length > cards.length && rng.next() < 0.1 + skill * 0.25) cards.push(junk(hand, R, rng));
+    const cards = have.slice(0, Math.min(4, Math.max(1, room)));
+    if (cards.length < room && hand.length > cards.length && rng.next() < (0.1 + skill * 0.1) * liar - (t.roundClaims >= 2 ? skill * 0.15 : 0)) cards.push(junk(hand, R, rng));
     return { cards };
   }
   // nothing of that rank: bluff or pass (passing sits you out for the round)
   const claimed = t.roundClaims;
-  let pb = 0.35 + skill * 0.2 - (claimed >= 3 ? 0.25 : 0) + (hand.length <= 3 ? 0.25 : 0);
-  if (t.quads.includes(R)) pb = 0.05;
+  let pb = 0.35 + skill * 0.2 - (claimed >= 2 ? 0.15 + skill * 0.3 : 0) + (hand.length <= 3 ? 0.25 : 0);
+  pb *= liar;
+  if (t.quads.includes(R) || room < 1) pb = 0;
   if (rng.next() < pb) {
     const cards = [junk(hand, R, rng)];
-    if (hand.length > 3 && claimed <= 1 && rng.next() < 0.25) cards.push(junk(hand.filter((c) => c !== cards[0]), R, rng));
+    if (hand.length > 3 && claimed <= 1 && room >= 2 && rng.next() < 0.25) cards.push(junk(hand.filter((c) => c !== cards[0]), R, rng));
     return { cards: cards.filter((c) => c !== null) };
   }
   return { pass: true };
@@ -352,12 +360,12 @@ class BluffRunner {
         for (let k = 1; k < t.n; k++) {
           const p = (L.p + k) % t.n;
           if (this.isHuman(p) || !t.mayCall(p)) continue;
-          if (aiWantsCall(t, p, this.skill, this.rng, p === t.turn)) { t.call(p); break; }
+          if (aiWantsCall(t, p, this.skill, this.rng, p === t.turn, this.players?.[p])) { t.call(p); break; }
         }
       }
     } else {
       const p = t.turn;
-      const a = aiPlay(t, p, this.skill, this.rng);
+      const a = aiPlay(t, p, this.skill, this.rng, this.players?.[p]);
       if (a.pass) t.pass(p);
       else if (t.play(p, a.cards, a.rank) && t.last?.p === p) this.pending = true;
     }
@@ -435,7 +443,10 @@ export function autoStep(sim, rng, skill = 0.6) {
 }
 
 // ------------------------------------------------------------------ league
-const PLACE_POINTS = [0, 150, 60, 0, 0];
+// Eight tables: 1st or 2nd moves you up, 3rd/4th ends the run. Clearing table 8 pays +500.
+const PLACE_POINTS = [0, 150, 60, 20, 0];
+export const LADDER = 8;
+const SKILL = [0.42, 0.52, 0.62, 0.7, 0.78, 0.85, 0.91, 0.96];
 
 class BluffLeague extends BluffRunner {
   constructor(seed) {
@@ -457,8 +468,8 @@ class BluffLeague extends BluffRunner {
   }
 
   get score() { return this.points; }
-  get skill() { return Math.min(0.95, 0.3 + this.match * 0.12); }
-  get opponent() { return `Table ${this.match} · bots ${Math.round(this.skill * 100)}% sharp`; }
+  get skill() { return SKILL[Math.min(LADDER, Math.max(1, this.match)) - 1]; }
+  get opponent() { return `Table ${this.match}/${LADDER} · bots ${Math.round(this.skill * 100)}% sharp`; }
 
   /** Your place is known: you're out, or two bots are out ahead of you. */
   decided() {
@@ -486,12 +497,18 @@ class BluffLeague extends BluffRunner {
     const t = this.t;
     const place = t.placeOf(0);
     const caught = t.caught[0], escaped = t.escaped[0];
-    const gained = PLACE_POINTS[place] * this.match + caught * 25 + escaped * 10 + (place === 1 ? Math.max(0, 40 - t.wrongCalls[0] * 10) : 0);
+    // catches and clean lies count (capped), a wrong call costs; the table result matters most
+    const cleared = place <= 2 && this.match >= LADDER;
+    const gained = Math.max(0, PLACE_POINTS[place] * (place <= 2 ? this.match : 1) + Math.min(6, caught) * 25 + Math.min(6, escaped) * 10 - t.wrongCalls[0] * 20 + (place === 1 ? 40 : 0) + (cleared ? 500 : 0));
     this.points += gained;
     this.catches += caught;
-    const end = { place, gained, match: this.match, caught, escaped, winner: t.winner, order: t.order(), reason: `${PLACE[place]} place`, counts: t.hands.map((h) => h.length) };
+    const end = { place, gained, cleared, match: this.match, caught, escaped, winner: t.winner, order: t.order(), reason: `${PLACE[place]} place`, counts: t.hands.map((h) => h.length) };
     this.last = end;
-    if (place <= 2) {
+    if (cleared) {
+      if (place === 1) this.wins++;
+      this.over = true;
+      this.overReason = `🏆 League cleared – all ${LADDER} tables`;
+    } else if (place <= 2) {
       if (place === 1) this.wins++;
       this.newMatch();
     } else {
@@ -528,7 +545,7 @@ export class BluffParty extends BluffRunner {
     this.players = players.map((x) => {
       if (x.human) { const [icon, hue] = PARTY_ICONS[hum++ % 4]; return { name: x.name || `Player ${hum}`, icon, hue, human: true }; }
       const b = PLAYERS[bot++] || PLAYERS[1];
-      return { name: b.name, icon: b.icon, hue: b.hue, human: false };
+      return { name: b.name, icon: b.icon, hue: b.hue, liar: b.liar, caller: b.caller, human: false };
     });
     this.log = [];
     this.steps = 0;
@@ -576,13 +593,33 @@ function replay(seed, log) {
   return { ok: true, sim };
 }
 
+/** Server check: people need a moment for every play, pass and call. */
+function checkTiming(log, ts) {
+  if (!Array.isArray(ts) || ts.length !== log.length) return 'missing timing – please update the game';
+  let prev = 0, first = null, acts = 0;
+  for (let i = 0; i < log.length; i++) {
+    const t = ts[i];
+    if (!Number.isInteger(t) || t < prev || t > 12 * 3600e3) return 'bad timing';
+    if (log[i][0] !== 'q') {
+      if (first === null) first = t;
+      else if (t - prev < 150) return 'too fast';
+      acts++;
+    }
+    prev = t;
+  }
+  if (acts > 10 && prev - first < (acts - 1) * 600) return 'too fast';
+  return null;
+}
+
 export default {
   id: 'bluff',
   title: 'Bluff',
   icon: '🃏',
   tagline: 'Lie boldly · catch the liars',
   color: ['#1b5e20', '#0b1d12'],
-  maxLog: 6000,
+  maxLog: 3000,
+  firstTry: true,
+  checkTiming,
   shellsPer: 20,
   milestone: 1500,
   create: (seed) => new BluffLeague(seed),

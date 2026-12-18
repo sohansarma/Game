@@ -444,16 +444,23 @@ export default class BluffView {
     const cv = this.canvas;
     const down = (e) => {
       if (this.cover && !this.busy && this.sim.myTurn()) { this.uncover(); return; }
-      if (!this.canAct()) return;
+      if (!this.canAct()) {
+        // waiting on the bots: a tap on the table hurries them along (calls stay possible)
+        if (!this.cover && !this.sim.over && !this.sim.online && !this.sim.myTurn() && !this.hurry) { this.hurry = true; this.speed = this.reduced ? 0.4 : 0.5; this.say(this.me, '⏩ Hurry up!', { ms: 800 }); }
+        return;
+      }
       const rect = cv.getBoundingClientRect();
       const x = e.clientX - rect.left, y = e.clientY - rect.top;
       const cards = this.handLayout();
+      // of the overlapping cards under the finger, the one whose middle is nearest (people tap the middle)
+      let best = null, bestD = Infinity;
       for (let i = cards.length - 1; i >= 0; i--) {
         const k = cards[i];
         const dx = x - k.x, dy = y - k.y;
         const lx = dx * Math.cos(-k.rot) - dy * Math.sin(-k.rot), ly = dx * Math.sin(-k.rot) + dy * Math.cos(-k.rot);
-        if (Math.abs(lx) <= (this.cw * k.s) / 2 && Math.abs(ly) <= (this.ch * k.s) / 2) { this.toggle(k.c); return; }
+        if (Math.abs(lx) <= (this.cw * k.s) / 2 && Math.abs(ly) <= (this.ch * k.s) / 2 && Math.abs(lx) < bestD) { bestD = Math.abs(lx); best = k; }
       }
+      if (best) this.toggle(best.c);
     };
     const key = (e) => {
       if (document.querySelector('.modal.open')) return;
@@ -539,7 +546,8 @@ export default class BluffView {
     if (!el) return;
     const s = this.sim, t = s.table, L = t.last;
     const callers = this.busy || !L ? [] : s.callers();
-    if (!callers.length) { el.hidden = true; el.innerHTML = ''; this.callKey = ''; return; }
+    // pass & play: no doubting while the hand is covered for the next person
+    if (!callers.length || (this.cover && this.multi)) { el.hidden = true; el.innerHTML = ''; this.callKey = ''; return; }
     const key = `${L.p}:${L.cards.join(',')}:${callers.join(',')}`;
     if (key !== this.callKey || el.hidden) {
       const fresh = !this.callKey.startsWith(`${L.p}:${L.cards.join(',')}:`);
@@ -606,7 +614,8 @@ export default class BluffView {
     const who = react ? null : s.table.turn;
     // a bit longer when a person could call the play that's on the table
     const canDoubt = s.callers().length > 0;
-    const ms = react ? 320 : (canDoubt ? 1100 : 650) + hash(s.steps * 7 + 3) * (canDoubt ? 700 : 450);
+    // when a person could doubt the play, the bots wait until the Call button has been live for a fair moment
+    const ms = react ? (canDoubt ? Math.max(320, this.callArmed - performance.now() + 900) : 320) : (canDoubt ? 1100 : 650) + hash(s.steps * 7 + 3) * (canDoubt ? 700 : 450);
     this.thinking = who;
     this.renderControls();
     const go = () => {
@@ -643,6 +652,7 @@ export default class BluffView {
     if (this.sim.over) { this.hooks.onOver?.(this.sim); return; }
     this.d.turn = this.sim.table.turn;
     if (this.catchingUp) { this.catchingUp = false; this.speed = this.reduced ? 0.55 : 1; }
+    if (this.hurry && this.sim.myTurn()) { this.hurry = false; this.speed = this.reduced ? 0.55 : 1; }
     if (this.sim.needsStep()) { this.scheduleStep(); return; }
     // online: everyone else plays on their own phone – show whose move we're waiting for
     if (this.sim.online) this.thinking = !this.sim.over && this.sim.table.turn !== this.me ? this.sim.table.turn : null;
@@ -1225,7 +1235,7 @@ function esc(s) {
 export function hud(sim) {
   return [
     { label: 'Score', value: sim.score.toLocaleString('en-US'), big: true },
-    { label: 'Table', value: `🃏 ${sim.match}` },
+    { label: 'Table', value: `🃏 ${sim.match}/8` },
     { label: 'Wins', value: `🏆 ${sim.wins}` },
   ];
 }
@@ -1233,6 +1243,6 @@ export function hud(sim) {
 export const HOW = `<div class="tip">🃏 <b>Tap 1–4 cards</b> and play them <b>face down</b>, claiming they're all the round's rank. When you lead, you pick the rank – and your cards don't have to match. That's the bluff! 🤫</div>
 <div class="tip">🔁 Round the table, each player adds cards claiming the same rank, or <b>passes</b>. Once you pass you sit out the rest of that round. When everyone else has passed, the pile is set aside unseen and the last player to put cards down leads a new round.</div>
 <div class="tip">🚨 <b>BLUFF!</b> Tap <b>Call bluff</b> under the pile. Anyone can call it – on their turn or not, even after passing – any time after a play, until the next cards go down on top of it. Only that last play is turned over: a liar picks up the whole pile, but if it was true, the caller does. Whoever was proved right leads next.</div>
-<div class="tip">🏆 Empty your hand and survive any call on that last play, and you're out: 🥇, then 🥈, 🥉… The last player still holding cards loses. <b>League:</b> finish 1st or 2nd to reach a table of sharper bots; 3rd or 4th ends the run. Bonus points for every liar you catch and every lie you get away with.</div>
+<div class="tip">🏆 Empty your hand and survive any call on that last play, and you're out: 🥇, then 🥈, 🥉… The last player still holding cards loses. <b>League:</b> finish 1st or 2nd to reach a table of sharper bots; 3rd or 4th ends the run. Clear all <b>8 tables</b> for +500. Bonus points for every liar you catch and every lie you get away with – but a wrong call costs 20. Watch the bots: 🐙 Ollie lies boldly, 🦀 Captain Crab is suspicious of everyone, 🐢 Shelly plays it steady. Tap the table while the bots play to hurry them.</div>
 <div class="tip">👥 <b>Pass & play:</b> 2–4 people (plus bots if you like) share one phone. A <b>“pass the phone”</b> screen hides the cards between turns, and everyone's BLUFF button stays on screen. Optional house rule: holding all four of a rank, you discard them.</div>
 <div class="tip">🌐 <b>Online:</b> create a table, share the 5-letter code, and friends join on their own phones (bots can fill empty seats). The server deals and keeps every hand secret – you only ever see your own cards. The first BLUFF to reach the table counts. Leave, or go quiet on your turn for a while, and a bot takes your seat so the game goes on.</div>`;

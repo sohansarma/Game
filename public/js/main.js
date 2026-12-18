@@ -1676,7 +1676,7 @@ function hubGames() {
 /** Shell Swap first, then the games you play most (or a good starter set), at most 8 incl. the hot game. */
 function featuredGames(games, hot) {
   const s = load();
-  const starters = ['tidepop', 'wordreef', 'solitaire', 'carrom', 'teenpatti', 'slicesplash', 'eightball', 'shadowtide', 'reefrush', 'quiz', 'ludo', 'chess', 'eels'];
+  const starters = ['tidepop', 'wordreef', 'solitaire', 'carrom', 'teenpatti', 'slicesplash', 'eightball', 'bluff', 'shadowtide', 'reefrush', 'quiz', 'ludo', 'chess', 'eels'];
   const score = (g) => (s.played?.[g.id] || 0) * 10 + (starters.includes(g.id) ? 9 - starters.indexOf(g.id) : 0);
   const pick = [games.find((g) => g.id === 'tidepop'), ...games.filter((g) => g.id !== 'tidepop').sort((a, b) => score(b) - score(a))].filter(Boolean).slice(0, 8);
   if (hot && !pick.includes(hot)) pick[pick.length - 1] = hot;
@@ -2274,7 +2274,7 @@ function applyTable(el, id) {
   const on = id === 'chess' || id === 'ludo' || id === 'bluff' || id === 'carrom';
   el.classList.toggle('table-mode', on);
   el.classList.toggle('ludo-clean', id === 'ludo');
-  el.classList.toggle('table-hud', id === 'ludo' || id === 'chess');
+  el.classList.toggle('table-hud', id === 'ludo' || id === 'chess' || id === 'bluff');
   el.classList.toggle('bluff-clean', id === 'bluff');
   // the canvas games fill the whole screen: a slim floating HUD on top, buttons floating at the bottom
   el.classList.toggle('immersive', IMMERSIVE.has(id));
