@@ -2784,18 +2784,23 @@ async function bluffOnlineMenu() {
 async function bluffCreate() {
   const saved = load().bluffOnlineOpts || {};
   let size = saved.size || 4, bots = saved.bots ?? true, fours = !!saved.fours, skill = saved.skill ?? 0.6;
-  const r = await modal(`<h2>➕ New Bluff table</h2>
-    <h3>Seats at the table</h3>
-    <div class="seg" id="bo-size">${[2, 3, 4].map((n) => `<button class="seg-btn ${n === size ? 'on' : ''}" data-n="${n}">${n} seats</button>`).join('')}</div>
-    <label class="rule"><input type="checkbox" id="bo-bots" ${bots ? 'checked' : ''}><span><b>🤖 Fill empty seats with bots</b><span class="small muted">Otherwise the table is just the people who joined</span></span></label>
-    <div class="seg bluff-skill" id="bo-skill">${BLUFF_SKILLS.map(([l, v]) => `<button class="seg-btn ${v === skill ? 'on' : ''}" data-s="${v}">${l} bots</button>`).join('')}</div>
-    <label class="rule"><input type="checkbox" id="bo-fours" ${fours ? 'checked' : ''}><span><b>🂡 Four of a kind is discarded</b><span class="small muted">House rule – off in the standard rules</span></span></label>`, {
-    buttons: [{ label: '▶ Create the table', value: 'go', cls: 'green' }, { label: 'Back', value: null, cls: 'ghost' }],
+  // one row per decision: seats, who fills the gaps (Off / Easy / Normal / Sharp), one house rule
+  const botOpts = [['Off', -1], ...BLUFF_SKILLS];
+  const botVal = () => (bots ? skill : -1);
+  const r = await modal(`<h2>New Bluff table</h2>
+    <h3>Seats</h3>
+    <div class="seg seg-fill" id="bo-size">${[2, 3, 4].map((n) => `<button class="seg-btn ${n === size ? 'on' : ''}" data-n="${n}">${n}</button>`).join('')}</div>
+    <h3>Bots in empty seats</h3>
+    <div class="seg seg-fill" id="bo-skill">${botOpts.map(([l, v]) => `<button class="seg-btn ${v === botVal() ? 'on' : ''}" data-s="${v}">${l}</button>`).join('')}</div>
+    <label class="rule rule-compact"><input type="checkbox" id="bo-fours" ${fours ? 'checked' : ''}><span><b>Discard four of a kind</b><span class="small muted">House rule</span></span></label>`, {
+    buttons: [{ label: '▶ Create the table', value: 'go', cls: 'green' }],
     onOpen: (sheet) => {
       for (const b of $$('#bo-size .seg-btn', sheet)) b.onclick = () => { size = Number(b.dataset.n); $$('#bo-size .seg-btn', sheet).forEach((x) => x.classList.toggle('on', x === b)); sfx.tap(); };
-      for (const b of $$('#bo-skill .seg-btn', sheet)) b.onclick = () => { skill = Number(b.dataset.s); $$('#bo-skill .seg-btn', sheet).forEach((x) => x.classList.toggle('on', x === b)); sfx.tap(); };
-      $('#bo-bots', sheet).onchange = (e) => { bots = e.target.checked; $('#bo-skill', sheet).style.opacity = bots ? 1 : 0.45; };
-      $('#bo-skill', sheet).style.opacity = bots ? 1 : 0.45;
+      for (const b of $$('#bo-skill .seg-btn', sheet)) b.onclick = () => {
+        const v = Number(b.dataset.s);
+        bots = v >= 0; if (bots) skill = v;
+        $$('#bo-skill .seg-btn', sheet).forEach((x) => x.classList.toggle('on', x === b)); sfx.tap();
+      };
       $('#bo-fours', sheet).onchange = (e) => { fours = e.target.checked; };
     },
   });

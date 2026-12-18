@@ -368,6 +368,9 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
 .seg-btn small { font-weight: 600; font-size: .7rem; opacity: .8; }
 .seg-btn.on { background: var(--gold); color: #4a2a00; border-color: var(--gold); }
 .sheet h3 { margin: 12px 0 6px; font-size: .95rem; }
+.seg-fill { flex-wrap: nowrap; }
+.seg-fill .seg-btn { flex: 1 1 0; min-width: 0; white-space: nowrap; }
+.modal .sheet .rule-compact { margin-top: 14px; align-items: center; }
 .side-w { --c: #f5efe2; }
 .side-b { --c: #3a3740; }
 .colour-btn small { font-size: .7rem; font-weight: 600; opacity: .8; }
