@@ -173,12 +173,17 @@ export default class QuizView {
       const box = this.el.querySelector('.quiz-learn');
       box.hidden = false;
       box.innerHTML = `<div class="quiz-learn-in ${res.right ? 'ok' : 'bad'}"><b>${res.right ? '✅ Nice!' : '💡 Learn it:'}</b> <button class="quiz-say" data-say aria-label="Hear it">🔊</button>
-        <div class="lw">${esc(learn.word)}</div><div class="lm">${esc(learn.meaning)}</div><div class="le">“${esc(learn.example)}”</div>
-        <button class="btn sm green" data-next>${this.sim.over ? 'See my score' : 'Next ▶'}</button></div>`;
+        <div class="lw">${esc(learn.word)}</div><div class="lm">${esc(learn.meaning)}</div><div class="le">“${esc(learn.example).replace(new RegExp(`\\b(${learn.word}\\w*)`, 'i'), '<mark>$1</mark>')}”</div>
+        <button class="btn sm green" data-next>${this.sim.over ? 'See my score' : 'Next ▶'}${res.right && !this.sim.over ? '<i class="auto"></i>' : ''}</button></div>`;
       this.pending = true;
       this.qForSay = learn.word;
       requestAnimationFrame(() => { this.el.scrollTop = this.el.scrollHeight; });
       this.saveWord(learn.word, res.right);
+      // a word you knew moves on by itself (tap the card to stay); a miss waits for Next
+      if (res.right && !this.sim.over) {
+        this.timer = setTimeout(() => this.advance(), 1800);
+        box.querySelector('.quiz-learn-in').onclick = (e) => { if (!e.target.closest('[data-next],[data-say]')) { clearTimeout(this.timer); box.querySelector('.auto')?.remove(); } };
+      }
       return;
     }
     this.pending = true;
@@ -190,6 +195,7 @@ export default class QuizView {
     try {
       const k = 'tidepop-wordbook';
       const book = JSON.parse(localStorage.getItem(k) || '{}');
+      if (!book[word]) this.sim.newWords = (this.sim.newWords || 0) + 1;
       const w = book[word] || { seen: 0, right: 0 };
       w.seen++; if (right) w.right++;
       book[word] = w;

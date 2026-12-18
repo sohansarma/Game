@@ -84,6 +84,13 @@ export default class EightballView {
     canvas.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
     window.addEventListener('pointercancel', this.onUp);
+    this.onWheel = (e) => { if (this.myAim) { e.preventDefault(); this.nudge(Math.sign(e.deltaY) * (e.shiftKey ? 5 : 1)); } };
+    this.onKey = (e) => {
+      if (document.querySelector('.modal.open') || !this.myAim) return;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); this.nudge((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 8 : 1)); }
+    };
+    canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    window.addEventListener('keydown', this.onKey);
     canvas.style.touchAction = 'none';
     this.last = performance.now();
     this.loop = this.loop.bind(this);
@@ -104,6 +111,8 @@ export default class EightballView {
     this.canvas.removeEventListener('pointermove', this.onMove);
     window.removeEventListener('pointerup', this.onUp);
     window.removeEventListener('pointercancel', this.onUp);
+    this.canvas.removeEventListener('wheel', this.onWheel);
+    window.removeEventListener('keydown', this.onKey);
   }
 
   // ------------------------------------------------------------ layout
@@ -267,55 +276,80 @@ export default class EightballView {
 
   pointerDown(e) {
     if (this.sim.over || document.querySelector('.modal.open')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (this.mode && this.pid !== undefined && this.pid !== e.pointerId) return; // one finger at a time
     const p = this.local(e);
+    this.pid = e.pointerId;
     try { this.canvas.setPointerCapture?.(e.pointerId); } catch { /* pointer already gone */ }
     if (this.spinOpen) { this.mode = 'spin'; this.setSpin(p, true); return; }
     if (this.myAim) {
-      if (this.inBox(p, this.powerBox, 10)) { this.mode = 'power'; this.powerY0 = p.y; this.power = 0; return; }
-      if (Math.hypot(p.x - this.spinBtn.x, p.y - this.spinBtn.y) < this.spinBtn.r + 10) { this.spinOpen = true; sfx.tap(); return; }
-      if (this.inBox(p, this.wheelBox, 8)) { this.mode = 'fine'; this.fineY = p.y; return; }
+      if (this.inBox(p, this.powerBox, 2)) { this.mode = 'power'; this.setPower(p); return; }
+      if (Math.hypot(p.x - this.spinBtn.x, p.y - this.spinBtn.y) < this.spinBtn.r + 4) { this.spinOpen = true; sfx.tap(); this.mode = null; return; }
+      if (this.inBox(p, this.wheelBox, 2)) { this.mode = 'fine'; this.fineY = p.y; return; }
+      const c = this.cueBall();
+      const near = c ? Math.hypot(p.x - this.tx(c.x), p.y - this.ty(c.y)) : 999;
+      // ball in hand: you can still pick the cue ball up again until you shoot
+      if (this.rack.moveable && near < R * this.k + 14) { this.mode = 'place'; this.pointer = this.toWorld(p); return; }
       // aiming: a tap points the cue at that spot; a drag turns it smoothly with your finger
-      this.mode = 'aim'; this.aimStart = p; this.aimMoved = false; this.aimPrev = this.fingerAngle(p); return;
+      this.mode = 'aim'; this.aimStart = p; this.aimMoved = false; this.aimLast = p; return;
     }
     if (this.myPlace) { this.mode = 'place'; this.pointer = this.toWorld(p); }
   }
   pointerMove(e) {
-    if (!this.mode) return;
+    if (!this.mode || e.pointerId !== this.pid) return;
     const p = this.local(e);
     if (this.mode === 'aim' && this.myAim) {
       if (!this.aimMoved && Math.hypot(p.x - this.aimStart.x, p.y - this.aimStart.y) < 6) return;
       this.aimMoved = true;
-      const a = this.fingerAngle(p);
-      let d = a - this.aimPrev;
-      while (d > Math.PI) d -= Math.PI * 2;
-      while (d < -Math.PI) d += Math.PI * 2;
-      this.aimPrev = a;
-      // close to the cue ball a finger sweeps through big angles: slow the cue down there
-      const c = this.cueBall(), dist = c ? Math.hypot(p.x - this.tx(c.x), p.y - this.ty(c.y)) : 200;
-      this.turn(d * clamp(dist / 160, 0.25, 1));
+      const c = this.cueBall();
+      const last = this.aimLast;
+      this.aimLast = p;
+      if (!c) return;
+      // turn by the finger's sideways movement around the cue ball: the same rate everywhere
+      // (≈0.12° per pixel), so dragging close to the ball is no twitchier than far away
+      const bx = this.tx(c.x), by = this.ty(c.y);
+      let rx = last.x - bx, ry = last.y - by;
+      const rl = Math.hypot(rx, ry);
+      if (rl < 25) return; // right over the cue ball the direction means nothing
+      rx /= rl; ry /= rl;
+      const side = rx * (p.y - last.y) - ry * (p.x - last.x);
+      this.turn(clamp(side * 0.0021, -0.12, 0.12));
     }
-    else if (this.mode === 'fine' && this.myAim) { this.turn((p.y - this.fineY) * 0.0016); this.wheelRoll += p.y - this.fineY; this.fineY = p.y; }
-    else if (this.mode === 'power' && this.myAim) {
-      const pw = clamp((p.y - this.powerY0) / (this.powerBox.h * 0.9), 0, 1);
-      if (Math.floor(pw * 10) > Math.floor(this.power * 10)) haptic(4);
-      this.power = pw;
-    } else if (this.mode === 'place') this.pointer = this.toWorld(p);
+    else if (this.mode === 'fine' && this.myAim) { this.turn((p.y - this.fineY) * 0.0003); this.wheelRoll += p.y - this.fineY; if (Math.floor(this.wheelRoll / 9) !== Math.floor((this.wheelRoll - (p.y - this.fineY)) / 9)) haptic(3); this.fineY = p.y; }
+    else if (this.mode === 'power' && this.myAim) this.setPower(p);
+    else if (this.mode === 'place') this.pointer = this.toWorld(p);
     else if (this.mode === 'spin') this.setSpin(p, false);
   }
+  /** The power bar follows your finger: top = nothing (cancel), bottom = this cue's hardest hit. */
+  setPower(p) {
+    const pb = this.powerBox;
+    const raw = clamp((p.y - pb.y) / pb.h, 0, 1);
+    const pw = raw < 0.08 ? 0 : (raw - 0.08) / 0.92;
+    if (Math.floor(pw * 10) !== Math.floor(this.power * 10)) haptic(4);
+    this.power = pw;
+  }
   pointerUp(e) {
-    if (!this.mode) return;
+    if (!this.mode || (e.pointerId !== undefined && e.pointerId !== this.pid)) return;
     const m = this.mode;
     this.mode = null;
-    if (m === 'aim' && !this.aimMoved && this.myAim) { this.aimAt(this.toWorld(this.local(e))); sfx.tap(); return; }
+    this.pid = undefined;
+    if (m === 'aim' && !this.aimMoved && this.myAim) {
+      // a tap points at that spot – but not right next to the cue ball, where it would be a guess
+      const p = this.local(e), c = this.cueBall();
+      if (c && Math.hypot(p.x - this.tx(c.x), p.y - this.ty(c.y)) > 45) { this.aimAt(this.toWorld(p)); sfx.tap(); }
+      return;
+    }
     if (m === 'power') {
-      if (this.power >= 0.03 && this.myAim) this.fire(this.power);
+      if (this.power >= 0.02 && this.myAim) this.fire(this.power);
       else this.power = 0;
-    } else if (m === 'place' && this.myPlace) {
+    } else if (m === 'place' && (this.myPlace || (this.myAim && this.rack.moveable))) {
       const p = this.toWorld(this.local(e));
       if (this.sim.place(p.x, p.y)) { this.disp.balls[0] = [Math.round(p.x), Math.round(p.y)]; this.prevPos[0] = [p.x, p.y]; sfx.card(); this.pullEvents(); this.pointer = null; this._ck = ''; this.renderControls(); }
-      else { sfx.bad(); this.hint = this.rack.breakShot ? 'Behind the line, please' : "Can't place it there"; this.hintAt = p; setTimeout(() => { this.hint = ''; }, 1500); }
-    } else if (m === 'spin' && this.spinOut) { this.spinOpen = false; }
+      else { sfx.bad(); this.pointer = null; this.hint = this.rack.breakShot ? 'Behind the line, please' : "Can't place it there"; this.hintAt = p; setTimeout(() => { this.hint = ''; }, 1500); }
+    } else if (m === 'spin') { if (this.spinOut) this.spinOpen = false; else setTimeout(() => { if (!this.mode) this.spinOpen = false; }, 250); }
   }
+  /** Mouse wheel / arrow keys: fine aim on a computer. */
+  nudge(steps) { if (this.myAim) { this.turn(steps * 0.0006); this.wheelRoll += steps * 3; } }
   spinCentre() { return { x: this.W / 2, y: this.oy + TH * this.k * 0.45, r: Math.min(this.W * 0.3, 110) }; }
   setSpin(p, down) {
     const c = this.spinCentre();
@@ -324,7 +358,7 @@ export default class EightballView {
     this.spinOut = false;
     const lim = this.aids.spin;
     let x = dx, y = -dy; const l = Math.hypot(x, y); if (l > lim) { x *= lim / l; y *= lim / l; }
-    this.spin = [Math.abs(x) < 0.1 ? 0 : x, Math.abs(y) < 0.1 ? 0 : y];
+    this.spin = Math.hypot(x, y) < 0.06 ? [0, 0] : [x, y];
     if (down) sfx.tap();
   }
   /** Angle of a screen point around the cue ball. */
@@ -363,7 +397,7 @@ export default class EightballView {
 
   renderControls() {
     if (this.destroyed) return;
-    const key = [this.myAim, this.myPlace, this.idle, this.sim.over, this.sim.pendingNext, this.rack.winner, !!this.playing, !!this.botAnim, this.rack.turn].join('|');
+    const key = [this.rack.moveable, this.myAim, this.myPlace, this.idle, this.sim.over, this.sim.pendingNext, this.rack.winner, !!this.playing, !!this.botAnim, this.rack.turn].join('|');
     if (key === this._ck) return;
     this._ck = key;
     const bot = `${this.sim.bot.icon} ${this.sim.bot.name.split(' ')[0]}`;
@@ -371,13 +405,13 @@ export default class EightballView {
       const retry = this.rack.winner === 1;
       this.controls.innerHTML = `<div class="pl-controls"><button class="btn green pl-next" data-a="next">${retry ? `Try again vs ${bot} ▶` : `Next: ${bot} ▶`}</button></div>`;
     } else if (this.myAim) {
-      this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">Drag to turn the cue · tap to point it · pull the cue on the left down to shoot</div><button class="btn sm ghost pl-cue" data-a="cue" aria-label="Change cue">🎱 ${this.cue.name}</button></div>`;
+      this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">${this.rack.moveable ? 'Drag the cue ball to move it · ' : ''}Drag to aim · pull the cue down to shoot</div><button class="btn sm ghost pl-cue" data-a="cue" aria-label="Change cue: ${this.cue.name}">🎱 Cue</button></div>`;
     } else if (this.myPlace) {
       this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">${this.rack.breakShot ? '🎱 Drag the cue ball behind the line and let go' : '✋ Ball in hand · drag it anywhere and let go'}</div></div>`;
     } else {
       this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">${this.sim.over ? '' : this.botAnim || (this.playing && this.playing.side === 1) ? `${bot} is shooting…` : this.rack.turn === 1 && this.rack.winner < 0 ? `${bot} is lining up…` : ''}</div></div>`;
     }
-    for (const b of this.controls.querySelectorAll('[data-a="cue"]')) b.onclick = async () => { await cueShop(); if (!this.destroyed) { this.setCue(myCue()); this.spin = this.spin.map((v) => clamp(v, -this.aids.spin, this.aids.spin)); this._ck = ''; this.renderControls(); } };
+    for (const b of this.controls.querySelectorAll('[data-a="cue"]')) b.onclick = async () => { await cueShop(); if (!this.destroyed) { this.setCue(myCue()); const l = Math.hypot(this.spin[0], this.spin[1]); if (l > this.aids.spin) this.spin = this.spin.map((v) => (v * this.aids.spin) / l); this._ck = ''; this.renderControls(); } };
     for (const b of this.controls.querySelectorAll('[data-a="next"]')) b.onclick = () => { if (this.sim.nextRack()) { this.pullEvents(); this._ck = ''; this.renderControls(); } };
   }
 
@@ -401,7 +435,8 @@ export default class EightballView {
       if (e.side === 1) {
         // the bot lines up its cue, pulls back and strikes – then the shot plays
         const fast = this.reduced ? 0.35 : 1;
-        this.botAnim = { e, t0: now, from: this.aim.slice(), to: [e.aim.dx / 10000, e.aim.dy / 10000], pow: clamp((e.aim.power || 700) / 1000, 0.2, 1), aimMs: BOT_AIM_MS * fast, pullMs: BOT_PULL_MS * fast };
+        const ta = Math.atan2(e.aim.dy, e.aim.dx) + 0.35 * (e.n % 2 ? 1 : -1);
+        this.botAnim = { e, t0: now, from: [Math.cos(ta), Math.sin(ta)], to: [e.aim.dx / 10000, e.aim.dy / 10000], pow: clamp((e.aim.power || 700) / 1000, 0.2, 1), aimMs: BOT_AIM_MS * fast, pullMs: BOT_PULL_MS * fast };
         this._ck = '';
       } else this.play(e);
     } else if (e.t === 'rackEnd') {
@@ -468,7 +503,7 @@ export default class EightballView {
     this.fx.update(dt);
     const mine = this.myAim || this.myPlace;
     if (mine && !this.wasMine && !this.sim.over) {
-      if (!this.banner || now - this.banner.t0 > this.banner.dur * 0.6) this.banner = { text: '🎯 Your turn', sub: this.rack.inHand ? 'Ball in hand' : '', t0: now, dur: 1000, good: true };
+      if (!this.banner || now - this.banner.t0 > this.banner.dur * 0.6) this.banner = { text: '🎯 Your turn', sub: this.rack.inHand ? 'Ball in hand' : '', t0: now, dur: 750, good: true };
       haptic(10);
     }
     if (!this.myAim) this.spinOpen = false;
@@ -654,7 +689,7 @@ export default class EightballView {
     const half = (t) => lerp(w0, w1, t) / 2;
     const seg = (a, b, fill) => { ctx.fillStyle = fill; ctx.beginPath(); ctx.moveTo(a * len, -half(a)); ctx.lineTo(b * len, -half(b)); ctx.lineTo(b * len, half(b)); ctx.lineTo(a * len, half(a)); ctx.closePath(); ctx.fill(); };
     const shade = (b, c0, c1) => { const g = ctx.createLinearGradient(0, -half(b), 0, half(b)); g.addColorStop(0, c1); g.addColorStop(0.35, c0); g.addColorStop(1, c1); return g; };
-    ctx.save(); ctx.translate(5, 8); ctx.globalAlpha = 0.28; seg(0, 1, '#000'); ctx.restore(); // shadow on the cloth
+    ctx.save(); ctx.translate(5, 8); ctx.globalAlpha = 0.28 * alpha; seg(0, 1, '#000'); ctx.restore(); // shadow on the cloth
     seg(0, 0.008, L.tip);
     seg(0.008, 0.03, shade(0.03, L.fer, '#bdb59e'));
     seg(0.03, 0.62, shade(0.62, L.s0, L.s1));
@@ -685,8 +720,8 @@ export default class EightballView {
       this.cueStick(ctx, c, aim, gap, 1, BOT_CUE);
     } else if (this.strike) {
       const t = clamp((now - this.strike.t0) / STRIKE_MS, 0, 1);
-      this.cueStick(ctx, c, this.strike.aim, lerp(14 + 170 * this.strike.from, -6, ease.outCubic(t)));
-    } else if (this.myAim) this.cueStick(ctx, c, this.aim, 14 + 170 * this.power);
+      this.cueStick(ctx, c, this.strike.aim, lerp(14 + 380 * this.strike.from, -6, ease.outCubic(t)));
+    } else if (this.myAim) this.cueStick(ctx, c, this.aim, 14 + 380 * this.power);
     else if (this.follow) {
       // follow-through: the cue carries on a little past where the ball was, then fades away
       const f = this.follow, t = (now - f.t0) / FOLLOW_MS;
@@ -702,16 +737,20 @@ export default class EightballView {
     ctx.save();
     ctx.fillStyle = 'rgba(8,12,22,0.66)'; roundRect(ctx, pb.x, pb.y, pb.w, pb.h, 12); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.2)'; ctx.lineWidth = 1; ctx.stroke();
-    const fillH = pb.h * this.power;
+    const fillH = pb.h * (0.08 + 0.92 * this.power) * (this.power > 0 ? 1 : 0);
     if (fillH > 0) {
       const g = ctx.createLinearGradient(0, pb.y, 0, pb.y + pb.h); g.addColorStop(0, '#7cff9b'); g.addColorStop(0.6, '#ffd45e'); g.addColorStop(1, '#ff5a5a');
       ctx.save(); roundRect(ctx, pb.x, pb.y, pb.w, pb.h, 12); ctx.clip(); ctx.globalAlpha = 0.6; ctx.fillStyle = g; ctx.fillRect(pb.x, pb.y, pb.w, fillH); ctx.restore();
     }
-    // a little cue that slides down as you pull
-    const cy = pb.y + 10 + fillH * 0.9, ch = pb.h * 0.5;
-    ctx.fillStyle = '#f1d49a'; roundRect(ctx, cx - 3, cy, 6, ch, 3); ctx.fill();
-    ctx.fillStyle = '#3d8bd9'; roundRect(ctx, cx - 3, cy - 2, 6, 5, 2); ctx.fill();
-    ctx.fillStyle = '#3a1d0e'; roundRect(ctx, cx - 4, cy + ch * 0.6, 8, ch * 0.4, 3); ctx.fill();
+    // a little cue (your cue's colours) whose tip sits under your finger, kept inside the bar
+    const L = this.cue.c, ch = pb.h * 0.9, cy = pb.y + 6 + fillH * 0.92;
+    ctx.save(); roundRect(ctx, pb.x, pb.y, pb.w, pb.h, 12); ctx.clip();
+    ctx.fillStyle = L.s0; roundRect(ctx, cx - 3, cy, 6, ch, 3); ctx.fill();
+    ctx.fillStyle = L.tip; roundRect(ctx, cx - 3, cy - 2, 6, 5, 2); ctx.fill();
+    ctx.fillStyle = L.b0; roundRect(ctx, cx - 4, cy + ch * 0.6, 8, ch * 0.4, 3); ctx.fill();
+    ctx.restore();
+    // the top strip cancels
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(pb.x + 4, pb.y + pb.h * 0.08); ctx.lineTo(pb.x + pb.w - 4, pb.y + pb.h * 0.08); ctx.stroke(); ctx.setLineDash([]);
     ctx.restore();
     if (!this.power && (this.rack.shots?.[0] || 0) < 2 && this.sim.level === 0) {
       const p = 0.5 + 0.5 * Math.sin(now / 220);
@@ -721,7 +760,7 @@ export default class EightballView {
     }
     if (this.power > 0) {
       ctx.font = `900 15px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.fillStyle = '#fff';
-      const t = `${Math.round(this.power * 100)}%`; ctx.strokeText(t, pb.x + pb.w + 8, pb.y + fillH); ctx.fillText(t, pb.x + pb.w + 8, pb.y + fillH);
+      const t = `${Math.round(this.power * this.aids.power * 100)}%`; ctx.strokeText(t, pb.x + pb.w + 8, pb.y + fillH); ctx.fillText(t, pb.x + pb.w + 8, pb.y + fillH);
     }
     // fine-aim wheel
     const wb = this.wheelBox;
@@ -845,7 +884,9 @@ export function hud(sim) {
 export const HOW = `<div class="tip">🎱 <b>8-ball:</b> pocket all your balls (solids 1–7 or stripes 9–15 – whichever you pot first), then sink the <b>8</b> to win the rack.</div>
 <div class="tip">🎯 <b>Drag</b> anywhere on the table and the cue turns with your finger (slower near the cue ball, for precision); <b>tap</b> a spot to point straight at it. Roll the <b>FINE</b> wheel on the right for tiny adjustments.</div>
 <div class="tip">🎱 <b>Cues:</b> tap the cue button under the table to open the rack. Each cue trades <b>Aim</b> (guide length), <b>Force</b> (hardest hit) and <b>Spin</b> (how far off-centre you can strike). Every hall on the ladder has its own table.</div>
-<div class="tip">💪 <b>Pull the cue</b> on the left edge down – further is harder – and <b>let go</b> to shoot. Slide back up to the top to cancel.</div>
+<div class="tip">💪 <b>Pull the cue</b> on the left edge down – the further down, the harder – and <b>let go</b> to shoot. Slide back up into the top strip to cancel. On a computer, the mouse wheel or ← → keys fine-tune the aim.</div>
+<div class="tip">🎳 Balls slide first and then <b>roll</b>: a plain hit lets the cue ball follow on a little, a hard hit stuns it, and spin takes over from there.</div>
 <div class="tip">🌀 Tap the <b>cue ball</b> in the top corner for spin: hit high for <b>follow</b>, low for <b>draw</b> (back spin), left/right to bend the bounce off cushions.</div>
+<div class="tip">✋ With <b>ball in hand</b> you can pick the cue ball up and move it again as often as you like until you shoot.</div>
 <div class="tip">❌ <b>Fouls</b> give your opponent <b>ball in hand</b>: scratching, hitting the wrong ball first (the aim turns red), missing everything, or no ball touching a cushion after contact. Sink the 8 early and you lose the rack!</div>
 <div class="tip">🪜 Win a rack to face a sharper sea bot – eight of them, up to the Leviathan. You have <b>❤️❤️❤️ three lives</b>: a lost rack costs one and you get a rematch. Faster, cleaner wins score more.</div>`;

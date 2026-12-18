@@ -34,6 +34,13 @@ export const FOOT = { x: TW / 2, y: TH * 0.27 };
 
 const SUB = 3, ROLL = 0.9992, DEC = 0.05, STOP = 0.07;
 const WALL_E = 0.8, BALL_E = 0.96, MAX_TICKS = 1800, MAX_SHOTS = 70;
+// Natural roll. A struck cue ball first slides, then friction turns that into rolling the further
+// it travels (a hard shot slides for longer). `roll` is its spin along the way it's going:
+// 0 = sliding (stun), 1 = rolling naturally, >1 extra top spin, <0 back spin. When it hits a ball,
+// that spin grips the cloth and pulls it on along its old line: final = 5/7·after + 2/7·roll·before,
+// eased in over a few ticks, so the cue ball follows through and curves off cut shots like a real one.
+const GRIP = 2 / 7, EASE = 0.22, SPIN_MAX = 1.6;
+const slideLen = (sp) => 150 + 1.2 * sp * sp;
 
 export const isSolid = (id) => id >= 1 && id <= 7;
 export const isStripe = (id) => id >= 9 && id <= 15;
@@ -82,7 +89,7 @@ export class Table {
     place.forEach((p, i) => { const b = this.balls[assign.get(i)]; b.x = p.x; b.y = p.y; b.vx = b.vy = 0; b.on = true; });
     const cue = this.balls[0];
     cue.x = TW / 2; cue.y = HEAD_Y + 180; cue.vx = cue.vy = 0; cue.on = true;
-    this.balls[0].top = 0; this.balls[0].side = 0;
+    this.balls[0].side = 0; this.balls[0].fx = 0; this.balls[0].fy = 0;
   }
 
   get moving() { return this.balls.some((b) => b.on && (b.vx !== 0 || b.vy !== 0)); }
@@ -97,15 +104,20 @@ export class Table {
     const [ux, uy] = norm(dx, dy);
     const speed = speedFor(power);
     cue.vx = ux * speed; cue.vy = uy * speed;
-    cue.top = sy / 100; cue.side = sx / 100;
+    cue.side = sx / 100;
+    cue.roll0 = (sy / 100) * SPIN_MAX; cue.slid = 0; cue.slideL = slideLen(speed); cue.fx = 0; cue.fy = 0;
     this.events = [];
     const res = { first: 0, pocketed: [], cushion: false, scratch: false, ticks: 0, hits: 0 };
     const balls = this.balls;
-    let trav = 0;
     for (let t = 0; t < MAX_TICKS; t++) {
+      // the cue ball's spin taking hold after a contact
+      if (cue.on && (cue.fx !== 0 || cue.fy !== 0)) {
+        cue.vx += cue.fx * EASE; cue.vy += cue.fy * EASE; cue.fx -= cue.fx * EASE; cue.fy -= cue.fy * EASE;
+        if (cue.fx * cue.fx + cue.fy * cue.fy < 0.0004) { cue.vx += cue.fx; cue.vy += cue.fy; cue.fx = 0; cue.fy = 0; }
+      }
       for (let s = 0; s < SUB; s++) {
         for (const b of balls) if (b.on && (b.vx !== 0 || b.vy !== 0)) { b.x += b.vx / SUB; b.y += b.vy / SUB; }
-        if (!res.first && cue.on) trav += Math.sqrt(cue.vx * cue.vx + cue.vy * cue.vy) / SUB;
+        if (cue.on) cue.slid += Math.sqrt(cue.vx * cue.vx + cue.vy * cue.vy) / SUB;
         // ball–ball
         for (let i = 0; i < 16; i++) {
           const a = balls[i];
@@ -122,23 +134,19 @@ export class Table {
             const over = (2 * R - d) / 2;
             a.x -= nx * over; a.y -= ny * over; b.x += nx * over; b.y += ny * over;
             if (rv <= 0) continue;
-            // the cue ball's first touch: remember who, and apply top/back spin
+            // the cue ball's first touch: remember who
             const cueHit = a.id === 0 ? b : b.id === 0 ? a : null;
-            let pre = null;
-            if (cueHit && !res.first) {
-              res.first = cueHit.id;
-              const c = balls[0], sp = Math.sqrt(c.vx * c.vx + c.vy * c.vy);
-              pre = sp > 0 ? [c.vx / sp, c.vy / sp, sp] : null;
-            }
+            if (cueHit && !res.first) res.first = cueHit.id;
+            const c = balls[0], pvx = c.vx + c.fx, pvy = c.vy + c.fy; // its velocity before, spin still to come included
             const j2 = (rv * (1 + BALL_E)) / 2;
             a.vx -= j2 * nx; a.vy -= j2 * ny; b.vx += j2 * nx; b.vy += j2 * ny;
             res.hits++;
             this.events.push({ t: 'hit', tick: t, a: a.id, b: b.id, v: rv, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-            if (pre && balls[0].top) {
-              const c = balls[0];
-              const fade = Math.max(0.3, 1 - trav / 2400);
-              c.vx += pre[0] * pre[2] * c.top * 0.42 * fade; c.vy += pre[1] * pre[2] * c.top * 0.42 * fade;
-              c.top = 0;
+            if (cueHit) {
+              // spin left on the cue ball by now: it drifts from what you put on it towards natural roll
+              const roll = 1 + (c.roll0 - 1) * (c.slideL / (c.slideL + c.slid));
+              c.fx = GRIP * (roll * pvx - c.vx); c.fy = GRIP * (roll * pvy - c.vy);
+              c.roll0 = 1; c.slid = 0; // once that has taken hold it is rolling along its new line
             }
           }
         }
@@ -152,7 +160,7 @@ export class Table {
           else if (b.y > TH - R) { b.y = (TH - R) - (b.y - (TH - R)); if (b.vy > 0) { b.vy = -b.vy * WALL_E; hit = 2; if (b.id === 0 && b.side) { b.vx += b.side * Math.abs(b.vy) * 0.5; } } }
           if (hit) {
             if (res.first) res.cushion = true;
-            if (b.id === 0) b.side *= 0.55;
+            if (b.id === 0) { b.side *= 0.55; b.roll0 = 0; b.slid = 0; b.slideL = slideLen(Math.sqrt(b.vx * b.vx + b.vy * b.vy)); b.fx *= 0.3; b.fy *= 0.3; }
             this.events.push({ t: 'rail', tick: t, id: b.id, v: Math.sqrt(b.vx * b.vx + b.vy * b.vy), x: b.x, y: b.y });
           }
         }
@@ -179,7 +187,9 @@ export class Table {
       // friction: a little rolling drag plus a steady slow-down
       let any = false;
       for (const b of balls) {
-        if (!b.on || (b.vx === 0 && b.vy === 0)) continue;
+        if (!b.on) continue;
+        if (b.id === 0 && (b.fx !== 0 || b.fy !== 0)) any = true; // spin still to take hold
+        if (b.vx === 0 && b.vy === 0) continue;
         const sp = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
         const ns = sp * ROLL - DEC;
         if (ns <= STOP) { b.vx = 0; b.vy = 0; } else { b.vx *= ns / sp; b.vy *= ns / sp; any = true; }
@@ -189,6 +199,7 @@ export class Table {
       if (!any) break;
     }
     for (const b of balls) { b.vx = 0; b.vy = 0; }
+    cue.fx = 0; cue.fy = 0;
     return res;
   }
 
@@ -259,17 +270,23 @@ export class Rack {
   }
 
   place(x, y) {
-    if (!this.inHand || this.winner >= 0) return false;
-    if (!this.table.free(x, y, this.breakShot)) return false;
+    // ball in hand: place it, and you may move it again until you shoot
+    if (!(this.inHand || this.moveable) || this.winner >= 0) return false;
     const c = this.table.balls[0];
-    c.x = x; c.y = y; c.on = true; c.vx = c.vy = 0;
+    if (this.moveable) c.on = false; // don't block its own new spot
+    const ok = this.table.free(x, y, this.breakShot);
+    c.on = true;
+    if (!ok) return false;
+    c.x = x; c.y = y; c.vx = c.vy = 0;
     this.inHand = false;
+    this.moveable = true;
     return true;
   }
 
   /** Take a shot for the side whose turn it is. Returns the shot result + verdict. */
   shot(dx, dy, power, sx, sy, frames = null) {
     if (this.winner >= 0 || this.inHand) return null;
+    this.moveable = false;
     const side = this.turn;
     const t = this.table;
     const pre8 = this.onEight(side);  // judged on the table as it was before the shot
@@ -466,7 +483,7 @@ class ReefPool {
   /** Your cue-ball-in-hand placement. */
   place(x, y) {
     const r = this.rack;
-    if (!this.myTurn || !r.inHand) return false;
+    if (!this.myTurn || !(r.inHand || r.moveable)) return false;
     x = Math.round(x); y = Math.round(y);
     if (!r.place(x, y)) return false;
     this.log.push(['h', x, y]);

@@ -173,6 +173,8 @@ export class QuizRun {
     this.overReason = `${this.correct} right · best streak ${this.bestStreak}`;
   }
   resign() { this.quit(); }
+  /** End-card line: new words met this run (Word Wise keeps a word book on the device). */
+  summary() { return this.newWords ? `📚 +${this.newWords} new word${this.newWords === 1 ? '' : 's'} in your word book` : ''; }
   /** For the end card: a few questions you missed, with the right answer. */
   review() { return this.missed.slice(-3); }
 }

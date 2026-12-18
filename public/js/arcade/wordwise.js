@@ -33,6 +33,8 @@ const clash = (a, b) => {
   const inText = (w, t) => new RegExp(`\\b${w}\\b`, 'i').test(t);
   return inText(b[0], a[1]) || inText(a[0], b[1]); // one word appears in the other's meaning
 };
+/** Part of speech, read from how the meaning is written: "to …" is a verb, "a/an/the …" a noun. */
+export const POS = WORDS.map(([w, m]) => (/^to /i.test(m) ? 'v' : /^(a|an|the) /i.test(m) || /(ity|dom|ness|ment|tion|sion|ence|ance|ship|hood)$/.test(w) ? 'n' : 'adj'));
 /** Levels in overlapping bands: mostly easy early, mostly hard late, never the same opening. */
 const banded = (rng) => WORDS.map((w, i) => ({ i, k: (w[3] - 1) * 40 + rng.next() * 70 })).sort((a, b) => a.k - b.k).map((x) => x.i);
 
@@ -43,7 +45,11 @@ export const SPEC = {
   order: banded,
   question(id, rng) {
     const [word, meaning, example, level] = WORDS[id];
-    const pool = WORDS.map((_, i) => i).filter((i) => i !== id && Math.abs(WORDS[i][3] - level) <= 1 && !clash(WORDS[id], WORDS[i]));
+    // wrong answers are the same kind of word (verb / noun / describing word) and, if possible, the
+    // same level – so grammar or a fancy look never gives the answer away
+    const ok = WORDS.map((_, i) => i).filter((i) => i !== id && !clash(WORDS[id], WORDS[i]));
+    const same = ok.filter((i) => POS[i] === POS[id]);
+    const pool = [same.filter((i) => WORDS[i][3] === level), same.filter((i) => Math.abs(WORDS[i][3] - level) <= 1), same, ok.filter((i) => Math.abs(WORDS[i][3] - level) <= 1)].find((p) => p.length >= 3);
     const others = rng.shuffle(pool).slice(0, 3).map((i) => WORDS[i]);
     const canGap = gapRe(word).test(example);
     const type = rng.int(canGap ? 3 : 2);
@@ -63,7 +69,7 @@ export default {
   maxLog: 1200,
   firstTry: true,
   shellsPer: 100,
-  milestone: 20000,
+  milestone: 25000,
   create: (seed) => new QuizRun(seed, SPEC),
   replay: quizReplay(SPEC),
   checkTiming: quizTiming,

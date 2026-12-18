@@ -66,6 +66,10 @@ export async function cueShop() {
     if (!c) return;
     if (!owned(c.id)) {
       if (load().shells < c.price) { sfx.bad(); toast(`You need ${fmt(c.price - load().shells)} more 🐚`); continue; }
+      const yes = await modal(`<h2>Buy ${esc(c.name)}?</h2>${cueArt(c.c)}<p class="small">${esc(c.blurb)}</p><p>For <b>${fmt(c.price)} 🐚</b> (you have ${fmt(load().shells)})</p>`, {
+        buttons: [{ label: `Buy for ${fmt(c.price)} 🐚`, value: true, cls: 'green' }, { label: 'Not now', value: false, cls: 'ghost' }], row: true,
+      });
+      if (!yes) continue;
       update((d) => { d.shells -= c.price; d.cues = { ...(d.cues || {}), owned: { ...(d.cues?.owned || {}), [c.id]: 1 }, on: c.id }; });
       sfx.coin(); haptic(20); toast(`🎱 ${c.name} is yours!`);
     } else {

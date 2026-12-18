@@ -2220,6 +2220,24 @@ async function arcadeHow(id) {
 /** What the main Play button starts, said the same way for every game. */
 const PLAY_MODE = { chess: 'bot ladder', ludo: 'league vs bots', bluff: 'league vs 3 bots', teenpatti: '15 hands vs 3 bots', reefrush: '5 rounds vs 3 bots', eightball: 'bot ladder', shadowtide: 'fighter ladder', carrom: 'boards vs a bot', tictac: 'tables vs bots' };
 
+/** Word Wise's word book: every word you've met, the shaky ones first. */
+async function wordBook() {
+  const { WORDS } = await import('./arcade/words-bank.js');
+  let book = {};
+  try { book = JSON.parse(localStorage.getItem('tidepop-wordbook') || '{}'); } catch { /* private mode */ }
+  const mastered = (w) => w.right >= 2 && w.right / w.seen >= 0.7;
+  const met = WORDS.filter(([w]) => book[w]).map(([w, m, ex]) => ({ w, m, ex, ...book[w] }));
+  met.sort((a, b) => Number(mastered(a)) - Number(mastered(b)) || a.right / a.seen - b.right / b.seen);
+  const nMast = met.filter(mastered).length;
+  const say = (word) => { try { const u = new SpeechSynthesisUtterance(word); u.lang = 'en-IN'; u.rate = 0.85; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch { /* no speech */ } };
+  await modal(`<h2>📚 My words</h2>
+    <p class="small">⭐ <b>${nMast}</b> mastered · 🌱 <b>${met.length - nMast}</b> still learning · 🔒 <b>${WORDS.length - met.length}</b> to discover</p>
+    <div class="wordbook">${met.length ? met.map((x) => `<div class="wb"><span>${mastered(x) ? '⭐' : '🌱'}</span><div><b>${esc(x.w)}</b><small>${esc(x.m)}</small></div><button class="icon-btn" data-say="${esc(x.w)}" aria-label="Hear ${esc(x.w)}">🔊</button></div>`).join('') : '<p class="muted center">Play a round to start your word book!</p>'}</div>`, {
+    buttons: [{ label: 'Done', value: true, cls: 'green' }],
+    onOpen: (sheet) => { for (const b of sheet.querySelectorAll('[data-say]')) b.onclick = () => say(b.dataset.say); },
+  });
+}
+
 async function arcadeMenu(id) {
   const g = ARCADE_BY_ID[id];
   const st = arcadeStats(id);
@@ -2238,6 +2256,7 @@ async function arcadeMenu(id) {
       ...(id === 'bluff' ? [{ label: '🌐 Play online with friends', value: 'online', cls: 'blue' }, { label: '👥 Pass & play · 2–4 players', value: 'party', cls: 'blue' }] : []),
       ...(id === 'carrom' ? [{ label: '👥 Pass & play · 2 players', value: 'local-carrom', cls: 'blue' }] : []),
       ...(id === 'eightball' ? [{ label: '🎱 Cue rack', value: 'cues', cls: 'blue' }] : []),
+      ...(id === 'words' ? [{ label: '📚 My words', value: 'wordbook', cls: 'blue' }] : []),
       ...(id === 'eels' ? [2, 3, 4].map((n) => ({ label: `👥 Pass & play · ${n} players`, value: `local-${n}`, cls: 'blue' })) : []),
       ...(id === 'tictac' ? [{ label: '👥 Pass & play · classic', value: 'local', cls: 'blue' }, { label: '👥 Pass & play · fading shells', value: 'local-fade', cls: 'blue' }] : []),
       ...(g.board ? [{ label: '🌐 Play a friend online', value: 'friend', cls: 'blue' }] : []),
@@ -2250,6 +2269,7 @@ async function arcadeMenu(id) {
   else if (r === 'daily') playArcade(id, { daily: true });
   else if (r === 'lb') showLeaderboard(id + 'Daily');
   else if (r === 'how') { await arcadeHow(id); arcadeMenu(id); }
+  else if (r === 'wordbook') { await wordBook(); arcadeMenu(id); }
   else if (r === 'cues') { const { cueShop } = await import('./arcade/pool-cues.js'); await cueShop(); arcadeMenu(id); }
   else if (r === 'friend') versusMenu(id);
   else if (r === 'online') bluffOnlineMenu();

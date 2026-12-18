@@ -1135,3 +1135,16 @@ body:has(.screen.immersive.active) #toasts { top: 40%; }
 .cue-stat i { display: flex; gap: 2px; }
 .cue-stat b { width: 9px; height: 9px; border-radius: 2px; background: rgba(255,255,255,.15); }
 .cue-stat b.on { background: linear-gradient(#ffe27a, #f5a623); }
+/* quiz: keep the lifeline row on one line, keep the top bar visible while a word card is open */
+.quiz-life .btn.sm { padding: 7px 10px; font-size: .8rem; }
+.quiz-life .btn.sm small { font-size: .68rem; opacity: .85; }
+.quiz-layer .quiz-top { position: sticky; top: -6px; z-index: 3; padding-top: 4px; }
+.quiz-layer .quiz-timer-row { position: sticky; top: 26px; z-index: 3; }
+.quiz-learn-in mark { background: rgba(105,240,174,.45); color: inherit; border-radius: 4px; padding: 0 2px; }
+.quiz-learn-in [data-next] { position: relative; overflow: hidden; }
+.quiz-learn-in [data-next] .auto { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: rgba(255,255,255,.8); transform-origin: left; animation: quiz-auto 1.8s linear forwards; }
+@keyframes quiz-auto { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.wordbook { max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.wordbook .wb { display: flex; gap: 8px; align-items: center; background: rgba(255,255,255,.07); border-radius: 12px; padding: 8px 10px; }
+.wordbook .wb div { flex: 1; }
+.wordbook .wb small { display: block; opacity: .75; }
