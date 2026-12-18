@@ -147,9 +147,14 @@ async function boot() {
   }
   if (ch) acceptChallenge(ch);
   else {
+    // tidepop.in/?join=K7PQX (an invite sent on WhatsApp) joins that match or table at once
+    const join = (new URLSearchParams(location.search).get('join') || '').toUpperCase();
     // tidepop.in/#play-pickleball (from the game guides) opens that game's menu
     const m = /^#play-([a-z]+)$/.exec(location.hash);
-    if (m && ARCADE.some((g) => g.id === m[1])) {
+    if (validCode(join)) {
+      try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* sandboxed */ }
+      joinOnline(join);
+    } else if (m && ARCADE.some((g) => g.id === m[1])) {
       try { history.replaceState(null, '', location.pathname + location.search); } catch { /* sandboxed */ }
       arcadeMenu(m[1]);
     }
@@ -2863,6 +2868,7 @@ async function bluffLobby(code, key, first) {
     dismissable: false,
     buttons: [
       ...(first.host ? [{ label: '🃏 Deal the cards', value: 'deal', cls: 'green' }] : []),
+      { label: '💬 Invite on WhatsApp', value: 'wa', cls: 'blue' },
       { label: '📤 Share the code', value: 'share', cls: 'blue' },
       { label: first.host ? 'Close the table' : 'Leave', value: 'leave', cls: 'ghost' },
     ],
@@ -2892,8 +2898,9 @@ async function bluffLobby(code, key, first) {
   clearTimeout(timer);
   if (r === 'started') return playBluffOnline(code, key);
   if (r === 'closed') { forgetBluffTable(code); toast('The host closed the table'); return bluffOnlineMenu(); }
-  if (r === 'share') {
-    await shareText(`🃏 Play Bluff with me on Tidepop! Open Bluff → Play online → Join with code ${code}\n${location.origin}${location.pathname}?ref=bluff`);
+  if (r === 'share' || r === 'wa') {
+    const text = `🃏 Play Bluff with me on Tidepop! Tap to join my table (code ${code}):\n${inviteLink(code, 'bluff')}`;
+    if (r === 'wa') shareWhatsApp(text); else await shareText(text);
     return bluffLobby(code, key, state);
   }
   if (r === 'deal') {
@@ -3126,9 +3133,9 @@ async function createOnline(id) {
   openOnline(code, true);
 }
 
-async function joinOnline() {
-  let code = '';
-  const r = await modal(`<h2>🔑 Join a match</h2><p class="muted small">Ask your friend for their 5-letter code.</p>
+async function joinOnline(prefill = '') {
+  let code = prefill;
+  const r = prefill ? 'go' : await modal(`<h2>🔑 Join a match</h2><p class="muted small">Ask your friend for their 5-letter code.</p>
     <input id="j-code" maxlength="5" autocomplete="off" autocapitalize="characters" placeholder="ABCDE" style="text-align:center;font-size:1.6rem;letter-spacing:6px;width:100%;text-transform:uppercase">`, {
     buttons: [{ label: 'Join', value: 'go', cls: 'green' }, { label: 'Cancel', value: null, cls: 'ghost' }],
     row: true,
@@ -3151,6 +3158,7 @@ async function joinOnline() {
     openOnline(code);
   } catch (e) {
     toast(e.message || "Couldn't join that match");
+    if (prefill) return showHub();
     joinOnline();
   }
 }
@@ -3373,11 +3381,12 @@ async function playVersus(id, sim, online, extra = {}) {
 
 function shareCode(code, id) {
   const g = ARCADE_BY_ID[id];
-  modal(`<h2>${g.icon} Match created!</h2><p>Send this code to a friend. They open Tidepop → ${esc(g.title)} → Play a friend → Join.</p>
+  const text = `${g.icon} Play ${g.title} with me on Tidepop! Tap to join my match (code ${code}):\n${inviteLink(code)}`;
+  modal(`<h2>${g.icon} Match created!</h2><p>Send the invite to a friend: one tap and they're in. Or they can open Tidepop → ${esc(g.title)} → Play a friend → Join and type the code.</p>
     <div class="big-score" style="letter-spacing:8px">${code}</div>
     <p class="muted small">You can start ${id === 'chess' ? 'if you play White' : 'right away'} – their moves appear here as soon as they play.</p>`, {
-    buttons: [{ label: '📤 Share code', value: 'share', cls: 'blue' }, { label: 'Got it', value: null, cls: 'ghost' }], row: true,
-  }).then((r) => { if (r === 'share') shareText(`Play ${g.title} with me on Tidepop! Join code: ${code}\n${location.origin}${location.pathname}?ref=code`); });
+    buttons: [{ label: '💬 Invite on WhatsApp', value: 'wa', cls: 'green' }, { label: '📤 Share', value: 'share', cls: 'blue' }, { label: 'Got it', value: null, cls: 'ghost' }],
+  }).then((r) => { if (r === 'wa') shareWhatsApp(text); else if (r === 'share') shareText(text); });
 }
 
 async function versusPause(run) {
@@ -3775,6 +3784,16 @@ function wireSwitches(root) {
       sfx.tap();
     };
   }
+}
+
+/** A link that opens Tidepop and joins match/table `code` in one tap. */
+const inviteLink = (code, ref = 'code') => `${location.origin}${location.pathname}?join=${code}&ref=${ref}`;
+
+/** Opens WhatsApp (app on phones, web on computers) with `text` ready to send. */
+function shareWhatsApp(text) {
+  const kind = /ref=(\w+)/.exec(text)?.[1] || 'other';
+  api.track('share', 'wa-' + kind);
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
 }
 
 async function shareText(text) {
