@@ -60,11 +60,14 @@ const INTRO = {
   pickleball: 'Pickleball with the real rules (two-bounce rule, kitchen, side-out or rally scoring) against eight sea pros.',
 };
 
+// Cloudflare serves about.html at /about (and redirects the .html address), so
+// canonical links and the sitemap use the clean form.
+const clean = (file) => file.replace(/index\.html$/, '').replace(/\.html$/, '');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const NAV = [['/games/', 'Games'], ['/about.html', 'About'], ['/contact.html', 'Contact'], ['/privacy.html', 'Privacy']];
 
 function page({ file, title, description, body, depth = 0, current = '' }) {
-  const url = SITE + '/' + file.replace(/index\.html$/, '');
+  const url = SITE + '/' + clean(file);
   const up = depth ? '../' : '';
   return `<!doctype html>
 <html lang="en">
@@ -354,7 +357,7 @@ add('privacy.html', page({
 const urls = ['', 'games/', ...games.map((g) => `games/${g.id}.html`), 'about.html', 'contact.html', 'privacy.html', 'terms.html'];
 add('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.map((u) => `  <url><loc>${SITE}/${u}</loc></url>`).join('\n')}
+${urls.map((u) => `  <url><loc>${SITE}/${clean(u)}</loc></url>`).join('\n')}
 </urlset>
 `);
 

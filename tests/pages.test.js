@@ -23,7 +23,7 @@ test('every game has a guide page in the sitemap', () => {
   const sitemap = PAGES.get('sitemap.xml');
   for (const g of ARCADE) {
     assert.ok(PAGES.has(`games/${g.id}.html`), `guide for ${g.id}`);
-    assert.ok(sitemap.includes(`/games/${g.id}.html`), `${g.id} in sitemap`);
+    assert.ok(sitemap.includes(`/games/${g.id}</loc>`), `${g.id} in sitemap`);
     assert.ok(PAGES.get(`games/${g.id}.html`).includes(`href="/#play-${g.id}"`), `play link for ${g.id}`);
   }
   assert.match(readFileSync(path.join(ROOT, 'robots.txt'), 'utf8'), /Sitemap: https:\/\/tidepop\.in\/sitemap\.xml/);
