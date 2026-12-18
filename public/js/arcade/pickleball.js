@@ -55,12 +55,12 @@ export const netH = (x) => { const u = Math.min(1, Math.abs(x) / NET_POST); retu
 // slip = chance of a rules slip (volleying a return, stepping in the kitchen).
 export const BOTS = [
   { name: 'Shelly the Turtle', short: 'Shelly', skin: '#9ccc65', icon: '🐢', shirt: '#43a047', paddle: '#c6ff00', speed: 11, react: 22, err: 1.95, judge: 1.7, aggr: 0.12, dink: 0.35, drop: 0.2, lob: 0.12, approach: 0.3, slip: 0.04 },
-  { name: 'Pinch the Crab', short: 'Pinch', skin: '#ff8a65', icon: '🦀', shirt: '#e53935', paddle: '#ffd54f', speed: 12, react: 19, err: 1.72, judge: 1.25, aggr: 0.22, dink: 0.45, drop: 0.3, lob: 0.1, approach: 0.45, slip: 0.025 },
+  { name: 'Pinch the Crab', short: 'Pinch', skin: '#ff8a65', icon: '🦀', shirt: '#e53935', paddle: '#ef5350', speed: 12, react: 19, err: 1.72, judge: 1.25, aggr: 0.22, dink: 0.45, drop: 0.3, lob: 0.1, approach: 0.45, slip: 0.025 },
   { name: 'Flip the Dolphin', short: 'Flip', skin: '#90caf9', icon: '🐬', shirt: '#039be5', paddle: '#ff7043', speed: 12.9, react: 17, err: 1.52, judge: 0.95, aggr: 0.32, dink: 0.55, drop: 0.42, lob: 0.12, approach: 0.62, slip: 0.012 },
   { name: 'Inka the Octopus', short: 'Inka', skin: '#f48fb1', icon: '🐙', shirt: '#8e24aa', paddle: '#69f0ae', speed: 13.7, react: 15, err: 1.37, judge: 0.7, aggr: 0.38, dink: 0.64, drop: 0.52, lob: 0.15, approach: 0.72, slip: 0.006 },
   { name: 'Sealia the Seal', short: 'Sealia', skin: '#bcaaa4', icon: '🦭', shirt: '#6d4c41', paddle: '#4fc3f7', speed: 14.5, react: 14, err: 1.25, judge: 0.55, aggr: 0.45, dink: 0.7, drop: 0.6, lob: 0.12, approach: 0.8, slip: 0 },
-  { name: 'Hammerhead Hank', short: 'Hank', skin: '#b0bec5', icon: '🦈', shirt: '#455a64', paddle: '#ff5252', speed: 15.2, react: 13, err: 1.14, judge: 0.45, aggr: 0.55, dink: 0.72, drop: 0.68, lob: 0.12, approach: 0.86, slip: 0 },
-  { name: 'Orca Ace', short: 'Orca', skin: '#eceff1', icon: '🐋', shirt: '#263238', paddle: '#eeff41', speed: 16, react: 12, err: 1.05, judge: 0.35, aggr: 0.6, dink: 0.78, drop: 0.76, lob: 0.15, approach: 0.9, slip: 0 },
+  { name: 'Hammerhead Hank', short: 'Hank', skin: '#b0bec5', icon: '🦈', shirt: '#455a64', paddle: '#90a4ae', speed: 15.2, react: 13, err: 1.14, judge: 0.45, aggr: 0.55, dink: 0.72, drop: 0.68, lob: 0.12, approach: 0.86, slip: 0 },
+  { name: 'Orca Ace', short: 'Orca', skin: '#eceff1', icon: '🐋', shirt: '#263238', paddle: '#b388ff', speed: 16, react: 12, err: 1.05, judge: 0.35, aggr: 0.6, dink: 0.78, drop: 0.76, lob: 0.15, approach: 0.9, slip: 0 },
   { name: 'The Kraken', short: 'Kraken', skin: '#ce93d8', icon: '🦑', shirt: '#c2185b', paddle: '#18ffff', speed: 16.8, react: 11, err: 0.96, judge: 0.25, aggr: 0.66, dink: 0.82, drop: 0.82, lob: 0.16, approach: 0.93, slip: 0 },
 ];
 

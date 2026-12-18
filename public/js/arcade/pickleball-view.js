@@ -1,6 +1,7 @@
 // Pickleball renderer + input. A sunlit court on a pier out at sea, seen
 // from behind your baseline in true perspective: projected lines, a sagging
-// net with mesh and tape, jointed players with run cycles and real swings,
+// net with mesh and tape, players as a hand and paddle over a spot on the court
+// (no bodies in the way of the ball) with real strokes,
 // a ball with shadow and trail, predicted-landing markers, referee calls,
 // rule hints, a broadcast scoreboard and touch / keyboard controls.
 // The simulation is deterministic; this only draws it and feeds it buttons.
@@ -15,12 +16,24 @@ const ME = { shirt: '#ff7a29', shorts: '#1b2a4a', skin: '#f2c18d', paddle: '#ffd
 const GOOD = '#7cff9b', BAD = '#ff6b6b', GOLD = '#ffd45e', CYAN = '#8ff3ff';
 const FANS = ['🐠', '🐡', '🦀', '🐙', '🐳', '🦭', '🐢', '🦐', '🐬', '🦞', '🐟', '🪼'];
 
-// Arm swings: start → end angle (0 = hanging down, + = out to the hitting side and up), for forehand.
-const SWINGS = {
-  drive: [1.95, -1.2, 12], smash: [2.95, -0.7, 12], dink: [0.95, -0.05, 14], drop: [1.1, 0.1, 14],
-  lob: [0.25, 2.5, 14], block: [0.9, 0.05, 10], ret: [1.7, -0.9, 13],
-  sHard: [0.2, 2.55, 12], sSoft: [0.35, 2.2, 14], sLob: [0.3, 2.75, 14],
+// Strokes after contact: [dx across (× hand), dz up, dw forward, tilt at contact, tilt at finish, ticks].
+// Tilt 0 = paddle upright, + = top leaning out to the hitting side, ~3 = hanging down.
+const STROKES = {
+  drive: [-2.0, 1.3, 2.2, 1.0, -0.75, 12], smash: [-0.9, -2.4, 1.8, 0.1, -1.1, 12],
+  dink: [-0.45, 0.45, 1.2, 0.45, 0.05, 14], drop: [-0.5, 0.8, 1.3, 0.55, -0.05, 14],
+  lob: [-0.3, 2.3, 1.1, 0.9, -0.3, 14], block: [-0.1, 0.15, 0.7, 0.3, 0.15, 10],
+  ret: [-1.6, 1.1, 1.9, 0.95, -0.6, 13],
+  sHard: [-1.2, 2.6, 2.3, 2.6, -0.4, 13], sSoft: [-0.7, 2.0, 1.8, 2.5, -0.1, 14], sLob: [-0.5, 2.9, 1.6, 2.6, 0.1, 14],
 };
+const SWING_LEN = 14;
+const PLANE = 0.8;  // the sim's contact plane, this far in front of the player
+const PAD = 1.65;    // paddles are drawn a little larger than life, to read on a phone
+/** Lighten (+) or darken (−) a #rrggbb colour. */
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(amt > 0 ? v + (255 - v) * amt : v * (1 + amt)));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; }
 
 const coachKey = 'tidepop.pb.coach';
 
@@ -43,6 +56,10 @@ export default class PickleballView {
     this.cheer = 0;
     this.scoreBump = [0, 0];
     this.celebrate = null;
+    this.pads = [{ hand: 1, hist: [], cur: null, c: null, swT0: -1 }, { hand: 1, hist: [], cur: null, c: null, swT0: -1 }];
+    this.padScreen = [null, null];
+    this.paths = [null, null];
+    this.dtF = 0.016;
     this.fans = Array.from({ length: 30 }, (_, i) => ({ e: FANS[(i * 7 + 3) % FANS.length], row: i % 3, x: -14 + ((i * 9.7) % 28), ph: i * 1.37 }));
     this.glints = Array.from({ length: 46 }, (_, i) => ({ x: ((i * 37.7) % 120) - 60, y: ((i * 53.3) % 170) - 50, ph: i * 0.9, w: 0.8 + ((i * 13) % 7) / 4 }));
     this.buildControls();
@@ -431,6 +448,7 @@ export default class PickleballView {
         break;
       }
       case 'serve': {
+        this.noteContact(e.side, sim.p[e.side].x + 0.9 * (e.side === 0 ? 1 : -1), 1.5);
         sfx.pock(e.type === 'sHard' ? 0.9 : 0.5, this.pan(sim.ball.x));
         haptic(e.side === 0 ? 12 : 0);
         this.hitFx(e.side, e.type, false);
@@ -439,6 +457,7 @@ export default class PickleballView {
         break;
       }
       case 'hit': {
+        this.noteContact(e.side, e.x, e.z);
         sfx.pock(e.type === 'smash' ? 1 : e.type === 'drive' ? 0.8 : e.type === 'lob' ? 0.55 : 0.3, this.pan(e.x));
         this.hitFx(e.side, e.type, e.perfect);
         if (e.side === 1) this.predict(); else this.land = null;
@@ -567,13 +586,15 @@ export default class PickleballView {
     this.drawPalms(ctx);
     this.drawCourtOverlays(ctx, now);
     // shadows first, then far → near: opponent, net, you
+    this.paths = [null, null]; this.dtF = dt;
+    this.drawSpots(ctx, now);
     this.drawShadows(ctx);
     const b = sim.ball, ballFar = b.shown && b.y > 0;
-    this.drawPlayer(ctx, 1, now);
+    this.drawPaddle(ctx, 1, now);
     if (ballFar) this.drawBall(ctx);
     this.drawNetLive(ctx, now);
+    this.drawPaddle(ctx, 0, now);
     if (b.shown && !ballFar) this.drawBall(ctx);
-    this.drawPlayer(ctx, 0, now);
     this.drawChargeAndChips(ctx, now);
     this.fx.draw(ctx);
     if (this.flash > 0) { ctx.fillStyle = this.flashCol; ctx.globalAlpha = this.flash; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; this.flash = Math.max(0, this.flash - dt * 1.6); }
@@ -681,11 +702,6 @@ export default class PickleballView {
 
   drawShadows(ctx) {
     const sim = this.sim;
-    for (const pl of sim.p) {
-      const p = this.P(pl.x + 0.5, pl.y - 0.7, 0);
-      ctx.fillStyle = 'rgba(0,20,40,0.3)';
-      ctx.beginPath(); ctx.ellipse(p.x, p.y, p.k * 1.25, p.k * 1.25 * (this.cam.s * 0.7 + 0.15), -0.25, 0, Math.PI * 2); ctx.fill();
-    }
     const b = sim.ball;
     if (b.shown && b.z > -0.5) {
       const p = this.P(b.x + b.z * 0.16, b.y - b.z * 0.4, 0), a = clamp(0.45 - b.z * 0.03, 0.12, 0.45);
@@ -729,133 +745,234 @@ export default class PickleballView {
     }
   }
 
-  // ------------------------------------------------------------ players
-  /** Body-local point (u = to the player's right, v = up, w = forward) → screen. */
-  bp(pl, side, u, v, w = 0, lift = 0) {
-    const f = side === 0 ? 1 : -1;
-    return this.P(pl.x + u * f, pl.y + w * f, v + lift);
+  // ------------------------------------------------------------ players: a hand and a paddle
+  // There are no bodies: each player is a paddle held in a floating hand, over a spot on the
+  // court that shows where they stand (it matters for the kitchen and the two-bounce rule).
+
+  /** Where the ball will cross this player's contact plane, if it is coming to them. */
+  reachFor(side) {
+    const sim = this.sim, pl = sim.p[side], b = sim.ball, f = side === 0 ? 1 : -1;
+    if (sim.phase !== 'rally' || !b.live || sim.lastHitter === side) return null;
+    const pr = this.paths[side] || (this.paths[side] = predictPath(b, 150));
+    for (let i = 0; i < pr.pts.length; i++) {
+      const q = pr.pts[i];
+      if (q.bn + sim.bounces >= 2) return null;
+      if (q.y * f > 0) continue;
+      if ((q.y - (pl.y + f * PLANE)) * f > 0) continue;
+      const dx = (q.x - pl.x) * f;
+      if (Math.abs(dx) > 4.2 || q.z > 8.4) return null;
+      return { dx, z: q.z, i };
+    }
+    return null;
   }
 
-  armAngle(pl, side) {
-    const sim = this.sim, sw = pl.swing;
-    const age = sw ? sim.tick - sw.t0 + this.acc / STEP : 99;
-    // charging a shot: the paddle goes back
-    if (side === 0 && pl.queued && sim.tick - pl.queued.t <= 75 && sim.phase === 'rally') {
-      const b = sim.ball, fore = b.x >= pl.x;
-      const back = pl.queued.type === 'lob' ? 0.3 : pl.queued.type === 'dink' ? 0.95 : 1.9;
-      return { a: fore ? back : -back * 0.9, fore };
-    }
-    if (pl.wind) return { a: lerp(0.5, 0.15, 1 - pl.wind / 12), fore: true };
-    if (sw && age < 26) {
-      const s = SWINGS[sw.type] || SWINGS.drive;
-      const len = s[2];
-      let t = clamp(age / len, 0, 1);
-      t = t < 0.25 ? ease.inOutCubic(t / 0.25) * 0.3 : 0.3 + ease.outCubic((t - 0.25) / 0.75) * 0.7;
-      const fwd = sw.serve || sw.fore;
-      const a0 = fwd ? s[0] : -s[0] * 0.9, a1 = fwd ? s[1] : -s[1] * 0.9;
-      const back = age > len ? clamp((age - len) / 10, 0, 1) : 0;
-      return { a: lerp(lerp(a0, a1, t), 0.55, back), fore: fwd };
-    }
-    return { a: 0.55, fore: true };
-  }
-
-  drawPlayer(ctx, side, now) {
+  /** The paddle's pose this frame: face centre offset from the player (dx to their right, dw forward), height, tilt and hand. */
+  pose(side, now) {
     const sim = this.sim, pl = sim.p[side];
-    const look = side === 0 ? ME : { shirt: sim.bot.shirt, shorts: '#f3f5f8', skin: sim.bot.skin, paddle: sim.bot.paddle };
-    const speed = Math.hypot(pl.vx, pl.vy) * TPS;
-    const mv = clamp(speed / 10, 0, 1);
-    const ph = pl.run * 1.15;
-    let lift = Math.abs(Math.sin(ph)) * 0.12 * mv;
-    // celebrations
+    const frac = this.acc / STEP;
+    const sw = pl.swing, age = sw ? sim.tick - sw.t0 + frac : 999;
+    const st = this.pads[side];
+    let hand = st.hand, dx = 1.5, z = 2.9, dw = 0, tilt = 0.32, open = 1, ghost = false;
+    const serving = sim.phase === 'serve' && sim.server === side;
+    const reach = this.reachFor(side);
+    if (sw && sw.t0 !== st.swT0) { // a swing with no hit event (a fault): start it at the ball
+      const b = sim.ball, f = side === 0 ? 1 : -1;
+      st.c = { dx: (b.x - pl.x) * f, z: clamp(b.z, 0.3, 8.2) }; st.swT0 = sw.t0;
+    }
+    if (sw && age < SWING_LEN + 12 && st.c) {
+      // the stroke: from the contact point through a follow-through, then home again
+      const s = STROKES[sw.type] || STROKES.drive;
+      hand = sw.serve ? 1 : sw.fore ? 1 : -1;
+      const len = s[5];
+      const t = ease.outCubic(clamp(age / len, 0, 1));
+      const back = clamp((age - len) / 12, 0, 1);
+      const k = 1 - ease.inOutCubic(back);
+      dx = lerp(1.5 * hand, st.c.dx + s[0] * hand * t, k);
+      z = lerp(2.9, st.c.z + s[1] * t, k);
+      dw = lerp(0, s[2] * t, k);
+      tilt = lerp(0.32, lerp(s[3], s[4], t), k);
+      open = 1 - 0.45 * Math.sin(Math.PI * clamp(age / len, 0, 1)) * k;
+      ghost = age < len && (sw.type === 'drive' || sw.type === 'smash' || sw.type === 'ret' || sw.type === 'sHard');
+      return { dx, z, dw, tilt, hand, open, ghost, flashA: clamp(1 - age / 5, 0, 1) };
+    }
+    if (serving) {
+      // ball in the free hand, paddle low and back for an underhand swing
+      const w = pl.wind ? 1 - pl.wind / 12 : 0;
+      hand = 1; dx = 2.0 - w * 0.8; z = 1.5 - w * 0.4; dw = -0.6 - w * 0.8; tilt = 2.2 + w * 0.6;
+    } else if (reach) {
+      hand = reach.dx >= 0 ? 1 : -1;
+      const near = clamp(1 - (reach.i - 6) / 40, 0, 1), e = ease.inOutCubic(near);
+      dx = lerp(1.5 * hand, clamp(reach.dx, -4, 4), e);
+      z = lerp(2.9, clamp(reach.z, 0.4, 8), e);
+      tilt = 0.32;
+      // a queued shot takes the paddle back, more for a drive, low for a lob
+      const mine = side === 0 && pl.queued && sim.tick - pl.queued.t <= 75;
+      const q = mine ? pl.queued.type : side === 1 && reach.i < 26 ? 'drive' : null;
+      if (q) {
+        const u = clamp((mine ? sim.tick - pl.queued.t + frac : 26 - reach.i) / 10, 0, 1);
+        const bk = q === 'drive' ? [1.25, -0.9] : q === 'lob' ? [2.3, -0.6] : [0.75, -0.45];
+        tilt = lerp(0.32, bk[0], u); dw = bk[1] * u;
+        if (q === 'lob') z -= 0.6 * u;
+      }
+    } else if (sim.phase === 'rally' && sim.lastHitter === side) {
+      dx = 1.3; z = 3.1; // ready, after the shot
+    }
+    // celebrations: the paddle goes up and twirls
     const c = this.celebrate;
-    let cheerArm = false;
     if (c && c.side === side && now > c.t0) {
       const ct = (now - c.t0) / 1000;
-      if (c.small ? ct < 0.9 : ct < 3.5) { cheerArm = true; if (!c.small) lift += Math.abs(Math.sin(ct * 7)) * 0.9; }
+      if (c.small ? ct < 0.9 : ct < 3.5) {
+        const up = ease.outBack(clamp(ct * 3, 0, 1));
+        dx = lerp(dx, 0.6, up); z += up * (c.small ? 1.6 : 2.6) + (c.small ? 0 : Math.abs(Math.sin(ct * 7)) * 0.8);
+        tilt = c.small ? lerp(tilt, -0.25, up) : Math.sin(ct * 9) * 0.5;
+      }
     }
-    const crouch = sim.phase === 'rally' && sim.lastHitter !== side ? 0.18 : 0;
-    const k0 = this.P(pl.x, pl.y, 0).k;
-    const S = k0 > 0 ? 1.12 : 1; // a touch larger than life, for readability
-    const v = (z) => (z - crouch) * S;
-    const u = (x) => x * S;
-    const stride = Math.sin(ph) * 0.65 * mv, stepUp = (q) => Math.max(0, q) * 0.28 * mv;
-    // legs
-    const hipL = this.bp(pl, side, u(-0.34), v(2.75), 0, lift), hipR = this.bp(pl, side, u(0.34), v(2.75), 0, lift);
-    const footL = this.bp(pl, side, u(-0.42), stepUp(Math.cos(ph)), stride, lift * 0.3), footR = this.bp(pl, side, u(0.42), stepUp(-Math.cos(ph)), -stride, lift * 0.3);
-    const kneeL = this.bp(pl, side, u(-0.4), v(1.4), stride * 0.5 + 0.15, lift * 0.6), kneeR = this.bp(pl, side, u(0.4), v(1.4), -stride * 0.5 + 0.15, lift * 0.6);
-    const k = hipL.k * S;
-    const limb = (pts, w, col) => {
-      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(10,20,40,0.55)'; ctx.lineWidth = w * k + 2;
-      ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke();
-      ctx.strokeStyle = col; ctx.lineWidth = w * k;
-      ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke();
-    };
-    // back leg first (the one further from the camera)
-    const legs = [[hipL, kneeL, footL], [hipR, kneeR, footR]].sort((a, b) => a[2].y - b[2].y);
-    for (const [h, kn, ft] of legs) {
-      limb([h, kn, ft], 0.44, look.skin);
-      ctx.fillStyle = '#ffffff'; ctx.strokeStyle = 'rgba(10,20,40,0.6)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.ellipse(ft.x, ft.y - k * 0.08, k * 0.3, k * 0.17, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // idle bob, and a light wobble as the player runs
+    const sp = Math.hypot(pl.vx, pl.vy) * TPS;
+    z += Math.sin(this.t * 2.2 + side * 2) * 0.08 + Math.sin(pl.run * 1.15) * 0.12 * clamp(sp / 10, 0, 1);
+    return { dx, z, dw, tilt, hand, open, ghost, flashA: 0 };
+  }
+
+  /** Called on every hit: remember where the paddle met the ball so the follow-through starts there. */
+  noteContact(side, x, z) {
+    const pl = this.sim.p[side], f = side === 0 ? 1 : -1, st = this.pads[side];
+    st.c = { dx: (x - pl.x) * f, z: clamp(z, 0.3, 8.2) };
+    st.swT0 = pl.swing ? pl.swing.t0 : -1;
+  }
+
+  drawSpots(ctx, now) {
+    const sim = this.sim;
+    for (let side = 0; side < 2; side++) {
+      const pl = sim.p[side], col = side === 0 ? ME.shirt : sim.bot.shirt;
+      const p = this.P(pl.x, pl.y, 0), sy = this.cam.s * 0.7 + 0.2;
+      // red when a volley from here would be a kitchen fault
+      const danger = side === 0 && sim.phase === 'rally' && sim.lastHitter === 1 && sim.ball.live && sim.bounces === 0 && Math.abs(pl.y) <= KITCHEN && sim.shotNo >= 3;
+      const r = p.k * 1.05;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.scale(1, sy);
+      const g = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 1.5);
+      g.addColorStop(0, danger ? 'rgba(255,80,80,0.45)' : 'rgba(0,20,40,0.34)'); g.addColorStop(1, 'rgba(0,20,40,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r * 1.5, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = Math.max(1.5, p.k * 0.16) / sy * 0.7;
+      ctx.strokeStyle = danger ? (Math.sin(now / 90) > 0 ? BAD : '#fff') : col;
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+      // a little pointer toward the net
+      const f = side === 0 ? -1 : 1;
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.beginPath(); ctx.moveTo(-r * 0.32, f * r * 1.12); ctx.lineTo(r * 0.32, f * r * 1.12); ctx.lineTo(0, f * r * 1.5); ctx.closePath(); ctx.fill();
+      ctx.restore(); ctx.globalAlpha = 1;
+      // the pro's token, standing on their spot
+      if (side === 1) {
+        const b = this.P(pl.x, pl.y, 0.75 + Math.abs(Math.sin(pl.run * 1.15)) * 0.25), r = Math.max(8, b.k * 0.8);
+        ctx.fillStyle = 'rgba(8,24,48,0.6)'; ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, Math.PI * 2); ctx.fill();
+        ctx.lineWidth = Math.max(1.5, r * 0.14); ctx.strokeStyle = sim.bot.shirt; ctx.stroke();
+        ctx.font = `${Math.round(r * 1.25)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(sim.bot.icon, b.x, b.y + r * 0.06);
+      }
     }
-    // shorts and torso
-    const P2 = (x, z) => this.bp(pl, side, u(x), v(z), 0, lift);
-    const shorts = [P2(-0.6, 2.98), P2(0.6, 2.98), P2(0.66, 2.1), P2(0.06, 2.22), P2(-0.06, 2.22), P2(-0.66, 2.1)];
-    ctx.fillStyle = look.shorts; ctx.strokeStyle = 'rgba(10,20,40,0.6)'; ctx.lineWidth = 1.2;
-    ctx.beginPath(); shorts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); ctx.fill(); ctx.stroke();
-    const torso = [P2(-0.58, 2.85), P2(0.58, 2.85), P2(0.8, 4.4), P2(0.55, 4.72), P2(-0.55, 4.72), P2(-0.8, 4.4)];
-    ctx.fillStyle = look.shirt;
-    ctx.beginPath(); torso.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); ctx.fill(); ctx.stroke();
-    // shading on the shirt: lit from the left
-    ctx.save(); ctx.clip();
-    ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.beginPath(); const s0 = P2(0.15, 2.8), s1 = P2(0.7, 2.8), s2 = P2(0.7, 4.8), s3 = P2(0.2, 4.8); ctx.moveTo(s0.x, s0.y); ctx.lineTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.lineTo(s3.x, s3.y); ctx.fill();
-    if (side === 0) { // a white yoke and a number on your back
-      ctx.fillStyle = 'rgba(255,255,255,0.9)'; const y0 = P2(-0.7, 4.3), y1 = P2(0.7, 4.3), y2 = P2(0.7, 4.75), y3 = P2(-0.7, 4.75); ctx.beginPath(); ctx.moveTo(y0.x, y0.y); ctx.lineTo(y1.x, y1.y); ctx.lineTo(y2.x, y2.y); ctx.lineTo(y3.x, y3.y); ctx.fill();
-      const n = P2(0, 3.55); ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.font = `900 ${Math.max(7, k * 0.8)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('1', n.x, n.y);
-    } else {
-      const n = P2(0, 3.9); ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.beginPath(); ctx.arc(n.x, n.y, Math.max(1.5, k * 0.16), 0, Math.PI * 2); ctx.fill();
+  }
+
+  drawPaddle(ctx, side, now) {
+    const sim = this.sim, pl = sim.p[side], f = side === 0 ? 1 : -1;
+    const ps = this.pose(side, now), st = this.pads[side];
+    // ease the resting pose; a stroke is drawn exactly
+    const tgt = ps;
+    if (!st.cur || ps.flashA > 0 || ps.ghost) st.cur = { ...tgt };
+    else {
+      const a = 1 - Math.exp(-this.dtF * 16);
+      for (const k of ['dx', 'z', 'dw', 'tilt', 'open']) st.cur[k] = lerp(st.cur[k], tgt[k], a);
+      st.cur.hand = tgt.hand;
     }
+    if (st.hand !== ps.hand) st.hand = ps.hand;
+    const cur = st.cur;
+    const wx = pl.x + cur.dx * f, wy = pl.y + f * (PLANE + cur.dw), wz = Math.max(0.25, cur.z);
+    const c = this.P(wx, wy, wz);
+    const s = c.k * PAD;
+    const handScreen = cur.hand * f;
+    const rot = handScreen * cur.tilt;
+    // the paddle's shadow on the court
+    {
+      const sp = this.P(wx + wz * 0.16, wy - wz * 0.4, 0), a = clamp(0.32 - wz * 0.025, 0.08, 0.32);
+      ctx.fillStyle = `rgba(0,20,40,${a})`;
+      ctx.beginPath(); ctx.ellipse(sp.x, sp.y, sp.k * 0.8, sp.k * 0.8 * (this.cam.s * 0.7 + 0.2), -0.3, 0, Math.PI * 2); ctx.fill();
+    }
+    // motion ghosts on fast strokes
+    st.hist.push({ x: c.x, y: c.y, rot, s });
+    if (st.hist.length > 4) st.hist.shift();
+    if (ps.ghost && !this.reduced) {
+      for (let i = 0; i < st.hist.length - 1; i++) {
+        const h = st.hist[i];
+        ctx.globalAlpha = 0.12 + i * 0.08;
+        this.paddleShape(ctx, h.x, h.y, h.rot, h.s, cur.open, handScreen, side, true);
+      }
+      ctx.globalAlpha = 1;
+    }
+    // the free hand holds the ball before a serve
+    if (sim.phase === 'serve' && sim.server === side) this.freeHand(ctx, side);
+    this.paddleShape(ctx, c.x, c.y, rot, s, cur.open, handScreen, side, false, ps.flashA);
+    this.padScreen[side] = { x: c.x, y: c.y, s };
+  }
+
+  freeHand(ctx, side) {
+    const b = this.sim.ball, f = side === 0 ? 1 : -1;
+    const p = this.P(b.x - 0.1 * f, b.y, Math.max(0.2, b.z - 0.32)), s = p.k * PAD;
+    const skin = side === 0 ? ME.skin : this.sim.bot.skin;
+    ctx.save(); ctx.translate(p.x, p.y); ctx.scale(s, s);
+    ctx.lineJoin = 'round'; ctx.lineWidth = 0.07; ctx.strokeStyle = 'rgba(40,20,10,0.55)';
+    // forearm fading away below
+    const g = ctx.createLinearGradient(0, 0.2, 0, 1.6);
+    g.addColorStop(0, skin); g.addColorStop(1, 'rgba(242,193,141,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(-0.22, 0.2); ctx.lineTo(0.22, 0.2); ctx.lineTo(0.3, 1.6); ctx.lineTo(-0.3, 1.6); ctx.closePath(); ctx.fill();
+    // cupped palm and fingers
+    ctx.fillStyle = skin;
+    ctx.beginPath(); ctx.ellipse(0, 0.12, 0.42, 0.26, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.ellipse(i * 0.24, -0.08, 0.1, 0.16, i * 0.25, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
     ctx.restore();
-    // arms: the free arm, then the paddle arm
-    const { a, fore } = this.armAngle(pl, side);
-    const hand = fore ? 1 : -1; // which shoulder swings (backhands come across from the other side)
-    const shP = (sx) => P2(sx * 0.7, 4.5);
-    {
-      const free = -hand, sh = shP(free), el = P2(free * 0.85, 3.7), hd = P2(free * 0.6 + (sim.phase === 'rally' ? 0.25 * hand : 0), 3.15);
-      limb([sh, el, hd], 0.3, look.skin);
+  }
+
+  /** A pickleball paddle with grip and the hand around it, centred on the face. */
+  paddleShape(ctx, x, y, rot, s, open, handScreen, side, ghost, flashA = 0) {
+    const look = side === 0 ? ME : { paddle: this.sim.bot.paddle, skin: this.sim.bot.skin, shirt: this.sim.bot.shirt };
+    ctx.save();
+    ctx.translate(x, y); ctx.rotate(rot); ctx.scale(s * open * (handScreen < 0 ? -1 : 1), s);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    // handle and throat
+    ctx.fillStyle = '#20262e';
+    ctx.beginPath(); ctx.moveTo(-0.27, 0.9); ctx.lineTo(0.27, 0.9); ctx.lineTo(0.17, 1.25); ctx.lineTo(0.17, 2.45); ctx.quadraticCurveTo(0, 2.56, -0.17, 2.45); ctx.lineTo(-0.17, 1.25); ctx.closePath(); ctx.fill();
+    if (!ghost) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.lineWidth = 0.05;
+      for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.moveTo(-0.17, 1.35 + i * 0.22); ctx.lineTo(0.17, 1.22 + i * 0.22); ctx.stroke(); }
     }
-    let ang = a;
-    if (cheerArm) ang = 2.9 + Math.sin(this.t * 10) * 0.15;
-    const dir = { x: Math.sin(ang) * hand, z: -Math.cos(ang) };
-    const sh = shP(hand);
-    const elb = P2(hand * 0.7 + dir.x * 0.95, 4.5 + dir.z * 0.95);
-    const hd = P2(hand * 0.7 + dir.x * 1.85, 4.5 + dir.z * 1.85);
-    limb([sh, elb, hd], 0.3, look.skin);
-    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(hd.x, hd.y, Math.max(1.5, k * 0.17), 0, Math.PI * 2); ctx.fill(); // wristband
-    // the paddle
-    {
-      const tip = P2(hand * 0.7 + dir.x * 3.1, 4.5 + dir.z * 3.1);
-      const ax = tip.x - hd.x, ay = tip.y - hd.y, len = Math.hypot(ax, ay) || 1, rot = Math.atan2(ay, ax);
-      ctx.save(); ctx.translate(hd.x, hd.y); ctx.rotate(rot);
-      ctx.fillStyle = '#263238'; ctx.fillRect(0, -k * 0.07, len * 0.32, k * 0.14);
-      const pw = k * 0.66, plen = len * 0.72;
-      ctx.fillStyle = look.paddle; ctx.strokeStyle = 'rgba(10,20,40,0.75)'; ctx.lineWidth = Math.max(1, k * 0.06);
-      roundRect(ctx, len * 0.28, -pw / 2, plen, pw, pw * 0.42); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.3)'; roundRect(ctx, len * 0.34, -pw * 0.38, plen * 0.5, pw * 0.22, pw * 0.1); ctx.fill();
+    // the face
+    const g = ctx.createLinearGradient(-0.8, -1.1, 0.8, 1);
+    g.addColorStop(0, shade(look.paddle, 0.35)); g.addColorStop(0.55, look.paddle); g.addColorStop(1, shade(look.paddle, -0.25));
+    ctx.fillStyle = ghost ? look.paddle : g;
+    roundRect(ctx, -0.78, -1.1, 1.56, 2.05, 0.62); ctx.fill();
+    ctx.lineWidth = 0.13; ctx.strokeStyle = '#1b222b'; ctx.stroke();
+    if (!ghost) {
+      ctx.save(); roundRect(ctx, -0.78, -1.1, 1.56, 2.05, 0.62); ctx.clip();
+      ctx.fillStyle = 'rgba(255,255,255,0.28)';
+      ctx.beginPath(); ctx.moveTo(-0.9, -0.2); ctx.lineTo(-0.2, -1.2); ctx.lineTo(0.12, -1.2); ctx.lineTo(-0.9, 0.25); ctx.closePath(); ctx.fill();
+      // a wave logo
+      ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 0.09;
+      ctx.beginPath(); ctx.arc(0.05, 0.05, 0.3, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-0.18, 0.1); ctx.quadraticCurveTo(-0.06, -0.08, 0.05, 0.08); ctx.quadraticCurveTo(0.16, 0.22, 0.28, 0.04); ctx.stroke();
+      if (flashA > 0) { ctx.fillStyle = `rgba(255,255,255,${0.75 * flashA})`; ctx.fillRect(-1, -1.3, 2, 2.4); }
       ctx.restore();
     }
-    // head
-    const hc = P2(0, 5.3), hr = Math.max(3.5, k * 0.6);
-    if (side === 0) {
-      ctx.fillStyle = look.skin; ctx.beginPath(); ctx.arc(hc.x, hc.y + hr * 0.35, hr * 0.42, 0, Math.PI * 2); ctx.fill(); // neck
-      ctx.fillStyle = look.hair; ctx.strokeStyle = 'rgba(10,20,40,0.6)'; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.arc(hc.x, hc.y, hr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = look.cap; ctx.beginPath(); ctx.arc(hc.x, hc.y - hr * 0.1, hr * 1.02, Math.PI * 1.02, Math.PI * 1.98); ctx.closePath(); ctx.fill(); // visor band
-      ctx.fillStyle = look.shirt; ctx.fillRect(hc.x - hr * 0.95, hc.y - hr * 0.22, hr * 1.9, hr * 0.2);
-    } else {
-      ctx.font = `${Math.max(10, hr * 2.7)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(sim.bot.icon, hc.x, hc.y + hr * 0.1);
+    if (!ghost) {
+      // the hand: a fist round the grip, thumb over the top, forearm fading out
+      const skin = look.skin;
+      const fg = ctx.createLinearGradient(0, 2.1, 0, 3.7);
+      fg.addColorStop(0, skin); fg.addColorStop(1, hexA(skin, 0));
+      ctx.fillStyle = fg; ctx.beginPath(); ctx.moveTo(-0.28, 2.05); ctx.lineTo(0.34, 2.05); ctx.lineTo(0.46, 3.7); ctx.lineTo(-0.3, 3.7); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = look.shirt; roundRect(ctx, -0.33, 2.2, 0.72, 0.26, 0.08); ctx.fill(); // wristband
+      ctx.strokeStyle = 'rgba(60,30,15,0.6)'; ctx.lineWidth = 0.06; ctx.fillStyle = skin;
+      roundRect(ctx, -0.3, 1.42, 0.68, 0.8, 0.26); ctx.fill(); ctx.stroke(); // palm
+      for (let i = 0; i < 4; i++) { roundRect(ctx, -0.36, 1.44 + i * 0.185, 0.36, 0.19, 0.09); ctx.fill(); ctx.stroke(); } // fingers
+      ctx.beginPath(); ctx.ellipse(0.06, 1.5, 0.11, 0.24, -0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); // thumb
     }
+    ctx.restore();
   }
 
   drawChargeAndChips(ctx, now) {
@@ -866,10 +983,13 @@ export default class PickleballView {
       const age = sim.tick - me.queued.t;
       if (age <= 75) {
         const sweet = age >= 12 && age <= 40;
-        ctx.save(); ctx.translate(feet.x, feet.y); ctx.scale(1, this.cam.s * 0.7 + 0.2);
-        ctx.lineWidth = 3; ctx.strokeStyle = sweet ? GOOD : age > 40 ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.8)';
-        ctx.beginPath(); ctx.arc(0, 0, feet.k * 1.7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, age / 12)); ctx.stroke();
-        if (sweet) { ctx.globalAlpha = 0.25; ctx.fillStyle = GOOD; ctx.beginPath(); ctx.arc(0, 0, feet.k * 1.7, 0, Math.PI * 2); ctx.fill(); }
+        // around the paddle: it fills as the shot primes and glows green in the sweet spot
+        const ps = this.padScreen[0] || { x: feet.x, y: feet.y, s: feet.k * PAD };
+        const R0 = ps.s * 1.75;
+        ctx.save(); ctx.translate(ps.x, ps.y);
+        if (sweet) { ctx.globalAlpha = 0.22; ctx.fillStyle = GOOD; ctx.beginPath(); ctx.arc(0, 0, R0, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }
+        ctx.lineWidth = 3.5; ctx.strokeStyle = sweet ? GOOD : age > 40 ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.85)';
+        ctx.beginPath(); ctx.arc(0, 0, R0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, age / 12)); ctx.stroke();
         ctx.restore();
       }
     }
@@ -982,7 +1102,7 @@ export function hud(sim) {
 
 export const HOW = `<div class="tip">🏓 <b>Singles pickleball</b> vs eight sea pros, each tougher than the last – lose a match and the run ends.</div>
 <div class="tip">🧮 Ladder games use <b>rally scoring</b> to 11, win by 2: every rally scores and the winner serves. Friendly games can use classic <b>side-out scoring</b> instead (only the server scores).</div>
-<div class="tip">🕹️ <b>Drag the stick</b> to run. Tap <b>DINK</b> (soft – a drop shot from deep), <b>DRIVE</b> (hard – a smash on a high ball) or <b>LOB</b> just <b>before</b> the ball reaches you: the paddle swings when it arrives. A green ring under you = perfect timing. Hold ◀ ▶ while you hit to aim.</div>
+<div class="tip">🕹️ <b>Drag the stick</b> to run. Tap <b>DINK</b> (soft – a drop shot from deep), <b>DRIVE</b> (hard – a smash on a high ball) or <b>LOB</b> just <b>before</b> the ball reaches you: the paddle swings when it arrives. A ring fills around your paddle – green = perfect timing. The coloured circle on the court is where you stand; it flashes red if a volley there would be a kitchen fault. Hold ◀ ▶ while you hit to aim.</div>
 <div class="tip">🎯 <b>Serve</b> underhand, diagonally into the glowing box. It must clear the kitchen – landing on the kitchen line is a fault. You have 10 seconds after the score call. Serve from the right when your score is even, the left when it's odd.</div>
 <div class="tip">⬇ <b>Two-bounce rule:</b> the return of serve and the third shot must bounce before anyone hits them. After that you may volley (hit it out of the air).</div>
 <div class="tip">🚫 <b>The kitchen</b> (the 7-ft zone by the net): you can't volley while standing in it, and a volley's momentum mustn't carry you in. Step in only to play a ball that has bounced.</div>
