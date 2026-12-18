@@ -1,13 +1,14 @@
 // Tic-Tac-Shell – noughts and crosses with shells (you) and starfish (bots).
 // Pure & deterministic (no DOM).
 //
-// Ranked "Shell Ladder": each table is one game against a bot that gets
-// sharper as you climb. Tables alternate between two modes:
+// Ranked "Shell Ladder": 8 tables against bots that look further ahead as you
+// climb. Tables alternate between two modes:
 //   classic – the usual 3×3, three in a row wins
 //   fading  – each side keeps only its 3 newest pieces: placing a 4th washes
 //             your oldest away, so there are no draws, just sharp tactics
-// A win climbs a table; a draw costs one of your 2 pearls (a third draw ends
-// the run); a loss ends the run.
+// A win climbs (and builds a streak); a draw climbs for fewer points; a loss
+// costs one of your 2 pearls and you replay the table; lose with none left and
+// the run ends. Clear all 8 for a bonus.
 
 import { Rng } from '../rng.js';
 import { seedCheck } from './fx.js';
@@ -101,9 +102,8 @@ function negamax(g, depth, alpha, beta, ply) {
 const ORDER = [4, 0, 2, 6, 8, 1, 3, 5, 7];
 const orderMoves = (g) => ORDER.filter((i) => !g.b[i]);
 
-/** Every legal move scored from the mover's point of view. */
-export function scoreMoves(g) {
-  const depth = g.fading ? 6 : 9;
+/** Every legal move scored from the mover's point of view, looking `depth` plies ahead. */
+export function scoreMoves(g, depth = g.fading ? 6 : 9) {
   return orderMoves(g).map((m) => {
     const c = g.clone();
     c.play(m);
@@ -111,9 +111,12 @@ export function scoreMoves(g) {
   });
 }
 
-/** The bot's move: the best one with probability `skill`, otherwise a decent-looking slip. */
-export function botMove(g, skill, rng) {
-  const scored = scoreMoves(g);
+/**
+ * The bot's move. It sees `depth` plies ahead – a shallow bot blocks a threat but walks into a fork,
+ * a deep one doesn't – and with probability `slip` plays its second choice instead.
+ */
+export function botMove(g, skill, rng, depth) {
+  const scored = scoreMoves(g, depth);
   const top = Math.max(...scored.map((s) => s.v));
   const best = scored.filter((s) => s.v === top);
   if (rng.next() < skill) return best[rng.int(best.length)].m;
@@ -123,17 +126,35 @@ export function botMove(g, skill, rng) {
 }
 
 // ---------------------------------------------------------------- ranked ladder
-const BOT_NAMES = ['Sleepy Starfish', 'Curious Crab', 'Clever Cuttlefish', 'Sly Octopus', 'Wise Turtle', 'Grandmaster Ray'];
+// Eight tables, classic and fading in turn. Each bot looks further ahead than the last: the early
+// ones fall for forks (set one up!), the last ones never lose a classic game. A win climbs and
+// builds a streak; a draw also climbs but scores less and breaks the streak; a loss costs a pearl
+// and you replay the table (the other side opens). Lose with no pearls left and the run ends.
+export const LADDER = 8;
+const BOTS = [
+  { name: 'Sleepy Starfish', depth: [1, 2], slip: 0.3 },
+  { name: 'Curious Crab', depth: [2, 2], slip: 0.2 },
+  { name: 'Clever Cuttlefish', depth: [2, 3], slip: 0.12 },
+  { name: 'Sly Octopus', depth: [3, 4], slip: 0.08 },
+  { name: 'Moody Moray', depth: [4, 5], slip: 0.05 },
+  { name: 'Wise Turtle', depth: [5, 6], slip: 0.03 },
+  { name: 'Grandmaster Ray', depth: [9, 7], slip: 0 },
+  { name: 'The Leviathan', depth: [9, 8], slip: 0 },
+];
+const PEARLS = 2;
+
+const mix = (a, b, c) => { let h = (a ^ Math.imul(b + 1, 0x9e3779b1) ^ Math.imul(c + 7, 0x85ebca6b)) >>> 0; h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d) >>> 0; h ^= h >>> 12; return h >>> 0; };
 
 class TicTacLadder {
   constructor(seed) {
     this.seed = seed >>> 0;
-    this.rng = new Rng(this.seed ^ 0x7ac7ac);
     this.log = [['k', seedCheck(this.seed)]];
     this.points = 0;
     this.table = 0;
-    this.pearls = 2;
+    this.pearls = PEARLS;
     this.wins = 0;
+    this.streak = 0;
+    this.tries = 0;
     this.over = false;
     this.overReason = '';
     this.mySide = ME;
@@ -142,21 +163,26 @@ class TicTacLadder {
     this.newTable();
   }
   get score() { return this.points; }
-  get skill() { return Math.min(0.96, 0.5 + this.table * 0.08); }
-  get botName() { return BOT_NAMES[Math.min(BOT_NAMES.length - 1, Math.floor((this.table - 1) / 2))]; }
+  get bot() { return BOTS[Math.min(BOTS.length - 1, this.table - 1)]; }
+  get skill() { return 1 - this.bot.slip; }
+  get depth() { return this.bot.depth[this.g.fading ? 1 : 0]; }
+  get botName() { return this.bot.name; }
   get opponent() { return `Table ${this.table} · ${this.botName}`; }
   get mode() { return this.g.fading ? 'fading' : 'classic'; }
 
   newTable() {
     this.table++;
-    const fading = this.table % 2 === 0;
-    // you open the first table; after that the bot and you take turns opening
-    const first = this.table === 1 || this.table % 2 === 1 ? ME : BOT;
+    this.tries = 0;
+    this.start(this.table % 2 === 0, ME);
+  }
+  /** A game at this table: fresh bot dice for every try, so your moves can't steer later tables. */
+  start(fading, first) {
+    this.rng = new Rng(mix(this.seed, this.table, this.tries));
     this.g = new TicTacGame(fading, first);
     this.runBot();
   }
   runBot() {
-    while (!this.g.over && this.g.turn === BOT) this.events.push(this.g.play(botMove(this.g, this.skill, this.rng)));
+    while (!this.g.over && this.g.turn === BOT) this.events.push(this.g.play(botMove(this.g, this.skill, this.rng, this.depth)));
   }
   myTurn() { return !this.over && !this.g.over && this.g.turn === ME; }
 
@@ -169,7 +195,7 @@ class TicTacLadder {
     const out = { ok: true, events: this.events.slice() };
     if (this.g.over) {
       out.end = this.endTable();
-      out.next = this.events.slice(out.events.length); // bot's opening move at the next table
+      out.next = this.events.slice(out.events.length); // bot's opening move at the next game
     }
     return out;
   }
@@ -179,31 +205,38 @@ class TicTacLadder {
     const myMoves = g.count[ME];
     let end;
     if (g.win && g.win.who === ME) {
-      const gained = 50 * this.table + Math.max(0, 6 - myMoves) * 10 + (g.fading ? 25 : 0);
+      this.streak++;
+      const quick = g.fading ? Math.max(0, 12 - myMoves) * 8 : Math.max(0, 5 - myMoves) * 15;
+      const gained = 60 * this.table + quick + 25 * (this.streak - 1);
       this.points += gained;
       this.wins++;
-      end = { winner: ME, gained, reason: g.fading ? 'Won the fading table' : 'Three in a row', line: g.win.line, table: this.table };
+      end = { winner: ME, gained, streak: this.streak, reason: this.streak > 1 ? `${this.streak} wins in a row!` : g.fading ? 'Won the fading table' : 'Three in a row', line: g.win.line, table: this.table };
     } else if (g.win) {
-      end = { winner: BOT, gained: 0, reason: `${this.botName} got three in a row`, line: g.win.line, table: this.table };
-    } else {
-      const gained = 10 * this.table;
-      this.points += gained;
+      this.streak = 0;
       this.pearls--;
-      end = { winner: null, gained, reason: 'A draw', pearls: this.pearls, table: this.table };
+      end = { winner: BOT, gained: 0, pearls: this.pearls, reason: `${this.botName} got three in a row`, line: g.win.line, table: this.table };
+    } else {
+      this.streak = 0;
+      const gained = 15 * this.table;
+      this.points += gained;
+      end = { winner: null, gained, reason: 'A draw – you hold on', table: this.table };
     }
     this.last = end;
-    if (end.winner === BOT) { this.over = true; this.overReason = `${this.botName} won at table ${this.table}`; }
-    else if (end.winner === null && this.pearls < 0) { this.over = true; this.overReason = `Out of pearls at table ${this.table}`; }
-    else if (end.winner === ME) this.newTable();
-    else this.replayTable();
+    if (end.winner === BOT && this.pearls < 0) { this.over = true; this.overReason = `${this.botName} won at table ${this.table}`; }
+    else if (end.winner === BOT) this.replayTable();
+    else if (this.table >= LADDER) {
+      const bonus = 300 + 100 * this.pearls;
+      this.points += bonus; end.gained += bonus; end.cleared = true;
+      this.over = true; this.overReason = `You beat all ${LADDER} tables! 🏆`;
+    } else this.newTable();
     return end;
   }
-  /** After a draw you replay the same table (same mode, the other side opens). */
+  /** After a loss you replay the same table (same mode, the other side opens). */
   replayTable() {
     const fading = this.g.fading;
     const first = this.g.turn === ME ? BOT : ME;
-    this.g = new TicTacGame(fading, first);
-    this.runBot();
+    this.tries++;
+    this.start(fading, first);
   }
 
   quit() {
@@ -213,6 +246,19 @@ class TicTacLadder {
     this.overReason = `Left the ladder at table ${this.table}`;
   }
   resign() { this.quit(); }
+}
+
+/** A real person takes a moment per move: no instant scripted runs on the board. */
+function checkTiming(log, ts) {
+  if (!Array.isArray(ts) || ts.length !== log.length) return 'missing timing – please update the game';
+  let prev = 0, moves = 0;
+  for (let i = 1; i < log.length; i++) {
+    if (!Number.isInteger(ts[i]) || ts[i] < prev) return 'bad timing';
+    if (log[i][0] === 'p') { if (ts[i] - prev < 250) return 'too fast'; moves++; }
+    prev = ts[i];
+  }
+  if (moves > 3 && ts[ts.length - 1] < moves * 600) return 'too fast';
+  return null;
 }
 
 function replay(seed, log) {
@@ -235,12 +281,14 @@ export class TicTacParty {
     this.fading = fading;
     this.tally = { [ME]: 0, [BOT]: 0, draws: 0 };
     this.round = 0;
+    this.target = 3; // first to 3 wins the match
     this.over = false;
     this.score = 0;
     this.log = [];
     this.newRound();
   }
   newRound() {
+    if (this.matchOver) { this.tally = { [ME]: 0, [BOT]: 0, draws: 0 }; this.matchOver = null; this.round = 0; }
     this.round++;
     this.g = new TicTacGame(this.fading, this.round % 2 ? ME : BOT);
   }
@@ -251,6 +299,8 @@ export class TicTacParty {
     if (this.g.over) {
       if (this.g.win) this.tally[this.g.win.who]++; else this.tally.draws++;
       out.end = { winner: this.g.win?.who || null, line: this.g.win?.line, reason: this.g.win ? `${this.g.win.who === ME ? 'Shells' : 'Starfish'} win!` : 'A draw' };
+      const champ = this.tally[ME] >= this.target ? ME : this.tally[BOT] >= this.target ? BOT : null;
+      if (champ) { out.end.match = champ; out.end.reason = `${champ === ME ? '🐚 Shells' : '⭐ Starfish'} win the match ${this.tally[champ]}–${this.tally[champ === ME ? BOT : ME]}!`; this.matchOver = champ; }
     }
     return out;
   }
@@ -261,12 +311,14 @@ export default {
   id: 'tictac',
   title: 'Tic-Tac-Shell',
   icon: '⭕',
-  tagline: 'Three in a row · classic or fading',
+  tagline: 'Three in a row · 8 bots · classic & fading',
   color: ['#4dd0e1', '#1a237e'],
-  maxLog: 2000,
+  maxLog: 400,
   shellsPer: 25,
-  milestone: 1500,
+  milestone: 650,
+  firstTry: true,
   create: (seed) => new TicTacLadder(seed),
   replay,
+  checkTiming,
 };
 export { TicTacLadder };

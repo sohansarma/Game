@@ -66,26 +66,38 @@ export default class TicTacView {
 
   /** Mirror the game's board without animation (new table / resync). */
   syncFromGame(pending = []) {
-    this.cells = this.game.b.map((v) => (v ? { who: v, t0: 0 } : null));
+    const g = this.game;
+    // seq = placement order, so fading mode can tell which piece of each side is oldest
+    this.cells = g.b.map((v, i) => (v ? { who: v, t0: 0, seq: g.fading ? g.q[v].indexOf(i) : 0 } : null));
+    this.seq = 10;
     // moves still to be shown (the bot's opener) start empty so they animate in
     for (const e of pending) if (e) this.cells[e.cell] = null;
+    // whose move the screen shows (the engine may already be ahead while the bot "thinks")
+    this.shownTurn = pending.find(Boolean)?.who ?? g.turn;
+  }
+  /** The piece of `who` that washes away next on screen (fading, 3 on the board), or -1. */
+  oldestShown(who) {
+    if (!this.game.fading) return -1;
+    const mine = this.cells.map((c, i) => (c && !c.gone && c.who === who ? { i, seq: c.seq } : null)).filter(Boolean);
+    if (mine.length < 3) return -1;
+    return mine.sort((a, b) => a.seq - b.seq)[0].i;
   }
 
   setControls() {
     const g = this.game;
     const mode = g.fading
-      ? '🫧 <b>Fading shells</b> – only your 3 newest pieces stay. The dim one washes away next!'
-      : '🐚 <b>Classic</b> – three in a row wins';
+      ? '🫧 <b>Fading shells</b> – each side keeps its 3 newest pieces. The dim ones wash away next!'
+      : this.sim.party ? '🐚 <b>Classic</b> – three in a row wins' : '🐚 <b>Classic</b> – three in a row wins · a draw still climbs';
     const who = this.sim.party
-      ? `<b>${this.sim.tally[ME]}</b> 🐚 vs ⭐ <b>${this.sim.tally[BOT]}</b> · draws ${this.sim.tally.draws}`
-      : '';
+      ? `<b>${this.sim.tally[ME]}</b> 🐚 vs ⭐ <b>${this.sim.tally[BOT]}</b> · first to ${this.sim.target}`
+      : `Pearls ${'🫧'.repeat(Math.max(0, this.sim.pearls))}${'⚪'.repeat(Math.max(0, 2 - Math.max(0, this.sim.pearls)))} · a loss costs one${this.sim.streak > 1 ? ` · 🔥 ${this.sim.streak} streak` : ''}`;
     this.controls.innerHTML = `<div class="small center ttt-mode">${mode}${who ? `<br>${who}` : ''}</div>`;
   }
 
   showBanner() {
     const g = this.game;
-    const text = this.sim.party ? `Round ${this.sim.round}` : `Table ${this.sim.table}`;
-    const sub = this.sim.party ? (g.turn === ME ? '🐚 Shells start' : '⭐ Starfish start') : `${g.fading ? '🫧 Fading shells' : '🐚 Classic'} · vs ${this.sim.botName}`;
+    const text = this.sim.party ? `Round ${this.sim.round}` : `Table ${this.sim.table} of 8`;
+    const sub = this.sim.party ? (g.turn === ME ? '🐚 Shells start' : '⭐ Starfish start') : `${g.fading ? '🫧 Fading shells' : '🐚 Classic'} · vs ${this.sim.botName}${this.sim.tries ? ' · rematch' : ''}`;
     this.banner = { text, sub, t0: performance.now() };
   }
 
@@ -135,7 +147,8 @@ export default class TicTacView {
       this.fx.bubbles(cx, cy, 12, this.board.s / 6);
       sfx.swap();
     }
-    this.cells[ev.cell] = { who: ev.who, t0: now };
+    this.cells[ev.cell] = { who: ev.who, t0: now, seq: this.seq++ };
+    this.shownTurn = ev.who === ME ? BOT : ME;
     const { cx, cy } = this.cellCenter(ev.cell);
     this.fx.ring(cx, cy, ev.who === ME ? '#ffd1e6' : '#ffe2b8', this.board.s / 8);
     if (!this.reduced) this.fx.bubbles(cx, cy + this.board.s / 12, 6, this.board.s / 8);
@@ -146,6 +159,7 @@ export default class TicTacView {
   queueEnd(end, next) {
     this.queue.push({ wait: 260, run: () => {
       const now = performance.now();
+      if (this.sim.party) this.setControls(); // the tally under the board updates straight away
       if (end.line) this.winLine = { line: end.line, t0: now, who: end.winner };
       else this.winLine = { line: null, t0: now, who: null };
       const { W, H } = this;
@@ -156,16 +170,18 @@ export default class TicTacView {
       } else if (end.winner === BOT && !this.sim.party) {
         sfx.lose(); haptic(60);
         this.shake.kick(1);
+        if (end.pearls >= 0) this.fx.text(W / 2, this.board.y + this.board.s / 2, `−1 🫧 · ${end.pearls} left`, '#ffd1d1', 30);
       } else if (end.winner) {
-        sfx.fanfare(3);
+        if (this.sim.party) this.setControls();
+        sfx.fanfare(end.match ? 6 : 3);
         if (!this.reduced) this.fx.confetti(W, H, 80);
         this.fx.text(W / 2, this.board.y + this.board.s / 2, end.reason, '#ffe066', 34);
       } else {
         sfx.bad();
-        this.fx.text(W / 2, this.board.y + this.board.s / 2, this.sim.party ? 'Draw!' : `Draw · ${Math.max(0, end.pearls)} 🫧 left`, '#cfe8ff', 30);
+        this.fx.text(W / 2, this.board.y + this.board.s / 2, this.sim.party ? 'Draw!' : `Draw · +${end.gained}`, '#cfe8ff', 30);
       }
     } });
-    this.queue.push({ wait: END_HOLD, run: () => {
+    this.queue.push({ wait: end.match ? END_HOLD + 1200 : END_HOLD, run: () => {
       this.winLine = null;
       if (this.sim.party) {
         this.sim.newRound();
@@ -233,7 +249,7 @@ export default class TicTacView {
       { who: BOT, x: 24 + w, name: this.sim.party ? 'Player 2' : this.sim.botName, icon: 'star' },
     ];
     for (const sd of sides) {
-      const active = !g.over && g.turn === sd.who && !this.winLine;
+      const active = !g.over && this.shownTurn === sd.who && !this.winLine;
       ctx.save();
       roundRect(ctx, sd.x, y, w, h, 16);
       ctx.fillStyle = active ? 'rgba(255,255,255,0.22)' : 'rgba(0,20,60,0.35)';
@@ -337,9 +353,10 @@ export default class TicTacView {
     }
     // fading mode: the piece that washes away next is dim and wobbles
     const g = this.game;
-    if (!c.gone && g.fading && !g.over && g.fadingNext(g.turn) === i && c.who === g.turn) {
-      alpha *= 0.45 + 0.15 * Math.sin(now / 160);
-      scale *= 1 + 0.04 * Math.sin(now / 90);
+    // (the mover's piece pulses; the other side's next one is shown dimmer and still)
+    if (!c.gone && g.fading && !this.winLine && this.oldestShown(c.who) === i) {
+      if (c.who === this.shownTurn) { alpha *= 0.45 + 0.15 * Math.sin(now / 160); scale *= 1 + 0.04 * Math.sin(now / 90); }
+      else alpha *= 0.62;
     }
     // the winning line bounces
     let lift = 0;
@@ -464,12 +481,13 @@ export function hud(sim) {
   if (sim.party) return [{ label: 'Round', value: String(sim.round), big: true }, { label: '🐚 vs ⭐', value: `${sim.tally[ME]} – ${sim.tally[BOT]}` }];
   return [
     { label: 'Score', value: sim.score.toLocaleString('en-US'), big: true },
-    { label: 'Table', value: `🪑 ${sim.table}` },
-    { label: 'Pearls', value: sim.pearls >= 0 ? '🫧'.repeat(sim.pearls) || '–' : '–', warn: sim.pearls <= 0 },
+    { label: 'Table', value: `🪑 ${sim.table}/8` },
+    { label: 'Pearls', value: `${'🫧'.repeat(Math.max(0, sim.pearls))}${'⚪'.repeat(Math.max(0, 2 - Math.max(0, sim.pearls)))}`, warn: sim.pearls <= 0 },
   ];
 }
 
 export const HOW = `<div class="tip">🐚 Tap a spot to place your shell. Get <b>three in a row</b> – across, down or diagonal – before the starfish do.</div>
-<div class="tip">🫧 Every other table is <b>Fading shells</b>: each side keeps only its <b>3 newest</b> pieces. Place a 4th and your oldest (the dim one) washes away – no draws, just sharp moves.</div>
-<div class="tip">🪜 Win a table to climb the ladder – the bots get smarter as you go. A draw costs a pearl 🫧 (you have 2) and you replay the table. Lose and the run ends.</div>
-<div class="tip">⚡ Quick wins score extra. Keyboard: number keys 1–9 match the number pad.</div>`;
+<div class="tip">🫧 Every other table is <b>Fading shells</b>: each side keeps only its <b>3 newest</b> pieces. Place a 4th and your oldest (the dim one) washes away – the bot's next one to go is shown dimmer too.</div>
+<div class="tip">🪜 <b>8 tables, 8 bots</b>, each one thinking further ahead. The early ones fall for a <b>fork</b> (two threats at once) – the last ones never lose a classic game.</div>
+<div class="tip">🏆 A <b>win</b> climbs and builds a 🔥 streak. A <b>draw</b> still climbs, for fewer points. A <b>loss</b> costs a pearl 🫧 (you have 2) and you replay the table – lose with none left and the run ends.</div>
+<div class="tip">⚡ Quick wins score extra, and clearing all 8 tables earns a big bonus. Only your first try at the daily counts. Keyboard: number keys 1–9 match the number pad.</div>`;

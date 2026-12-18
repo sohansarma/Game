@@ -3481,6 +3481,8 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
         else if (end.place && run.id === 'eels') toast(end.place === 1 ? `🪜 ${end.reason}! +${fmt(end.gained)}` : `🪜 ${end.reason} · +${fmt(end.gained)}`);
         else if (end.place && run.id === 'bluff') toast(end.place <= 2 ? `🃏 ${end.reason}! +${fmt(end.gained)} · next table: sharper bots` : `🃏 ${end.reason} · +${fmt(end.gained)}`);
         else if (end.place) toast(end.place <= 2 ? `🎲 ${end.reason}! +${fmt(end.gained)} · next table: smarter bots` : `🎲 ${end.reason} · +${fmt(end.gained)}`);
+        else if (run.id === 'tictac' && !end.winner) toast(`🤝 ${end.reason} · +${fmt(end.gained)}${sim.over ? '' : ` · next: ${sim.opponent}`}`);
+        else if (run.id === 'tictac' && !sim.over) toast(`💔 ${end.reason} · −1 🫧 · rematch!`);
         else if (!end.winner) toast(`🤝 ${end.reason} · +${fmt(end.gained)} · rematch!`);
       },
       onQuit: async () => {
