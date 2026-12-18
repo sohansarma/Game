@@ -168,7 +168,7 @@ export default class WordReefView {
       if (big) { sfx.special(); if (!this.reduced) this.fx.stars(mid.x, mid.y, 12, this.cell * 1.5); }
       if (res.word.length >= 7) { sfx.fanfare(3); if (!this.reduced) this.fx.confetti(this.W, this.H, 90); }
     }, path.length * 70);
-    const praise = (res.word.length >= 8 ? 'Legendary!' : res.word.length >= 7 ? 'Incredible!' : res.word.length >= 6 ? 'Brilliant!' : res.word.length >= 5 ? 'Great word!' : res.word.length === 4 ? 'Nice!' : '') + (res.word.length >= 5 ? ' +🟡 pearl' : '') + (res.golds ? ` · pearl ×${2 ** res.golds}!` : '');
+    const praise = (res.word.length >= 8 ? 'Legendary!' : res.word.length >= 7 ? 'Incredible!' : res.word.length >= 6 ? 'Brilliant!' : res.word.length >= 5 ? 'Great word!' : res.word.length === 4 ? 'Nice!' : '') + (res.word.length >= 5 ? ' +🟡 pearl' : '') + (res.golds ? ` · pearl ×${1 + res.golds}!` : '');
     this.flash = { text: `${res.word.toUpperCase()}${praise ? ` · ${praise}` : ''}`, ok: true, t0: now };
     haptic(big ? 25 : 12);
     this.hooks.onChange?.(this.sim);
@@ -357,7 +357,7 @@ export default class WordReefView {
       ctx.fillStyle = '#fff';
       fitText(ctx, w, W / 2, y + 2, Math.min(W - 20, len * fs * 0.75 + 40) - 24, fs, '900 {s}px ui-rounded, system-ui, sans-serif');
       if (ok) {
-        const pts = this.path.reduce((s, i) => s + VALUE[this.sim.grid[i].ch], 0) * 10 * lenMult(len) * 2 ** this.path.filter((i) => this.sim.grid[i].gold).length;
+        const pts = this.path.reduce((s, i) => s + VALUE[this.sim.grid[i].ch], 0) * 10 * lenMult(len) * (1 + this.path.filter((i) => this.sim.grid[i].gold).length);
         ctx.font = '800 13px ui-rounded, system-ui, sans-serif';
         ctx.fillStyle = '#e8fff1';
         ctx.fillText(`+${pts.toLocaleString('en-US')}`, W / 2, y + fs * 0.75 + 10);
@@ -388,5 +388,5 @@ export function hud(sim) {
 
 export const HOW = `<div class="tip">👆 Swipe across <b>touching</b> bubbles – sideways, up, down or diagonal – to spell a word of 3 or more letters. Slide back to undo a letter.</div>
 <div class="tip">✨ Long words score far more: each letter's points add up, then get multiplied by the word's length (3 letters ×1, 5 letters ×3, 7 letters ×5…).</div>
-<div class="tip">🟡 A word of 5+ letters leaves a <b>golden pearl bubble</b> – use it in a later word to double that word's score.</div>
+<div class="tip">🟡 A word of 5+ letters leaves a <b>golden pearl bubble</b> – use it in a later word for <b>×2</b> (two pearls ×3, three ×4…). Daily scores count your first dive of the day.</div>
 <div class="tip">🫧 No timer, no rush: you have <b>20 words</b> per dive. Stuck? 🔀 Shuffle (×2) or 💡 Hint.</div>`;

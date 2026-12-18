@@ -17,7 +17,11 @@ const BLOCKED = new Set(('nigger niggers nigga niggas fag fags faggot faggots fa
   'rape rapes raped rapist rapists penis penises vagina vaginas anus anal porn porno sex sexy sexes tits tit titty boob boobs cock cocks dick dicks dildo piss pissed pisser pisses crap damn damned hell ' +
   'jihad jihads kike kikes spic spics chink chinks gook gooks wop wops coon coons paki retard retards tard whack nazi nazis cum cums jizz twat twats wank wanker arse arses ass asses asshole butt butts turd turds ' +
   'suicide molest molests semen').split(' '));
-const cleanWords = () => DICT.split(' ').filter((w) => !BLOCKED.has(w));
+// ...and their other forms: a few stems are blocked wherever they appear, others only at the start
+const BLOCKED_IN = /fuck|shit|nigg|cunt|asshol|arsehol|molest|orgasm|clitor|fellat|dildo|jizz|motherf|wetback|spastic|goddam/;
+const BLOCKED_START = /^(vagin|whor|slut|bitch|piss|porn|penis|fag|dyke|nazi|suicid|retard|wank|twat|turd|boner|rap(e|es|ed|ing|ist|ists)$|horn(y|ier|iest)$)/;
+const blocked = (w) => BLOCKED.has(w) || BLOCKED_IN.test(w) || BLOCKED_START.test(w);
+const cleanWords = () => DICT.split(' ').filter((w) => !blocked(w));
 export function useDict(str) { if (str !== DICT) { DICT = str; WORDSET = null; PREFIX = null; } }
 export function isWord(w) {
   if (!WORDSET) WORDSET = new Set(cleanWords());
@@ -27,6 +31,9 @@ export function isWord(w) {
 // letter bag weights (Q comes as "QU")
 const BAG = 'EEEEEEEEEEEEAAAAAAAAAIIIIIIIIOOOOOOOONNNNNNRRRRRRTTTTTTLLLLSSSSSUUUUDDDDGGGBBCCCMMMPPPFFHHHVVWWYYKJXQZ';
 const VOWELS = new Set(['A', 'E', 'I', 'O', 'U']);
+const VOWEL_BAG = 'EEEEAAAIIOOU';
+const RARE = new Set(['Q', 'X', 'Z', 'J']);
+const EASY = 'RSTNLDCMPH';
 export const VALUE = { A: 1, E: 1, I: 1, O: 1, U: 1, L: 1, N: 1, R: 1, S: 1, T: 1, D: 2, G: 2, B: 3, C: 3, M: 3, P: 3, H: 3, F: 4, V: 4, W: 4, Y: 4, K: 5, J: 7, X: 7, QU: 7, Z: 8 };
 export const lenMult = (n) => [0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8][Math.min(10, n)];
 export const adjacent = (a, b) => a !== b && Math.abs((a % COLS) - (b % COLS)) <= 1 && Math.abs(Math.floor(a / COLS) - Math.floor(b / COLS)) <= 1;
@@ -51,10 +58,22 @@ class WordReef {
   vowelCount() { return this.grid.filter((t) => t && VOWELS.has(t.ch)).length; }
   tile() {
     let ch = BAG[this.rng.int(BAG.length)];
-    // keep the reef friendly: at least a third vowels
-    const n = this.grid.filter(Boolean).length;
-    if (n >= 6 && this.vowelCount() * 3 < n && !VOWELS.has(ch)) ch = 'AEIOU'[this.rng.int(5)];
+    const on = this.grid.filter(Boolean);
+    const count = (c) => on.filter((t) => t.ch === (c === 'Q' ? 'QU' : c)).length;
+    // awkward letters don't pile up: one each of Q/X/Z/J and two of K/V on the reef at a time
+    if ((RARE.has(ch) && count(ch) >= 1) || ((ch === 'K' || ch === 'V') && count(ch) >= 2)) ch = EASY[this.rng.int(EASY.length)];
+    // keep the reef friendly: at least a third vowels, weighted like real text (more E/A, few U)
+    const n = on.length;
+    if (n >= 6 && this.vowelCount() * 3 < n && !VOWELS.has(ch)) ch = VOWEL_BAG[this.rng.int(VOWEL_BAG.length)];
+    // and no wall of one vowel
+    if (VOWELS.has(ch) && count(ch) >= 4) ch = VOWEL_BAG.split('').filter((v) => v !== ch && count(v) < 4)[this.rng.int(4)] || 'S';
     return { id: this.nextId++, ch: ch === 'Q' ? 'QU' : ch, gold: false };
+  }
+  /** Pearl spots and shuffles come from a stream mixed with your moves, so they can't be planned far ahead. */
+  side(path) {
+    let h = (this.seed ^ Math.imul(this.log.length + 1, 0x9e3779b1)) >>> 0;
+    for (const i of path) h = Math.imul(h ^ (i + 1), 0x85ebca6b) >>> 0;
+    return new Rng((h ^ (h >>> 13)) >>> 0);
   }
   wordOf(path) { return path.map((i) => this.grid[i].ch).join('').toLowerCase(); }
 
@@ -77,7 +96,7 @@ class WordReef {
   scoreOf(path, word) {
     const base = path.reduce((s, i) => s + VALUE[this.grid[i].ch], 0);
     const golds = path.filter((i) => this.grid[i].gold).length;
-    return base * 10 * lenMult(word.length) * 2 ** golds;
+    return base * 10 * lenMult(word.length) * (1 + golds); // each pearl adds one more times the word
   }
 
   /** Play a word along `path` (cell indices). */
@@ -94,14 +113,14 @@ class WordReef {
     if (!this.best || gained > this.best.gained) this.best = { word: c.word, gained };
     const popped = path.map((i) => this.grid[i]);
     for (const i of path) this.grid[i] = null;
-    const moves = this.refill(c.word.length >= 5);
+    const moves = this.refill(c.word.length >= 5, path);
     const out = { ok: true, word: c.word, gained, golds, popped, moves };
     if (this.turns <= 0) { this.over = true; this.overReason = `Best word: ${this.best.word.toUpperCase()} (+${this.best.gained})`; }
     return out;
   }
 
   /** Bubbles float up into the gaps; new ones rise from the bottom. */
-  refill(golden) {
+  refill(golden, path = []) {
     const fresh = [];
     for (let col = 0; col < COLS; col++) {
       const keep = [];
@@ -109,7 +128,12 @@ class WordReef {
       while (keep.length < ROWS) { const t = this.tile(); keep.push(t); fresh.push(t); }
       for (let r = 0; r < ROWS; r++) this.grid[r * COLS + col] = keep[r];
     }
-    if (golden && fresh.length) fresh[this.rng.int(fresh.length)].gold = true;
+    if (golden && fresh.length) {
+      // the pearl lands on an ordinary letter you can actually use
+      const good = fresh.filter((t) => VALUE[t.ch] <= 4);
+      const pool = good.length ? good : fresh;
+      pool[this.side(path).int(pool.length)].gold = true;
+    }
     return fresh.map((t) => t.id);
   }
 
@@ -118,7 +142,7 @@ class WordReef {
     if (this.over || this.shuffles <= 0) return { ok: false };
     this.log.push(['s']);
     this.shuffles--;
-    this.rng.shuffle(this.grid);
+    this.side([this.shuffles]).shuffle(this.grid);
     return { ok: true };
   }
 
@@ -204,13 +228,13 @@ function checkTiming(log, ts) {
   for (let i = 0; i < ts.length; i++) {
     if (!Number.isInteger(ts[i]) || ts[i] < prev || ts[i] > 6 * 3600e3) return 'bad timing';
     if (i > 1 && log[i][0] === 'w') gaps.push(ts[i] - prev);
-    if (i > 1 && ts[i] - prev < 700) return 'too fast';
+    if (i > 0 && ts[i] - prev < (i === 1 ? 800 : 450)) return 'too fast';
     prev = ts[i];
   }
   const words = log.filter((a) => a[0] === 'w').length;
   if (words >= 5) {
     const total = ts[ts.length - 1] - ts[0];
-    if (total < words * 2000) return 'too fast';
+    if (total < words * 1400) return 'too fast';
     const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
     const sd = Math.sqrt(gaps.reduce((a, b) => a + (b - mean) ** 2, 0) / gaps.length);
     if (gaps.length >= 8 && sd < 0.12 * mean) return 'too regular';
@@ -221,6 +245,7 @@ function checkTiming(log, ts) {
 export default {
   id: 'wordreef',
   checkTiming,
+  firstTry: true,
   title: 'Word Reef',
   icon: '🔤',
   tagline: 'Swipe letters into words · no timer',
