@@ -12,7 +12,7 @@ import * as api from '../api.js';
 const POLL_MS = 900;
 
 export class OnlineBluff {
-  constructor({ code, key, state, onEvents, onState, onError }) {
+  constructor({ code, key, state, onEvents, onState, onError, onChat }) {
     this.code = code;
     this.key = key;
     this.online = true;
@@ -20,6 +20,9 @@ export class OnlineBluff {
     this.onEvents = onEvents || (() => {});
     this.onState = onState || (() => {});
     this.onError = onError || (() => {});
+    this.onChat = onChat || (() => {});
+    // older table talk isn't replayed – only what was said in the last few seconds (e.g. while this table opened)
+    this.chatSeen = Math.max(0, ...(state?.chat || []).filter((c) => !(state.now - c.at < 10000)).map((c) => c.n));
     this.since = 0;
     this.inflight = false;
     this.stopped = false;
@@ -34,6 +37,7 @@ export class OnlineBluff {
 
   // ---------------------------------------------------------------- state from the server
   apply(s, first = false) {
+    if (s?.chat) this.hear(s.chat, s.me);
     if (!s || !s.started) return [];
     if (this.round !== undefined && s.round !== this.round) { this.since = 0; } // a new deal: start the story again
     this.round = s.round;
@@ -101,8 +105,24 @@ export class OnlineBluff {
   quit() { this.stop(); api.bluff.act(this.code, this.key, 'leave').catch(() => {}); }
   resign() { this.quit(); }
 
+  // ---------------------------------------------------------------- table talk
+  /** New reactions / messages from the others (your own are shown as you send them). */
+  hear(chat, me) {
+    const fresh = chat.filter((c) => c.n > this.chatSeen);
+    if (!fresh.length) return;
+    this.chatSeen = Math.max(this.chatSeen, ...fresh.map((c) => c.n));
+    const theirs = fresh.filter((c) => c.seat !== me);
+    if (!theirs.length) return;
+    if (this.polling) this.onChat(theirs);
+    else (this.heard ||= []).push(...theirs); // the table isn't on screen yet: hand them over in start()
+  }
+  /** Send a reaction ({ emoji }) or a message ({ text }); resolves once the table has it. */
+  say(what) { return api.bluff.act(this.code, this.key, 'say', what); }
+
   // ---------------------------------------------------------------- polling
   start() {
+    this.polling = true;
+    if (this.heard?.length) { const h = this.heard; this.heard = null; setTimeout(() => this.onChat(h), 600); }
     const loop = async () => {
       if (this.stopped) return;
       await this.poll();

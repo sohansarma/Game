@@ -760,6 +760,23 @@ button.rv-row { color: inherit; border: 0; text-align: left; font: inherit; curs
 .bluff-callchip .bc-who { flex-direction: row; font-size: .85rem; }
 .bluff-callchip.fresh .bc-btn { animation: bluff-fresh 1.2s ease-out 1; }
 @keyframes bluff-fresh { 0% { box-shadow: 0 0 0 0 rgba(255,107,107,0.65); } 100% { box-shadow: 0 0 0 14px rgba(255,107,107,0); } }
+/* online Bluff table talk: 😊 reactions and 💬 messages, top-right of the felt */
+.bluff-talk { position: absolute; top: 8px; right: 8px; z-index: 4; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: calc(100% - 16px); }
+.bluff-talk .bt-btns { display: flex; gap: 6px; }
+.bluff-talk .bt-btn { width: 38px; height: 38px; padding: 0; border-radius: 50%; font-size: 1.15rem; line-height: 1; background: rgba(14,26,18,.85); border: 2px solid rgba(255,214,94,.55); box-shadow: 0 2px 6px rgba(0,0,0,.4); cursor: pointer; }
+.bluff-talk .bt-btn[aria-expanded="true"] { border-color: #ffe082; background: rgba(40,60,40,.95); }
+.bluff-talk .bt-pop { padding: 6px; border-radius: 16px; background: rgba(14,26,18,.94); border: 1px solid rgba(255,214,94,.3); box-shadow: 0 4px 12px rgba(0,0,0,.45); }
+.bluff-talk .bt-pop[hidden] { display: none; }
+.bluff-talk .bt-react { display: grid; grid-template-columns: repeat(5, 42px); gap: 2px; }
+.bluff-talk .bt-e { width: 42px; height: 42px; font-size: 1.35rem; border-radius: 50%; background: transparent; border: 0; cursor: pointer; }
+.bluff-talk .bt-e:hover, .bluff-talk .bt-e:focus-visible { background: rgba(255,255,255,.12); }
+.bluff-talk .bt-chat { width: min(290px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 6px; }
+.bluff-talk .bt-quick { display: flex; flex-wrap: wrap; gap: 5px; }
+.bluff-talk .bt-q { padding: 6px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08); color: #f3efe2; font: 700 .8rem system-ui, sans-serif; cursor: pointer; }
+.bluff-talk .bt-q:hover { background: rgba(255,255,255,.16); }
+.bluff-talk .bt-form { display: flex; gap: 6px; }
+.bluff-talk .bt-in { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); background: rgba(0,0,0,.35); color: #fff; font: 600 16px system-ui, sans-serif; }
+.bluff-talk .bt-err { padding: 5px 10px; border-radius: 10px; background: rgba(120,20,20,.92); color: #fff; font: 700 .78rem system-ui, sans-serif; max-width: 240px; text-align: right; }
 .party-results { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 4px; text-align: left; }
 .party-result { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-radius: 12px; background: var(--panel-2); }
 .party-result.first { background: linear-gradient(90deg, rgba(255,214,94,0.35), rgba(255,214,94,0.08)); border: 2px solid var(--gold); }

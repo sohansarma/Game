@@ -2938,6 +2938,7 @@ async function playBluffOnline(code, key, s0) {
     onEvents: (evs) => { if (currentRun === run && view) view.enqueue(evs); },
     onState: () => { if (currentRun === run) view?.refresh(); },
     onError: (msg) => toast(msg),
+    onChat: (items) => { if (currentRun === run) view?.hear?.(items); },
   });
   run.sim = sim;
   currentRun = run;

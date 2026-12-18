@@ -14,12 +14,18 @@
 
 import { randomBytes, randomInt } from 'node:crypto';
 import { BluffParty, PLACE } from '../public/js/arcade/bluff.js';
+import { cleanName, chatProblem } from '../public/js/storage.js';
 
 const CODE = /^[A-HJ-NP-Z2-9]{5}$/;
 const KEY = /^[0-9a-f]{32}$/;
 const TTL = 24 * 3600000; // tables idle this long are cleared
 const MAX_TABLES = 2000;
 const NAME_MAX = 20;
+// table talk: quick emoji reactions and short messages, kept for a little while
+export const BLUFF_REACTIONS = ['😂', '😎', '😤', '😭', '🎉', '👏', '🙈', '🤔', '😏', '🙏'];
+const CHAT_KEEP = 30; // messages a table remembers
+const CHAT_BURST = 6; // at most this many from one seat…
+const CHAT_WINDOW = 10000; // …in this many ms
 
 export function createBluffOnline({ db, store, fail, now = () => Date.now(), env = (typeof process !== 'undefined' && process.env) || {} }) {
   const ms = (k, d) => Number(env[k] ?? d);
@@ -104,6 +110,8 @@ export function createBluffOnline({ db, store, fail, now = () => Date.now(), env
     const base = {
       code: m.code, round: m.round, size: m.size, bots: m.bots, fours: !!m.fours, started: !!m.started, me: v, host: v === 0,
       seats: m.seats.map((s, i) => ({ name: s.name, bot: !!s.bot, away: !!s.away, left: !!s.left, you: i === v })),
+      chat: (m.chat || []).slice(-CHAT_KEEP),
+      now: now(), // the server's clock, so a phone can tell fresh table talk from old
     };
     if (!m.started) return base;
     g ||= rebuild(m);
@@ -207,6 +215,28 @@ export function createBluffOnline({ db, store, fail, now = () => Date.now(), env
         m.lastAt = now();
         store.dirty();
         return { ok: true };
+      }
+      case 'say': {
+        // a reaction ({ emoji }) or a short message ({ text }) to everyone at the table
+        if (m.seats[v].left) throw fail(409, 'You left this table');
+        let item;
+        if (body.emoji !== undefined) {
+          if (!BLUFF_REACTIONS.includes(body.emoji)) throw fail(400, 'bad reaction');
+          item = { e: body.emoji };
+        } else {
+          const problem = typeof body.text === 'string' ? chatProblem(body.text) : 'Type a message first';
+          if (problem) throw fail(400, problem);
+          item = { text: cleanName(body.text) };
+        }
+        const t = now();
+        const seat = m.seats[v];
+        seat.said = (seat.said || []).filter((x) => t - x < CHAT_WINDOW);
+        if (seat.said.length >= CHAT_BURST) throw fail(429, 'Slow down a little');
+        seat.said.push(t);
+        m.chatN = (m.chatN || 0) + 1;
+        m.chat = [...(m.chat || []), { n: m.chatN, seat: v, ...item, at: t }].slice(-CHAT_KEEP);
+        store.dirty();
+        return { ok: true, n: m.chatN };
       }
       case 'play': case 'pass': case 'call': {
         if (!m.started) throw fail(409, 'The cards are not dealt yet');

@@ -7,6 +7,9 @@ import { pixelRatio } from '../perf.js';
 import { RANKS, RANK_PLURAL, PLACE, rankOf, suitOf, claimText } from './bluff.js';
 
 const MEDAL = ['', '🥇', '🥈', '🥉', '4️⃣'];
+// online table talk (the server accepts exactly these reactions – server/bluff.js)
+const REACTIONS = ['😂', '😎', '😤', '😭', '🎉', '👏', '🙈', '🤔', '😏', '🙏'];
+const QUICK_LINES = ['Nice one! 👏', 'Liar! 😏', 'Trust me 😇', 'Your turn!', 'Hurry up ⏩', 'Oops 😅', 'Haha 😂', 'Good game 🤝'];
 
 // screen slots: 0 bottom (whoever holds the phone), 1 left, 2 top, 3 right
 const SLOTS = { 2: [0, 2], 3: [0, 1, 3], 4: [0, 1, 2, 3] };
@@ -271,6 +274,7 @@ export default class BluffView {
     canvas.parentElement?.appendChild(this.callEl);
     this.callKey = '';
     this.callArmed = 0;
+    if (sim.online) this.mountTalk();
     // online, rejoining a game in progress: catch up on what happened quickly
     if (sim.online && (sim.table.events?.length || 0) > 12) { this.speed = 0.03; this.catchingUp = true; }
     this.enqueue(this.sim.table.events.slice());
@@ -292,6 +296,7 @@ export default class BluffView {
     clearTimeout(this.stepTimer);
     clearTimeout(this.freshTimer);
     this.callEl?.remove();
+    this.talkEl?.remove();
     this.sim.stop?.(); // online: stop polling
   }
 
@@ -687,6 +692,85 @@ export default class BluffView {
   say(p, text, { color = '#fff', ink = '#1a1a1a', ms = 1600, big = false } = {}) {
     this.bubbles = this.bubbles.filter((b) => b.p !== p);
     this.bubbles.push({ p, text, color, ink, big, t0: performance.now(), ms: ms * this.speed });
+  }
+
+  // ---------------------------------------------------------------- online table talk
+  /** 😊 and 💬 in the table's top corner: a row of reactions, and short messages (quick lines or typed). */
+  mountTalk() {
+    const wrap = this.canvas.parentElement;
+    if (!wrap) return;
+    const el = document.createElement('div');
+    el.className = 'bluff-talk';
+    el.innerHTML = `<div class="bt-btns"><button class="bt-btn" data-open="react" aria-label="Send a reaction" aria-expanded="false">😊</button><button class="bt-btn" data-open="chat" aria-label="Send a message" aria-expanded="false">💬</button></div>
+      <div class="bt-pop bt-react" hidden>${REACTIONS.map((e) => `<button class="bt-e" data-e="${e}" aria-label="React ${e}">${e}</button>`).join('')}</div>
+      <div class="bt-pop bt-chat" hidden>
+        <div class="bt-quick">${QUICK_LINES.map((l) => `<button class="bt-q" data-line="${esc(l)}">${esc(l)}</button>`).join('')}</div>
+        <form class="bt-form"><input class="bt-in" maxlength="40" placeholder="Say something…" aria-label="Message" autocomplete="off" enterkeyhint="send"><button class="btn sm green bt-send" type="submit">Send</button></form>
+      </div>`;
+    wrap.appendChild(el);
+    this.talkEl = el;
+    const pops = { react: el.querySelector('.bt-react'), chat: el.querySelector('.bt-chat') };
+    const close = () => { for (const [k, p] of Object.entries(pops)) { p.hidden = true; el.querySelector(`[data-open="${k}"]`).setAttribute('aria-expanded', 'false'); } };
+    for (const b of el.querySelectorAll('[data-open]')) {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const k = b.dataset.open, open = pops[k].hidden;
+        close();
+        if (!open) return;
+        pops[k].hidden = false;
+        b.setAttribute('aria-expanded', 'true');
+        sfx.tap();
+      };
+    }
+    const send = (what, shown, big) => {
+      close();
+      this.talk(this.me, shown, { big });
+      this.sim.say(what).catch((err) => this.flashTalk(err.message || 'That message did not go through'));
+    };
+    for (const b of el.querySelectorAll('[data-e]')) b.onclick = () => send({ emoji: b.dataset.e }, b.dataset.e, true);
+    for (const b of el.querySelectorAll('[data-line]')) b.onclick = () => send({ text: b.dataset.line }, b.dataset.line, false);
+    const input = el.querySelector('.bt-in');
+    el.querySelector('.bt-form').onsubmit = (e) => {
+      e.preventDefault();
+      const text = input.value.replace(/\s+/g, ' ').trim();
+      if (!text) return;
+      input.value = '';
+      send({ text }, text, false);
+    };
+    // keys typed into the message box are not game shortcuts (Enter = Play, P = Pass…)
+    input.addEventListener('keydown', (e) => e.stopPropagation());
+    // a tap anywhere else closes the open row
+    const away = (e) => { if (!el.contains(e.target)) close(); };
+    document.addEventListener('pointerdown', away);
+    const unbind = this.unbind;
+    this.unbind = () => { unbind?.(); document.removeEventListener('pointerdown', away); };
+  }
+
+  /** Reactions / messages from the other players (online). */
+  hear(items) {
+    if (this.destroyed) return;
+    for (const c of items) {
+      if (!(c.seat >= 0 && c.seat < this.n)) continue;
+      if (c.e) this.talk(c.seat, c.e, { big: true });
+      else if (c.text) this.talk(c.seat, c.text);
+    }
+    sfx.tap();
+  }
+
+  /** A table-talk bubble: lasts a fixed time (not sped up while the table catches up). */
+  talk(p, text, { big = false } = {}) {
+    this.bubbles = this.bubbles.filter((b) => b.p !== p);
+    this.bubbles.push({ p, text, color: big ? 'rgba(255,255,255,0.96)' : '#dff3ff', ink: '#10283a', big, t0: performance.now(), ms: big ? 2200 : 3800 });
+  }
+
+  flashTalk(msg) {
+    const el = this.talkEl;
+    if (!el) return;
+    let n = el.querySelector('.bt-err');
+    if (!n) { n = document.createElement('div'); n.className = 'bt-err'; el.appendChild(n); }
+    n.textContent = msg;
+    clearTimeout(this.talkErrTimer);
+    this.talkErrTimer = setTimeout(() => n.remove(), 2600);
   }
 
   fly(cards, from, to, { dur = 380, faceUp = false, stagger = 0, small = false } = {}) {
@@ -1174,9 +1258,10 @@ export default class BluffView {
       else { x = s.x - R * 0.2; y = s.y - R - 26; tail = 'down'; }
       ctx.save();
       ctx.globalAlpha = a;
-      const fs = b.big ? 22 : 13;
+      let fs = b.big ? 22 : 13;
       ctx.font = `800 ${fs}px system-ui, sans-serif`;
-      const tw = ctx.measureText(b.text).width + (b.big ? 26 : 18);
+      let tw = ctx.measureText(b.text).width + (b.big ? 26 : 18);
+      while (tw > this.W - 12 && fs > 9) { fs--; ctx.font = `800 ${fs}px system-ui, sans-serif`; tw = ctx.measureText(b.text).width + (b.big ? 26 : 18); } // long messages: smaller text
       const th = b.big ? 38 : 26;
       let bx = tail === 'left' ? x : tail === 'right' ? x - tw : x - tw / 2;
       bx = clamp(bx, 6, this.W - tw - 6);

@@ -158,3 +158,36 @@ test('bluff online: a full table and a started game turn people away', async () 
   assert.equal((await post({ action: 'join', code: t2.c, playerId: p.playerId, token: p.token })).status, 409, 'already started');
   assert.equal((await post({ action: 'join', code: 'ZZZZZ', playerId: p.playerId, token: p.token })).status, 404);
 });
+
+test('bluff online: two players send reactions and messages both ways', async () => {
+  const { c, ps } = await table({ people: 2 });
+  await act(c, ps[0], 'start');
+  const a = await act(c, ps[0], 'say', { emoji: '😂' });
+  assert.equal(a.status, 200, JSON.stringify(a.body));
+  assert.equal((await act(c, ps[1], 'say', { text: '  Nice   one!  ' })).status, 200);
+  assert.equal((await act(c, ps[1], 'say', { emoji: '🎉' })).status, 200);
+  assert.equal((await act(c, ps[0], 'say', { text: 'Trust me 😇' })).status, 200);
+  for (const p of ps) {
+    const chat = (await look(c, p.key)).body.chat.map(({ seat, e, text }) => ({ seat, ...(e ? { e } : { text }) }));
+    assert.deepEqual(chat, [{ seat: 0, e: '😂' }, { seat: 1, text: 'Nice one!' }, { seat: 1, e: '🎉' }, { seat: 0, text: 'Trust me 😇' }], 'both seats see the same table talk');
+  }
+  const ns = (await look(c, ps[1].key)).body.chat.map((x) => x.n);
+  assert.deepEqual(ns, [...ns].sort((x, y) => x - y), 'numbered in order, so a phone shows each one once');
+  // what the table won't carry
+  assert.equal((await act(c, ps[0], 'say', { emoji: '💩' })).status, 400, 'only the listed reactions');
+  assert.equal((await act(c, ps[0], 'say', { text: '' })).status, 400, 'empty');
+  assert.equal((await act(c, ps[0], 'say', { text: 'x'.repeat(41) })).status, 400, 'too long');
+  assert.equal((await act(c, ps[0], 'say', { text: 'see www.example.com' })).status, 400, 'no links');
+  assert.equal((await act(c, ps[0], 'say', { text: 'call 98765 43210' })).status, 400, 'no phone numbers');
+  assert.equal((await act(c, ps[0], 'say', { text: 'you sh1t' })).status, 400, 'nothing rude');
+  assert.equal((await act(c, ps[0], 'say', { text: 'this hit hard' })).status, 200, 'innocent words across a space are fine');
+  assert.equal((await post({ action: 'say', code: c, key: 'f'.repeat(32), playerId: ps[0].playerId, token: ps[0].token, emoji: '😂' })).status, 403, 'only seats at the table talk');
+  // a burst is slowed down
+  const burst = [];
+  for (let i = 0; i < 8; i++) burst.push((await act(c, ps[1], 'say', { emoji: '👏' })).status);
+  assert.ok(burst.includes(429), `a flood is slowed down (${burst})`);
+  // talk works in the lobby too, before the deal
+  const t2 = await table({ people: 2 });
+  assert.equal((await act(t2.c, t2.ps[1], 'say', { text: 'Ready!' })).status, 200);
+  assert.equal((await look(t2.c, t2.ps[0].key)).body.chat.at(-1).text, 'Ready!');
+});

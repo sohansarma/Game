@@ -54,6 +54,21 @@ export function nameProblem(raw) {
   return null;
 }
 
+// ---------------------------------------------------------------- table chat
+// Short messages at an online table (Bluff). Same spirit as names: no links,
+// no phone numbers, nothing rude. Checked word by word, so "this hit" is fine.
+export const CHAT_MAX = 40;
+export function chatProblem(raw) {
+  const text = cleanName(raw);
+  if (!text) return 'Type a message first';
+  if (text.length > CHAT_MAX) return `Keep it to ${CHAT_MAX} characters`;
+  if (/(https?|www\.|@\S+\.|\.(com|net|org|io|in|co|gg|me|xyz|app)\b)/i.test(text)) return 'No links, please';
+  if (/\d{5,}/.test(text.replace(/[\s()+._-]/g, ''))) return 'No phone numbers, please';
+  const words = text.toLowerCase().split(/\s+/).map((t) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')).map((t) => (/^\d+$/.test(t) ? '' : t.replace(/[0-9@$!|]/g, (c) => LEET[c] || c).replace(/[^\p{L}]/gu, ''))).filter(Boolean);
+  if (words.some((w) => BAD_WORDS.includes(w) || BAD_PARTS.some((b) => w.includes(b) || w.replace(/(.)\1+/g, '$1').includes(b)))) return 'Please keep it kind';
+  return null;
+}
+
 function uuid() {
   if (globalThis.crypto && crypto.randomUUID) return crypto.randomUUID();
   return 'p-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
