@@ -1138,8 +1138,9 @@ body:has(.screen.immersive.active) #toasts { top: 40%; }
 /* quiz: keep the lifeline row on one line, keep the top bar visible while a word card is open */
 .quiz-life .btn.sm { padding: 7px 10px; font-size: .8rem; }
 .quiz-life .btn.sm small { font-size: .68rem; opacity: .85; }
-.quiz-layer .quiz-top { position: sticky; top: -6px; z-index: 3; padding-top: 4px; }
-.quiz-layer .quiz-timer-row { position: sticky; top: 26px; z-index: 3; }
+.quiz-layer .quiz-top, .quiz-layer .quiz-timer-row { position: sticky; z-index: 3; background: rgba(8,22,34,.82); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.quiz-layer .quiz-top { top: -6px; padding: 6px 8px 4px; border-radius: 14px 14px 0 0; margin: 0 -2px; }
+.quiz-layer .quiz-timer-row { top: 28px; padding: 2px 8px 6px; border-radius: 0 0 14px 14px; margin: -10px -2px 0; }
 .quiz-learn-in mark { background: rgba(105,240,174,.45); color: inherit; border-radius: 4px; padding: 0 2px; }
 .quiz-learn-in [data-next] { position: relative; overflow: hidden; }
 .quiz-learn-in [data-next] .auto { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: rgba(255,255,255,.8); transform-origin: left; animation: quiz-auto 1.8s linear forwards; }
