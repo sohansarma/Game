@@ -19,15 +19,24 @@
 //    also use classic SIDE-OUT scoring, where only the serving side scores.
 //  – 10-second serve clock once the score is called.
 //
-// You play with the paddle: your footwork is automatic (you run to the ball,
-// let it bounce when the rules say so, keep out of the kitchen to volley and
-// move up to the kitchen line like a real player), and you SWING – a swipe
-// whose angle aims, whose speed picks the pace (soft dink/drop up to a hard
-// drive or smash), and a scoop (down, then up) lobs. When you swing matters:
-// just before the ball reaches the paddle is perfect; too early and you
-// whiff, a touch late and you hit it behind you.
+// You play the way mobile table tennis plays: the paddle goes where your finger
+// (or mouse) is, and your player runs after it – as fast as a real one can,
+// so a ball far away needs you to move early. The ball is struck when it
+// reaches the paddle: a paddle held still blocks it back softly, and a flick
+// through the ball (a quick upward swipe) is a real stroke whose speed sets
+// the pace (gentle = dink or drop, fast = drive or smash) and whose angle aims.
+// A still paddle never breaks a rule: a ball that must bounce first (the
+// return and the third shot), or a volley while you stand in the kitchen,
+// simply goes past it – only a flick at such a ball is a fault.
 //
-// The log is the swings: ['w', tick, aim −100..100, power 0..100, lob 0|1].
+// The log is the paddle and the flicks:
+//   ['p', t0, "…"]   where the paddle is asked to be, every MV ticks from t0, on a
+//                    64 × 64 grid of 0.5 ft cells: the first cell as two base-64
+//                    characters, then one character per sample for a step of up
+//                    to ±3 cells each way, or '.' and two characters after a
+//                    bigger jump; a flick inside the stream is '!' + its tick
+//                    offset from the last sample + aim (0..62) + power (0..63)
+//   ['w', tick, aim −100..100, power 0..100]   a flick outside a paddle stream
 // The opponent is driven by the seeded RNG only, so the server can replay a
 // run exactly.
 //
@@ -44,19 +53,28 @@ export const NET_POST = 11, NET_C = 34 / 12, NET_S = 36 / 12;
 export const G = 32, DRAG = 0.0034, BALL_R = 0.12;
 const COR = 0.62, SKID = 0.84;
 export const MATCHES = 8;
-export const MAX_TICKS = TPS * 60 * 58;
-export const REACH = 3.6;     // your paddle reach (ft); the pros reach a touch less
+export const MAX_TICKS = TPS * 60 * 80;
+export const REACH = 2.6;     // how far your arm carries the paddle from your body (ft)
 const BOT_REACH = 3.3;
-const PLANE = 0.8;            // contact point is this far in front of the body
+export const PLANE = 0.8;     // the paddle meets the ball this far in front of the body
+export const HIT_R = 1.7;     // the ball is played if it passes this close to the paddle's centre (ft)
 const ZMIN = 0.12, ZMAX = 8.2; // ball heights a paddle can reach
-const QUEUE = 45;             // a swing this long before the ball arrives is a whiff
-const LATE = 7;               // a swing up to this long after the ball passes still catches it, late
-export const SOFT = 0.38;     // swing power below this is a soft shot (dink / drop)
-export const SWEET = [2, 14]; // ticks between your swing and contact that count as perfect
+export const FLICK = 18;      // a flick this many ticks before the ball arrives still makes the stroke
+export const PERFECT = 7;     // …and within this many it is perfectly timed
+export const SOFT = 0.38;     // flick power below this is a soft shot (dink / drop)
 export const SERVE_CLOCK = TPS * 10;
-export const INTRO = 160, CALL = 64, DEAD = 92, MATCH_END = 230;
-const P_SPEED = 13.5;         // ft/s, your footwork
-const REACT = 14;              // ticks your footwork takes to read a shot
+export const INTRO = 150, CALL = 60, DEAD = 80, MATCH_END = 210;
+const P_SPEED = 17;           // ft/s, how fast you run after your paddle
+export const MV = 6;          // the paddle position is sampled every MV ticks
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+/** Paddle grid: 64 × 64 cells of 0.5 ft over your half (x −15.75…15.75, y −32…−0.5). */
+export const padX = (i) => (i - 31.5) * 0.5;
+export const padY = (j) => -0.5 - j * 0.5;
+export const padXi = (x) => clamp(Math.round(x / 0.5 + 31.5), 0, 63);
+export const padYi = (y) => clamp(Math.round((-0.5 - y) / 0.5), 0, 63);
+/** Flicks are logged on a 63-step aim and 64-step power scale; these snap a value to it. */
+const aimQ = (a) => clamp(Math.round((a * 31) / 100), -31, 31), aimV = (q) => Math.round((q * 100) / 31);
+const powQ = (p) => clamp(Math.round((p * 63) / 100), 0, 63), powV = (q) => Math.round((q * 100) / 63);
 
 export const netH = (x) => { const u = Math.min(1, Math.abs(x) / NET_POST); return NET_C + (NET_S - NET_C) * u * u; };
 
@@ -82,7 +100,7 @@ const SHOTS = {
   drive: { depth: 17.2, lat: 7.0, Tmin: 0.3, Tmax: 1.6, sp: 62, margin: 0.55, err: 1.45 },
   lob:   { depth: 19.2, lat: 6.0, Tmin: 1.6, Tmax: 1.95, sp: 40, margin: 3.0, err: 1.55 },
   smash: { depth: 14.5, lat: 7.5, Tmin: 0.25, Tmax: 1.2, sp: 82, margin: 0.25, err: 1.2 },
-  block: { depth: 11, lat: 3, Tmin: 0.7, Tmax: 2.1, sp: 30, margin: 1.4, err: 2.5 },
+  block: { depth: 10, lat: 3, Tmin: 0.9, Tmax: 2.1, sp: 26, margin: 2.2, err: 2.5 },
   ret:   { depth: 17, lat: 5.5, Tmin: 0.5, Tmax: 2.0, sp: 44, margin: 1.0, err: 1.15 },
   sHard: { depth: 18.3, lat: 3.6, Tmin: 0.4, Tmax: 1.7, sp: 52, margin: 0.6, err: 1.3, serve: true },
   sSoft: { depth: 15, lat: 3.2, Tmin: 0.6, Tmax: 2.0, sp: 35, margin: 1.2, err: 0.75, serve: true },
@@ -151,8 +169,8 @@ export function predictPath(b0, max = 300) {
 export function contactAhead(sim, side = 0, max = 160) {
   const pl = sim.p[side], b = sim.ball, f = side === 0 ? 1 : -1;
   if (sim.phase !== 'rally' || !b.live || sim.lastHitter === side) return null;
-  const y = (side === 0 && pl.plan && !pl.plan.leave && !pl.plan.chase) ? pl.ty : pl.y;
-  const x = side === 0 && pl.plan && !pl.plan.leave && !pl.plan.chase ? pl.tx : pl.x;
+  const pd = side === 0 ? paddleAt(pl) : null;
+  const y = pd ? pd.y - PLANE : pl.y, x = pd ? pd.x : pl.x;
   const pr = predictPath(b, max);
   for (let i = 0; i < pr.pts.length; i++) {
     const q = pr.pts[i], bn = q.bn + sim.bounces;
@@ -162,6 +180,46 @@ export function contactAhead(sim, side = 0, max = 160) {
     return { i: i + 1, dx: (q.x - x) * f, z: q.z, vol: bn === 0 };
   }
   return null;
+}
+
+/**
+ * The best place to meet the ball coming at you (what a coach would point at):
+ * the first comfortable height it reaches that you can run to in time, after the
+ * bounce when the two-bounce rule needs one, never as a volley from the kitchen.
+ * { x, y, z, i (ticks away), vol, late (you can't quite make it) } or null.
+ */
+export function meetPoint(sim, max = 240) {
+  const me = sim.p[0], b = sim.ball;
+  if (sim.phase !== 'rally' || !b.live || sim.lastHitter === 0) return null;
+  const pr = predictPath(b, max);
+  if (pr.net || !pr.land) return null;
+  if (sim.bounces === 0 && !inCourt(pr.land.x, pr.land.y)) return null; // going out: let it go
+  const allowVolley = sim.shotNo + 1 >= 4, spd = P_SPEED * DT;
+  let best = null;
+  for (let i = 1; i < pr.pts.length; i++) {
+    const q = pr.pts[i], bn = q.bn + sim.bounces;
+    if (bn >= 2) break;
+    if (q.y > -0.6 || q.z < 0.4 || q.z > 6.4) continue;
+    const vol = bn === 0, by = q.y - PLANE;
+    if (vol && (!allowVolley || by >= -KITCHEN - 0.25)) continue;
+    const dx = Math.max(0, Math.abs(q.x - me.x) - REACH * 0.7), dy = by - me.y;
+    const need = Math.sqrt(dx * dx + dy * dy) / spd + 4;
+    let sc = need <= i ? 0 : -1000 - (need - i) * 6;
+    sc -= Math.abs(q.z - 2.4) * 3;
+    if (vol) sc += me.y > -12 ? 14 : -4;
+    sc -= i * 0.03;
+    // prefer the spot nearest your paddle, so the advice holds steady as the ball comes in
+    const pd = paddleAt(me), px = q.x - pd.x, py = q.y - pd.y;
+    sc -= Math.sqrt(px * px + py * py) * 0.6;
+    if (!best || sc > best.sc) best = { sc, x: q.x, y: q.y, z: q.z, i, vol };
+  }
+  return best && { x: best.x, y: best.y, z: best.z, i: best.i, vol: best.vol, late: best.sc <= -1000 };
+}
+
+/** Where your paddle actually is: your arm carries it toward where you asked, as far as it reaches. */
+export function paddleAt(pl) {
+  const dx = clamp(pl.ax - pl.x, -REACH, REACH), dy = clamp(pl.ay - (pl.y + PLANE), -0.4, 1.2);
+  return { x: pl.x + dx, y: pl.y + PLANE + dy };
 }
 
 // Flies a shot with drag until it lands (no bounce, no net) – used by the shot solver.
@@ -218,7 +276,7 @@ function aim(x0, y0, z0, tx, ty, sh, spMul = 1) {
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 function mkPlayer(x, y) {
-  return { x, y, vx: 0, vy: 0, tx: x, ty: y, prevRel: 99, passT: -999, queued: null, swing: null, volleyAt: -999, wind: 0, windShot: null, run: 0, plan: null };
+  return { x, y, vx: 0, vy: 0, tx: x, ty: y, ax: x, ay: y + PLANE, prevRel: 99, flick: null, swing: null, volleyAt: -999, wind: 0, windShot: null, run: 0 };
 }
 
 class Pickleball {
@@ -271,9 +329,12 @@ class Pickleball {
     sv.tx = box.fromX * 2.6; sv.ty = sy * 23;
     rc.tx = box.sx * 5; rc.ty = -sy * 22.6;
     for (const pl of this.p) {
-      pl.queued = null; pl.swing = null; pl.wind = 0; pl.volleyAt = -999; pl.prevRel = 99; pl.passT = -999; pl.plan = null;
+      pl.flick = null; pl.swing = null; pl.wind = 0; pl.volleyAt = -999; pl.prevRel = 99;
       if (snap) { pl.x = pl.tx; pl.y = pl.ty; pl.vx = pl.vy = 0; }
     }
+    // your paddle waits in your ready position until you move it
+    const me = this.p[0];
+    me.ax = me.tx + (this.server === 0 ? 0.9 * Math.sign(-me.tx || 1) : 0); me.ay = me.ty + PLANE;
     this.box = box;
     this.ball.live = false;
     this.ball.shown = false;
@@ -300,24 +361,54 @@ class Pickleball {
 
   holdBall() {
     const sv = this.p[this.server], f = this.server === 0 ? 1 : -1;
-    Object.assign(this.ball, { x: sv.x + 0.9 * f, y: sv.y + 0.5 * f, z: 2.4, vx: 0, vy: 0, vz: 0, live: false });
+    // you hold the ball out in front of your paddle (it follows the paddle, like a toss); the pro tosses beside them
+    const x = this.server === 0 ? paddleAt(sv).x : sv.x + 0.9 * f;
+    Object.assign(this.ball, { x, y: sv.y + 1.2 * f, z: 2.2, vx: 0, vy: 0, vz: 0, live: false });
   }
 
   // ------------------------------------------------------------ input
-  /** Swing the paddle at `tick`: aim −100 (left) … 100 (right), power 0 (feather) … 100 (all-out), lob 1 = scoop it high. */
-  swing(tick, aim, power, lob = 0) {
+  /** Ask for the paddle at grid cell (xi, yi) from `tick` on (see padX / padY). */
+  paddleTo(tick, xi, yi) {
     const ok = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
-    if (!ok(tick, this.tick, MAX_TICKS) || !ok(aim, -100, 100) || !ok(power, 0, 100) || !ok(lob, 0, 1)) return false;
+    if (!ok(tick, this.tick, MAX_TICKS) || !ok(xi, 0, 63) || !ok(yi, 0, 63)) return false;
     this.advance(tick);
     if (this.over) return true;
     const me = this.p[0];
-    // a serve wind-up or a stroke just played can't be interrupted; a swing still waiting for the ball is replaced (swipe again)
-    if (me.wind || (me.swing && this.tick - me.swing.t0 < 10) || (me.queued && this.tick - me.queued.t < 4)) return true;
-    this.log.push(['w', tick, aim, power, lob]);
-    const sw = { t: this.tick, aim: aim / 100, power: power / 100, lob: !!lob };
-    sw.type = sw.lob ? 'lob' : sw.power < SOFT ? 'dink' : 'drive';
-    if (this.phase === 'serve' && this.server === 0) { me.wind = 12; me.windShot = sw; }
-    else if (this.phase === 'rally') me.queued = sw;
+    me.ax = padX(xi); me.ay = padY(yi);
+    // packed: a chunk starts with the cell (2 chars); each next sample is a 1-char step of up to
+    // ±3 cells each way, or '.' and the full cell after a bigger jump
+    const ck = this.padChunk, last = this.log[this.log.length - 1];
+    if (ck && ck.entry === last && last[2].length < 900 && tick === last[1] + MV * ck.n) {
+      const dx = xi - ck.xi, dy = yi - ck.yi;
+      last[2] += Math.abs(dx) <= 3 && Math.abs(dy) <= 3 ? B64[(dx + 3) * 7 + dy + 3] : '.' + B64[xi] + B64[yi];
+      ck.n++; ck.xi = xi; ck.yi = yi;
+    } else {
+      const entry = ['p', tick, B64[xi] + B64[yi]];
+      this.log.push(entry);
+      this.padChunk = { entry, n: 1, xi, yi };
+    }
+    return true;
+  }
+
+  /** A flick of the paddle at `tick`: aim −100 (left) … 100 (right), power 0 (feather) … 100 (all-out). */
+  swing(tick, aim, power) {
+    const ok = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
+    if (!ok(tick, this.tick, MAX_TICKS) || !ok(aim, -100, 100) || !ok(power, 0, 100)) return false;
+    this.advance(tick);
+    if (this.over) return true;
+    const me = this.p[0];
+    // a serve wind-up or a stroke just played can't be interrupted
+    if (me.wind || (me.swing && this.tick - me.swing.t0 < 8)) return true;
+    const serving = this.phase === 'serve' && this.server === 0;
+    if (!serving && this.phase !== 'rally') return true; // between points: nothing to hit
+    const qa = aimQ(aim), qp = powQ(power);
+    aim = aimV(qa); power = powV(qp);
+    // inside the paddle stream when it is running: '!' + tick offset + aim + power
+    const ck = this.padChunk, last = this.log[this.log.length - 1], at = ck ? last[1] + MV * (ck.n - 1) : 0;
+    if (ck && ck.entry === last && tick >= at && tick < at + MV && last[2].length < 900) last[2] += '!' + B64[tick - at] + B64[qa + 31] + B64[qp];
+    else this.log.push(['w', tick, aim, power]);
+    const sw = { t: this.tick, aim: aim / 100, power: power / 100 };
+    if (serving) { me.wind = 6; me.windShot = sw; } else me.flick = sw;
     return true;
   }
 
@@ -372,6 +463,8 @@ class Pickleball {
   /** Players stroll toward their targets (between points). */
   walk(k = 1) {
     for (const pl of this.p) this.moveToward(pl, pl.tx, pl.ty, 13 * k);
+    const me = this.p[0]; // your paddle comes along in the ready position
+    me.ax = me.x + 1; me.ay = me.y + PLANE;
   }
 
   moveToward(pl, tx, ty, speed) {
@@ -384,72 +477,36 @@ class Pickleball {
     pl.run += Math.sqrt(pl.vx * pl.vx + pl.vy * pl.vy);
   }
 
-  // ------------------------------------------------------------ your footwork (automatic)
-  /** Reads the incoming ball and picks where to meet it – letting it bounce when the two-bounce rule says so, never volleying from the kitchen. */
-  mePlan(fresh = false) {
-    const me = this.p[0], b = this.ball;
-    me.react = fresh ? REACT : 0; // a split-step to read the shot
-    const pr = predictPath(b, 280);
-    if (pr.net || !pr.land) { me.plan = { leave: true }; return; }
-    // a ball landing well out isn't worth chasing (close calls are yours to judge: swing or let it go)
-    if (this.bounces === 0 && (pr.land.y > 0 || Math.abs(pr.land.x) > HALF_W + 1.5 || pr.land.y < -HALF_L - 1.5)) { me.plan = { leave: true }; me.tx = clamp(me.x, -6, 6); me.ty = Math.min(me.y, -KITCHEN - 0.5); return; }
-    const allowVolley = this.shotNo + 1 >= 4, spd = P_SPEED * DT, atNet = me.y > -12;
-    let best = null;
-    for (let i = 1; i < pr.pts.length; i++) {
-      const q = pr.pts[i], bn = q.bn + this.bounces;
-      if (bn >= 2) break;
-      if (q.y > -0.6 || q.z < 0.35 || q.z > 6.4) continue;
-      const vol = bn === 0, cy = q.y - PLANE;
-      if (vol && (!allowVolley || cy >= -KITCHEN - 0.3)) continue;
-      const cx = q.x + clamp(me.x - q.x, -1.6, 1.6);
-      const dist = Math.sqrt((cx - me.x) * (cx - me.x) + (cy - me.y) * (cy - me.y));
-      const need = dist / spd + me.react + 2;
-      let sc = need <= i ? 0 : -1000 - (need - i) * 6;
-      sc -= Math.abs(q.z - 2.4) * 3;
-      if (vol) sc += atNet ? 14 + (q.z > 3.8 ? 8 : 0) : -4;
-      sc -= i * 0.03;
-      if (!best || sc > best.sc) best = { sc, cx, cy, vol };
-    }
-    if (!best) { me.plan = { chase: true }; return; }
-    me.plan = { vol: best.vol };
-    me.tx = best.cx; me.ty = clamp(best.cy, -32, -0.8);
-  }
-
-  /** After your shot: back to a sound position – stay back for the return of serve, then take the kitchen line. */
-  meRecover(type) {
-    const me = this.p[0], n = this.shotNo;
-    me.plan = null; me.react = 0;
-    me.tx = clamp(this.ball.x * 0.3, -6, 6);
-    if (n === 1) { me.ty = -21.5; me.tx = me.x; } else if (n === 2 || me.y > -12 || type !== 'drive') me.ty = -KITCHEN - 1.2;
-    else me.ty = -12.5;
-  }
-
-  meMove() {
+  // ------------------------------------------------------------ your footwork: you run after your paddle
+  /** Your body chases the paddle: it only needs to get within arm's reach of where you asked for it. */
+  meMove(lateralOnly = false) {
     const me = this.p[0];
-    let tx = me.tx, ty = me.ty;
-    if (me.plan?.chase) { tx = this.ball.x - 1; ty = Math.min(this.ball.y - PLANE, -1); }
-    if (me.react > 0) { me.react--; this.moveToward(me, me.x, me.y, P_SPEED); return; }
-    const busy = me.wind || (me.swing && this.tick - me.swing.t0 < 6);
-    this.moveToward(me, tx, ty, busy ? P_SPEED * 0.35 : P_SPEED);
-    me.x = clamp(me.x, -15, 15); me.y = clamp(me.y, -30, -0.7);
-    // feet stay behind the kitchen line while a volley is coming or its momentum carries you
-    const guard = (me.plan?.vol || this.tick - me.volleyAt < 30) ? -KITCHEN - 0.06 : -0.7;
-    if (me.y > guard) { me.y = guard; me.vy = Math.min(0, me.vy); }
+    // where the body has to be for the paddle to get there: within reach to the side, PLANE behind it
+    const dx = me.ax - me.x, need = Math.abs(dx) > REACH * 0.55 ? dx - Math.sign(dx) * REACH * 0.55 : 0;
+    const tx = me.x + need, ty = lateralOnly ? me.y : me.ay - PLANE;
+    const busy = me.wind || (me.swing && this.tick - me.swing.t0 < 5);
+    this.moveToward(me, tx, ty, busy ? P_SPEED * 0.4 : P_SPEED);
+    me.x = clamp(me.x, -15, 15); me.y = clamp(me.y, -31, -0.7);
+    // a volley's momentum: your feet stop at the kitchen line (the rule says they must)
+    if (this.tick - me.volleyAt < 30 && me.y > -KITCHEN - 0.06) { me.y = -KITCHEN - 0.06; me.vy = Math.min(0, me.vy); }
   }
 
   serveTick() {
     const me = this.p[0], bot = this.p[1];
-    if (this.server === 1) this.moveToward(me, me.tx, me.ty, 6);
     if (this.server === 0) {
+      // you serve from behind the baseline, in your half: your paddle slides you along it
+      this.meMove(true);
+      const fx = this.box.fromX;
+      me.x = fx > 0 ? clamp(me.x, 0.4, HALF_W - 0.4) : clamp(me.x, -HALF_W + 0.4, -0.4);
       if (me.wind > 0) {
-        if (--me.wind === 0) { const w = me.windShot; this.serve(0, w.lob ? 'sLob' : w.power < SOFT ? 'sSoft' : 'sHard', w); }
+        if (--me.wind === 0) { const w = me.windShot; this.serve(0, w.power < SOFT ? 'sSoft' : 'sHard', w); }
         else this.holdBall();
         return;
       }
       this.holdBall();
       if (--this.clock <= 0) { this.stats.faults++; this.endPoint(1, 'clock'); }
     } else {
-      // the bot receives at the diagonal; you may move freely to receive
+      this.meMove(); // you may move freely to receive
       if (--this.botServeIn === 12) { bot.wind = 12; }
       if (bot.wind > 0) {
         if (--bot.wind === 0) {
@@ -465,10 +522,10 @@ class Pickleball {
     const cx = box.sx * 5;
     let tx, ty, spMul = 1, e = sh.err;
     if (side === 0) {
-      // your swing: its angle aims across the box (aim too far and it's wide or in the wrong court), its pace sets the depth
-      const u = type === 'sSoft' ? w.power / SOFT : type === 'sHard' ? (w.power - SOFT) / (1 - SOFT) : w.power;
+      // your flick: its angle aims across the box (too far and it's wide or in the wrong court), its pace sets the depth
+      const u = type === 'sSoft' ? w.power / SOFT : (w.power - SOFT) / (1 - SOFT);
       tx = cx + w.aim * 6;
-      ty = box.sy * (type === 'sLob' ? 18.2 + 2 * u : type === 'sSoft' ? 13 + 4.5 * u : 16 + 4.8 * u);
+      ty = box.sy * (type === 'sSoft' ? 13 + 4.5 * u : 16 + 4.8 * u);
       if (type === 'sHard') { spMul = 0.85 + 0.3 * u; if (u > 0.8) e *= 1 + (u - 0.8) * 3; }
     } else {
       const r = this.rng.next(), aimX = r < 0.33 ? -1 : r < 0.66 ? 1 : 0;
@@ -477,7 +534,8 @@ class Pickleball {
       ty = box.sy * sh.depth;
       e *= this.bot.err * 0.8;
     }
-    this.launch(side, type, pl.x + 0.9 * f, pl.y + 0.5 * f, 1.5, tx, ty, e, spMul);
+    const b = this.ball;
+    this.launch(side, type, b.x, b.y, 1.5, tx, ty, e, spMul);
     this.phase = 'rally';
     this.shotNo = 1;
     this.rally = 1;
@@ -486,7 +544,7 @@ class Pickleball {
     this.touched[side] = true;
     pl.swing = { type, t0: this.tick, fore: true, serve: true };
     this.push({ t: 'serve', side, type });
-    if (side === 0) this.botPlan(); else { this.p[0].prevRel = 99; this.p[0].passT = -999; this.mePlan(true); }
+    if (side === 0) this.botPlan(); else this.p[0].prevRel = 99;
   }
 
   /** Puts the ball in flight toward (tx, ty) with error `e`. */
@@ -504,8 +562,6 @@ class Pickleball {
     const me = this.p[0], b = this.ball;
     this.meMove();
     this.botMove();
-    // momentum rule: after a volley you may not carry on into the kitchen
-    if (this.tick - me.volleyAt < 24 && Math.abs(me.y) <= KITCHEN) { this.stats.faults++; this.endPoint(1, 'momentum', 0); return; }
     // ball flight
     const px = b.x, py = b.y, pz = b.z;
     stepBall(b);
@@ -528,16 +584,12 @@ class Pickleball {
       if (this.phase !== 'rally') return;
     }
     // contacts
-    this.tryContact(0);
+    this.tryMyContact();
     if (this.phase !== 'rally') return;
     this.tryContact(1);
     if (this.phase !== 'rally') return;
-    // a swing that met nothing
-    if (me.queued && this.tick - me.queued.t > QUEUE) {
-      me.swing = { type: 'whiff', t0: this.tick, fore: true };
-      me.queued = null;
-      this.push({ t: 'whiff' });
-    }
+    // a flick that met nothing just passes (no penalty – flick again)
+    if (me.flick && this.tick - me.flick.t > FLICK) me.flick = null;
     // a ball far off the court that nobody can play
     if (Math.abs(b.y) > 60 || Math.abs(b.x) > 45) this.endPoint(1 - this.lastHitter, 'out', this.lastHitter);
   }
@@ -557,76 +609,75 @@ class Pickleball {
       this.push({ t: 'bounce', x, y, good, side: recv });
       if (!good) { this.stats.faults += hitter === 0; this.endPoint(recv, why, hitter); return; }
       if (recv === 1) this.botPlan(false); // re-read after the bounce ("it's in!" – scramble)
-      else if (!this.p[0].plan?.leave) this.mePlan();
     } else {
       this.push({ t: 'bounce', x, y, good: true, side: recv, second: true });
       this.endPoint(hitter, 'double', recv);
     }
   }
 
-  /** A player's paddle meets the ball as it crosses in front of them. */
+  /** The ball reaches your paddle: a flick through it is a stroke, a still paddle blocks it. */
+  tryMyContact() {
+    const pl = this.p[0], b = this.ball;
+    if (this.lastHitter === 0 || !b.live) { pl.prevRel = 99; return; }
+    const pad = paddleAt(pl);
+    const rel = b.y - pad.y, prev = pl.prevRel;
+    pl.prevRel = rel;
+    if (b.y > 0 || !(prev > 0 && rel <= 0)) return;
+    const dx = Math.abs(b.x - pad.x);
+    if (dx > HIT_R || b.z < ZMIN || b.z > ZMAX) return;
+    const volley = this.bounces === 0, n = this.shotNo + 1, inKitchen = Math.abs(pl.y) <= KITCHEN;
+    const q = pl.flick && this.tick - pl.flick.t <= FLICK ? pl.flick : null;
+    const illegal = volley && (n <= 3 || inKitchen);
+    // a still paddle never commits a fault: the ball goes by (let it bounce, or step back out of the kitchen)
+    if (illegal && !q) { this.push({ t: 'pass', why: n <= 3 ? 'twoBounce' : 'kitchen' }); return; }
+    let type, quality, perfect = false, timing = '', shot = null;
+    if (q) {
+      shot = this.swingShot(q, pl, b);
+      type = shot.type;
+      if (this.tick - q.t <= PERFECT) { quality = 0.75; perfect = true; timing = 'perfect'; } else quality = 1.1;
+    } else {
+      // a still paddle: a soft block – a dink at the net, a push back deep from further back
+      type = Math.abs(pl.y) < 12 ? 'dink' : 'block';
+      quality = type === 'dink' ? 1.7 : 1.6;
+      timing = 'block';
+    }
+    pl.flick = null;
+    if (illegal) { this.swingAnim(0, type, b); this.stats.faults++; this.endPoint(1, n <= 3 ? 'twoBounce' : 'kitchen', 0); return; }
+    if (volley) pl.volleyAt = this.tick;
+    this.strike(0, type, quality, perfect, timing, dx, shot);
+  }
+
+  /** The pro's paddle meets the ball as it crosses in front of them. */
   tryContact(side) {
-    const pl = this.p[side], b = this.ball, f = side === 0 ? 1 : -1;
-    if (this.lastHitter === side || !b.live) { pl.prevRel = 99; pl.passT = -999; return; }
+    const pl = this.p[side], b = this.ball, f = -1;
+    if (this.lastHitter === side || !b.live) { pl.prevRel = 99; return; }
     const rel = (b.y - (pl.y + f * PLANE)) * f;
     const prev = pl.prevRel;
     pl.prevRel = rel;
     if (b.y * f > 0) return; // still on the far side (no reaching over the net)
-    const crossing = prev > 0 && rel <= 0;
-    let late = false;
-    if (side === 0) {
-      if (crossing) pl.passT = this.tick;
-      const q = pl.queued;
-      // swung just after the ball went by: you can still catch it, a little behind you
-      late = !crossing && !!q && pl.passT > 0 && this.tick - pl.passT <= LATE && q.t >= pl.passT && rel > -2.6;
-      if (!crossing && !late) return;
-    } else if (!crossing) return;
+    if (!(prev > 0 && rel <= 0)) return;
     const dx = Math.abs(b.x - pl.x);
-    if (dx > (side === 0 ? REACH : BOT_REACH) || b.z < ZMIN || b.z > ZMAX) return;
+    if (dx > BOT_REACH || b.z < ZMIN || b.z > ZMAX) return;
     const volley = this.bounces === 0;
     const n = this.shotNo + 1;
     const inKitchen = Math.abs(pl.y) <= KITCHEN;
-    let type = null, quality = 1, perfect = false, timing = '';
-    let shot = null;
-    if (side === 0) {
-      const q = pl.queued;
-      if (q) {
-        shot = this.swingShot(q, pl, b);
-        type = shot.type;
-        const c = this.tick - q.t;
-        if (late) { quality = 1.7; timing = 'late'; }
-        else if (c < SWEET[0]) { quality = 1.25; timing = 'late'; }
-        else if (c <= SWEET[1]) { quality = 0.55; perfect = true; timing = 'perfect'; }
-        else if (c <= 28) quality = 1;
-        else { quality = 1.35; timing = 'early'; }
-      } else {
-        // no swing: only a reflex block of a volley right at you (legal, and not going out) – a bounced ball needs a swing
-        if (!volley || n < 4 || inKitchen || dx > 2.4 || b.z < 1 || b.z > 5) return;
-        { const pr = predictPath(b, 240); if (!pr.land || !inCourt(pr.land.x, pr.land.y)) return; }
-        type = 'block';
-        quality = 1;
-      }
-      pl.queued = null;
-    } else {
-      const plan = this.bp;
-      if (!plan || plan.leave) return;
-      const legal = !volley || (n >= 4 && !inKitchen);
-      if (!legal && !plan.slip) return;
-      type = this.botShotType(n);
-    }
+    const plan = this.bp;
+    if (!plan || plan.leave) return;
+    const legal = !volley || (n >= 4 && !inKitchen);
+    if (!legal && !plan.slip) return;
+    const type = this.botShotType(n);
     // a rules fault the moment the ball is struck
-    if (volley && n <= 3) { this.swingAnim(side, type, b); this.stats.faults += side === 0; this.endPoint(1 - side, 'twoBounce', side); return; }
-    if (volley && inKitchen) { this.swingAnim(side, type, b); this.stats.faults += side === 0; this.endPoint(1 - side, 'kitchen', side); return; }
+    if (volley && n <= 3) { this.swingAnim(side, type, b); this.endPoint(1 - side, 'twoBounce', side); return; }
+    if (volley && inKitchen) { this.swingAnim(side, type, b); this.endPoint(1 - side, 'kitchen', side); return; }
     if (volley) pl.volleyAt = this.tick;
-    this.strike(side, type, quality, perfect, timing, dx, shot);
+    this.strike(side, type, 1, false, '', dx, null);
   }
 
-  /** Turns your swing into a shot: power picks soft or hard and how deep, the swing's angle aims, a scoop lobs. */
+  /** Turns your flick into a shot: power picks soft or hard and how deep, its angle aims. */
   swingShot(q, pl, b) {
     const p = q.power;
     let type, depth, spMul = 1, eMul = 1;
-    if (q.lob) { type = 'lob'; depth = 15.5 + 5.6 * p; }
-    else if (p < SOFT) {
+    if (p < SOFT) {
       const u = p / SOFT;
       if (Math.abs(pl.y) > 12) { type = 'drop'; depth = 3.4 + 4.2 * u; } else { type = 'dink'; depth = 2.3 + 4.4 * u; }
       spMul = 0.85 + 0.3 * u;
@@ -654,20 +705,24 @@ class Pickleball {
     if ((type === 'drive' || type === 'ret' || type === 'smash') && b.z < 1.2) e *= 1.6; // driving a low ball
     if ((type === 'drive' || type === 'smash') && Math.abs(pl.y) < 12 && b.z < 2.3) e *= 1 + (2.3 - b.z) * 0.7; // speeding up a ball below the net
     if (type === 'drive' && b.z > 2.8) e *= 0.8;        // a high ball is there to be hit
-    if (dx > REACH * 0.8) e *= 1.4;                     // at full stretch
-    e *= 1 + Math.sqrt(pl.vx * pl.vx + pl.vy * pl.vy) * TPS / 16; // hitting on the run: make them move and they miss
+    const run = Math.sqrt(pl.vx * pl.vx + pl.vy * pl.vy) * TPS;
     let aimX;
     if (side === 0) {
+      if (dx > 1) e *= 1 + (dx - 1) * 0.6;              // off the paddle's edge
+      e *= 1.15 * (1 + run / 30);                       // hitting on the run
       aimX = shot ? shot.aimX : clamp(-pl.x * 0.2, -2, 2);
       if (shot) e *= shot.eMul;
     } else {
+      if (dx > BOT_REACH * 0.8) e *= 1.4;               // at full stretch
+      e *= 1 + run / 16;                                // make them move and they miss
       e *= this.bot.err;
+      e *= 1 + Math.max(0, this.rally - 6) * 0.15;      // a long rally wears the pros down: it ends in an error or a winner
       const r = this.rng.next();
       const away = opp.x > 0 ? -1 : 1;
       const atNet = Math.abs(opp.y) < 11 && (type === 'drive' || type === 'smash');
       // at a net player: mix body shots in with the passing shots
       aimX = atNet && r < 0.45 ? clamp(opp.x + (this.rng.next() * 2 - 1) * 1.8, -8, 8)
-        : r < 0.75 ? away * sh.lat * (0.5 + this.rng.next() * 0.45) : (this.rng.next() * 2 - 1) * sh.lat;
+        : r < 0.75 ? away * sh.lat * (type === 'drive' || type === 'smash' ? 0.65 + this.rng.next() * 0.45 : 0.5 + this.rng.next() * 0.45) : (this.rng.next() * 2 - 1) * sh.lat;
       if (type === 'dink' || type === 'drop') aimX *= 0.8;
     }
     const depth = side === 0 ? (shot ? shot.depth : sh.depth) : sh.depth + (this.rng.next() - 0.5) * 2;
@@ -680,8 +735,8 @@ class Pickleball {
     pl.swing = { type, t0: this.tick, fore: (b.x - pl.x) * f >= 0 };
     if (perfect) { this.stats.perfects++; this.points += 1; }
     this.push({ t: 'hit', side, type, x: b.x, y: b.y, z: b.z, perfect, timing, n: this.shotNo, speed: Math.sqrt(b.vx * b.vx + b.vy * b.vy) });
-    if (side === 0) { pl.queued = null; this.botPlan(); this.meRecover(type); }
-    else { this.botRecover(type); opp.prevRel = 99; opp.passT = -999; this.mePlan(true); }
+    if (side === 0) this.botPlan();
+    else { this.botRecover(type); opp.prevRel = 99; }
   }
 
   // ------------------------------------------------------------ the opponent
@@ -690,7 +745,7 @@ class Pickleball {
     if (n === 2) return 'ret';
     const meNear = Math.abs(me.y) < 11, botNear = bot.y < 11;
     if (b.z >= 4.0 && bot.y < 16 && r() < 0.5 + sk.aggr * 0.5) return 'smash';
-    if (b.z >= 2.9 && bot.y < 11 && n > 3 && r() < sk.aggr + 0.2) return 'drive'; // speed up a high dink
+    if (b.z >= 2.6 && bot.y < 11 && n > 3 && r() < sk.aggr + 0.3) return 'drive'; // speed up a high dink
     let t;
     if (n === 3) t = r() < sk.drop ? 'drop' : 'drive';
     else if (botNear && meNear) {
@@ -791,7 +846,7 @@ class Pickleball {
     this.push({ t: 'point', winner, why, by, sideOut, scored, tag, gained, rally, sc: this.sc.slice(), server: this.server, done });
     this.phase = done ? 'matchEnd' : 'dead';
     this.pt = done ? MATCH_END : DEAD;
-    for (const pl of this.p) { pl.queued = null; pl.plan = null; }
+    for (const pl of this.p) pl.flick = null;
     // walk back toward the middle while the ball dies – or meet at the net to shake hands
     this.p[0].tx = clamp(this.p[0].x, -8, 8); this.p[0].ty = Math.min(this.p[0].y, -10);
     this.p[1].tx = clamp(this.p[1].x, -8, 8); this.p[1].ty = Math.max(this.p[1].y, 10);
@@ -849,7 +904,24 @@ function replay(seed, log) {
       continue;
     }
     if (sim.over) return { ok: false, reason: 'input after game over', sim };
-    if (a[0] !== 'w' || a.length !== 5 || !sim.swing(a[1], a[2], a[3], a[4])) return { ok: false, reason: 'bad input', sim };
+    if (a[0] === 'w') { if (a.length !== 4 || !sim.swing(a[1], a[2], a[3])) return { ok: false, reason: 'bad input', sim }; continue; }
+    if (a[0] !== 'p' || a.length !== 3 || !Number.isInteger(a[1]) || typeof a[2] !== 'string' || a[2].length < 2 || a[2].length > 1000) return { ok: false, reason: 'bad input', sim };
+    const str = a[2];
+    let xi = B64.indexOf(str[0]), yi = B64.indexOf(str[1]), j = 2, k = 0;
+    for (;;) {
+      if (xi < 0 || yi < 0 || xi > 63 || yi > 63 || !sim.paddleTo(a[1] + MV * k, xi, yi)) return { ok: false, reason: 'bad input', sim };
+      if (sim.over) return { ok: false, reason: 'input after game over', sim };
+      while (str[j] === '!') { // flicks after this sample
+        const o = B64.indexOf(str[j + 1] ?? ''), qa = B64.indexOf(str[j + 2] ?? ''), qp = B64.indexOf(str[j + 3] ?? '');
+        if (o < 0 || o >= MV || qa < 0 || qa > 62 || qp < 0 || !sim.swing(a[1] + MV * k + o, aimV(qa - 31), powV(qp))) return { ok: false, reason: 'bad input', sim };
+        if (sim.over) return { ok: false, reason: 'input after game over', sim };
+        j += 4;
+      }
+      if (j >= str.length) break;
+      k++;
+      if (str[j] === '.') { xi = B64.indexOf(str[j + 1] ?? ''); yi = B64.indexOf(str[j + 2] ?? ''); j += 3; }
+      else { const c = B64.indexOf(str[j]); if (c < 0 || c > 48) return { ok: false, reason: 'bad input', sim }; xi += Math.floor(c / 7) - 3; yi += (c % 7) - 3; j++; }
+    }
   }
   return { ok: true, sim };
 }
@@ -872,7 +944,7 @@ export default {
   id: 'pickleball',
   title: 'Pickleball',
   icon: '🏓',
-  tagline: 'Swipe to swing · beat 8 sea pros',
+  tagline: 'Paddle follows your finger · 8 sea pros',
   color: ['#2e86de', '#0a3d62'],
   maxLog: 24000,
   shellsPer: 60,

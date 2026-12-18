@@ -9,7 +9,7 @@ import { strength } from '../public/js/arcade/teenpatti.js';
 import { botShot as poolBotShot, botPlace as poolBotPlace } from '../public/js/arcade/eightball.js';
 import { useDict } from '../public/js/arcade/wordreef.js';
 import { botShot } from '../public/js/arcade/carrom.js';
-import { contactAhead, SERVE_CLOCK } from '../public/js/arcade/pickleball.js';
+import { meetPoint, SERVE_CLOCK, MV, padXi, padYi } from '../public/js/arcade/pickleball.js';
 import WORDREEF_DICT from '../public/js/arcade/wordreef-dict.js';
 
 useDict(WORDREEF_DICT);
@@ -58,21 +58,21 @@ export const BOTS = {
     const m = d > 160 ? (e.x > p.x ? 2 : 1) : r < 0.3 ? 32 : r < 0.55 ? 16 : r < 0.65 ? 8 : r < 0.7 ? 4 : r < 0.75 ? 80 : 0;
     sim.input(sim.tick, m);
   },
-  // Footwork is automatic: it just swings – serving after a moment, and meeting each
-  // incoming ball with a swipe of random aim and pace, timed roughly right; retires after three minutes.
+  // Moves the paddle like a player (every MV ticks while a point is on, toward where to meet
+  // the ball, a little off), serves after a moment and flicks at some balls; retires after three minutes.
   pickleball(sim, rng) {
-    sim.advance(sim.tick + 2);
-    if (sim.over) return;
     if (sim.tick > 60 * 180) { sim.quit(); return; }
     const me = sim.p[0];
-    if (sim.phase === 'serve' && sim.server === 0 && !me.wind && sim.clock < SERVE_CLOCK - 40 && rng.next() < 0.1) {
-      sim.swing(sim.tick, rng.int(81) - 40, rng.int(101), rng.next() < 0.1 ? 1 : 0);
-    } else if (sim.phase === 'rally' && sim.lastHitter === 1 && !me.queued) {
-      const c = contactAhead(sim);
-      if (c && c.i <= 16 && rng.next() < 0.35) sim.swing(sim.tick, rng.int(121) - 60, 5 + rng.int(90), rng.next() < 0.08 ? 1 : 0);
+    const t = Math.ceil((sim.tick + 1) / MV) * MV;
+    sim.advance(t);
+    if (sim.over) return;
+    if (sim.phase === 'serve' || sim.phase === 'rally') {
+      const m = sim.phase === 'rally' && sim.lastHitter === 1 ? meetPoint(sim) : null;
+      const x = m ? m.x + (rng.next() - 0.5) * 1.6 : me.ax, y = m ? m.y : me.ay;
+      sim.paddleTo(t, padXi(x), padYi(y));
+      if (sim.phase === 'serve' && sim.server === 0 && !me.wind && sim.clock < SERVE_CLOCK - 40 && rng.next() < 0.15) sim.swing(t + rng.int(MV), rng.int(81) - 40, rng.int(101));
+      else if (m && m.i <= 12 && rng.next() < 0.3) sim.swing(t + rng.int(MV), rng.int(121) - 60, 5 + rng.int(90));
     }
-    // a practice swing between points now and then (keeps the log's real-time pace like a person's)
-    if (sim.tick - sim.log[sim.log.length - 1][1] > 120) sim.swing(sim.tick, 0, rng.int(101), 0);
   },
   // Plays the first legal card (colour of its biggest suit for wilds), shouts RUSH most of the time, catches when it can.
   reefrush(sim, rng) {

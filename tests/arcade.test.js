@@ -15,6 +15,8 @@ function humanTs(log, seed = 1, sim = null) {
   let t = 0, qStart = 0;
   return log.map((a, i) => {
     if (!i) return 0;
+    // a real-time game with sparse entries (Pickleball's packed paddle stream): sent on the game clock
+    if (sim?.constructor?.name === 'Pickleball' && Array.isArray(a) && Number.isInteger(a[1])) return (t = Math.max(t + 50, Math.round((a[1] * 1000) / 60) + 200 + rng.int(300)));
     if (!sim?.limits || !Array.isArray(a)) return (t += 3000 + rng.int(4000)); // not a quiz
     const limit = sim?.limits[i] || 15;
     if (a[0] === 'v') { t = Math.max(t, qStart) + 50 + rng.int(100); return (qStart = t); } // question shown
