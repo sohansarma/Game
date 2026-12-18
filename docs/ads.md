@@ -33,6 +33,17 @@ No ads: players who said they're under 13, inside claude.ai, offline, or while
    loads with the ad script; nothing else to code.
 6. Once Google approves the site, set `test: false` and deploy.
 
+## AdSense review checklist
+
+What Google's site review looks for, and where Tidepop covers it:
+
+- **About and Contact pages:** `about.html` and `contact.html` (the form's messages show on `/stats.html`).
+- **Privacy policy with the ad-cookie disclosure** (third-party vendors including Google use cookies; links to Google's Ads Settings and aboutads.info): `privacy.html`. **Terms:** `terms.html`.
+- **Original, crawlable content:** a guide page per game in `games/`, a `sitemap.xml` (listed in `robots.txt`) and links to all of them at the foot of the home screen.
+- **ads.txt** and the `google-adsense-account` meta tag on every page; the ad code is Google's, unaltered.
+- **No ads during play, none for under-13s, no encouraging clicks.** Rewarded ads use the Ad Placement API's `reward` type, which is only allowed for sites approved for H5 Games Ads.
+- After approval: publish the GDPR consent message (step 5 above), then set `test: false`.
+
 ## Android app
 
 The Play Store build wraps the website, so web ads show there too. Google Play

@@ -146,6 +146,14 @@ async function boot() {
     maybeSuggestCozy();
   }
   if (ch) acceptChallenge(ch);
+  else {
+    // tidepop.in/#play-pickleball (from the game guides) opens that game's menu
+    const m = /^#play-([a-z]+)$/.exec(location.hash);
+    if (m && ARCADE.some((g) => g.id === m[1])) {
+      try { history.replaceState(null, '', location.pathname + location.search); } catch { /* sandboxed */ }
+      arcadeMenu(m[1]);
+    }
+  }
 }
 
 try {
@@ -849,7 +857,7 @@ async function onboarding() {
     <p class="small muted">Free to play · plays offline</p>
     <div class="tip name-tip"><label for="nf-input"><b>${kid ? 'Your player name' : 'Choose your name'}</b></label>${nameFieldHtml(name)}${kid ? '<p class="small muted">Tap 🎲 for a new one.</p>' : ''}</div>
     ${api.inArtifact() || kid ? '' : '<p class="small center" id="ob-login-row" style="display:none">Played before? <a href="#" id="ob-login">Log in to your account</a></p>'}
-    <p class="small muted center"><a href="privacy.html" target="_blank" rel="noopener">Privacy &amp; terms</a></p>
+    <p class="small muted center"><a href="privacy.html" target="_blank" rel="noopener">Privacy</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a></p>
   `, {
     dismissable: false,
     buttons: [{ label: "Let's play!", value: 'go' }],
@@ -2054,6 +2062,7 @@ function showHub() {
         <button class="card" id="u-wardrobe"><span class="emoji" aria-hidden="true">${live.OUTFIT[load().pipOutfit]?.icon || '🧣'}</span><b>Pip's wardrobe</b><span class="sub">Dress up your otter</span></button>
       </div>
       <p class="center small muted" style="margin-top:14px">${games.length} games · free to play · playing as <b>${esc(s.name)}</b></p>
+      ${api.inArtifact() ? '' : `<nav class="site-links center small" aria-label="About Tidepop">${[['games/', 'Game guides'], ['about.html', 'About'], ['contact.html', 'Contact'], ['privacy.html', 'Privacy'], ['terms.html', 'Terms']].map(([h, t]) => `<a href="${h}" target="_blank" rel="noopener">${t}</a>`).join(' · ')}</nav>`}
     </div>`);
   const on = (id, fn) => { const b = $(id, el); if (b) b.onclick = () => { sfx.tap(); fn(); }; };
   on('#u-lb', () => showLeaderboard());
@@ -3886,7 +3895,7 @@ function showSettings() {
     showHub();
     onboarding();
   };
-  $('#s-privacy', el).onclick = () => modal(`<h2>🔒 Privacy</h2><p class="small"><a href="privacy.html" target="_blank" rel="noopener">Read the full privacy policy &amp; terms</a></p><div class="tip">
+  $('#s-privacy', el).onclick = () => modal(`<h2>🔒 Privacy</h2><p class="small"><a href="privacy.html" target="_blank" rel="noopener">Read the full privacy policy</a> · <a href="terms.html" target="_blank" rel="noopener">Terms</a> · <a href="contact.html" target="_blank" rel="noopener">Contact us</a></p><div class="tip">
     • Accounts are optional and need no email. With one, we store your username, a salted hash of your password (never the password itself) and your game save, so you can play on any device. Delete it any time in Settings.<br>
     • Without an account, your progress stays on your device.<br>
     • Inside claude.ai, your save is kept privately in your Claude account's area of this game's database.<br>

@@ -173,6 +173,11 @@ td.n, th.n { text-align: right; }
     </div>
 
     <section class="card">
+      <div class="chart-head"><div><h2>Messages</h2><div class="muted small" id="msg-sub">From the Contact page (tidepop.in/contact.html). Kept 180 days.</div></div></div>
+      <div id="msg-list"></div>
+    </section>
+
+    <section class="card">
       <h2>Other activity</h2>
       <p class="muted small">Shares, referrals, returns and more, in the selected range.</p>
       <div class="tablewrap" id="other-table" style="max-height:none"></div>
@@ -502,6 +507,27 @@ async function open(k, remember) {
   $('#login').hidden = true;
   $('#dash').hidden = false;
   render();
+  loadMessages();
+}
+
+const TOPIC = { feedback: '💡 Feedback', bug: '🐞 Bug', privacy: '🔒 Privacy', ads: '📺 Ads', other: '✉️ Other' };
+async function loadMessages() {
+  const box = $('#msg-list');
+  try {
+    const r = await fetch(`${API}/api/admin/messages`, { headers: { 'x-admin-key': key }, cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    const { messages } = await r.json();
+    $('#msg-sub').textContent = `${messages.length} message${messages.length === 1 ? '' : 's'} from the Contact page · kept 180 days`;
+    box.innerHTML = messages.length ? messages.map((m) => `<div class="msg" style="border-top:1px solid var(--line);padding:10px 0">
+      <div class="small muted">${TOPIC[m.topic] || esc(m.topic)} · ${new Date(m.at).toLocaleString()}${m.reply ? ` · reply to <b>${esc(m.reply)}</b>` : ''}
+      <button class="btn-del" data-id="${esc(m.id)}" style="float:right">Delete</button></div>
+      <div style="white-space:pre-wrap;margin-top:4px">${esc(m.message)}</div></div>`).join('') : '<p class="muted small">No messages yet.</p>';
+    for (const b of box.querySelectorAll('.btn-del')) b.onclick = async () => {
+      if (!confirm('Delete this message?')) return;
+      await fetch(`${API}/api/admin/messages/delete`, { method: 'POST', headers: { 'x-admin-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ id: b.dataset.id }) });
+      loadMessages();
+    };
+  } catch (e) { box.innerHTML = `<p class="muted small">Couldn't load messages (${esc(e.message)}).</p>`; }
 }
 
 $('#login-form').addEventListener('submit', (e) => { e.preventDefault(); open($('#key').value.trim(), $('#remember').checked); });

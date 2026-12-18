@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="google-adsense-account" content="ca-pub-7040787543196311">
+<title>Contact Tidepop</title>
+<meta name="description" content="Send the Tidepop team a message: feedback, bug reports, privacy requests or questions about ads.">
+<link rel="canonical" href="https://tidepop.in/contact.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Tidepop">
+<meta property="og:title" content="Contact Tidepop">
+<meta property="og:description" content="Send the Tidepop team a message: feedback, bug reports, privacy requests or questions about ads.">
+<meta property="og:url" content="https://tidepop.in/contact.html">
+<meta property="og:image" content="https://tidepop.in/icons/og.png">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#071a33">
+<link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+<header class="top"><nav aria-label="Site">
+<a class="brand" href="/">🐚 Tide<span>pop</span></a>
+<a href="/games/">Games</a>
+<a href="/about.html">About</a>
+<a href="/contact.html" aria-current="page">Contact</a>
+<a href="/privacy.html">Privacy</a>
+</nav></header>
+<main>
+<h1>Contact us</h1>
+<p class="lead">Questions, ideas, bug reports or privacy requests: write to us here. Messages go straight to the Tidepop team.</p>
+<form id="contact" novalidate>
+  <label>What's it about?
+    <select name="topic">
+      <option value="feedback">Feedback or an idea</option>
+      <option value="bug">Something isn't working</option>
+      <option value="privacy">Privacy or my data</option>
+      <option value="ads">Ads</option>
+      <option value="other">Something else</option>
+    </select>
+  </label>
+  <label>Your message
+    <textarea name="message" required maxlength="3000" placeholder="Tell us what's on your mind. For a bug, say which game and what device you were using."></textarea>
+  </label>
+  <label>How can we reply? <small>Optional: an email address if you'd like an answer. We only use it to reply to you.</small>
+    <input name="reply" type="text" maxlength="200" autocomplete="email" inputmode="email">
+  </label>
+  <label class="hp" aria-hidden="true">Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label>
+  <button type="submit">Send message</button>
+  <p class="status" id="status" role="status" aria-live="polite"></p>
+</form>
+<h2>Other ways</h2>
+<ul>
+<li><b>Delete your data yourself:</b> in the game, open Settings to delete your online scores or your account at once.</li>
+<li><b>Report a player name:</b> tell us the name and the game it appeared in using the form above.</li>
+</ul>
+<p class="muted">Please don't include passwords. Players under 13 should ask a parent or guardian to write for them. We keep messages for up to 180 days.</p>
+<script src="/config.js"></script>
+<script>
+(function () {
+  var f = document.getElementById('contact'), st = document.getElementById('status');
+  var api = String(window.TIDEPOP_API || '').replace(/\/$/, '');
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var msg = f.message.value.trim();
+    if (msg.length < 5) { st.className = 'status err'; st.textContent = 'Please write a message first.'; f.message.focus(); return; }
+    var btn = f.querySelector('button'); btn.disabled = true; st.className = 'status'; st.textContent = 'Sending…';
+    fetch(api + '/api/contact', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: f.topic.value, message: msg, reply: f.reply.value.trim(), website: f.website.value }) })
+      .then(function (r) { return r.json().then(function (b) { if (!r.ok) throw new Error(b.error || 'Something went wrong.'); }); })
+      .then(function () { f.reset(); st.className = 'status ok'; st.textContent = 'Thanks! Your message is on its way.'; })
+      .catch(function (err) { st.className = 'status err'; st.textContent = (err && err.message) || "Couldn't send. Please check your connection and try again."; })
+      .then(function () { btn.disabled = false; });
+  });
+})();
+</script>
+</main>
+<footer><div>
+<span>© 2026 Tidepop</span>
+<a href="/">Play</a><a href="/games/">Games</a><a href="/about.html">About</a><a href="/contact.html">Contact</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a>
+</div></footer>
+</body>
+</html>

@@ -1177,3 +1177,8 @@ body:has(.screen.immersive.active) #toasts { top: 40%; }
 @keyframes pb-glow { 50% { box-shadow: 0 5px 0 rgba(0,0,0,.35), 0 0 0 5px rgba(255,236,120,.45), inset 0 2px 0 rgba(255,255,255,.35); } }
 @media (prefers-reduced-motion: reduce) { .pb-controls.serving .pb-b, .pb-hint.urgent { animation: none; } }
 @media (min-width: 700px) { .pb-stick { width: 140px; height: 140px; } .pb-shots { width: 190px; height: 160px; } .pb-drive { width: 94px; height: 94px; } }
+
+/* links to the site's plain pages, at the foot of the home screen */
+.site-links { margin: 6px 0 4px; }
+.site-links a { color: inherit; opacity: .8; text-decoration: none; }
+.site-links a:hover { text-decoration: underline; }

@@ -247,6 +247,23 @@ test('anonymous usage counts: only known events, tallied per day, team-only read
   assert.ok(!JSON.stringify(m).includes('playerId'), 'no ids stored');
 });
 
+test('contact form: stores the message (no IP), team-only inbox, bots and junk rejected', async () => {
+  assert.equal((await post('/api/contact', { topic: 'bug', message: 'The pickleball net wobbles forever', reply: 'me@example.com' })).status, 200);
+  assert.equal((await post('/api/contact', { message: 'hi' })).status, 400, 'too short');
+  assert.equal((await post('/api/contact', { message: 'x'.repeat(3001) })).status, 400, 'too long');
+  assert.equal((await post('/api/contact', { message: 'buy cheap things now', website: 'spam.example' })).status, 200, 'bots get a quiet ok');
+  assert.equal((await get('/api/admin/messages?key=nope')).status, 403);
+  process.env.ADMIN_KEY = 'team-key';
+  const list = (await get('/api/admin/messages?key=team-key')).body.messages;
+  assert.equal(list.length, 1, 'the bot message was dropped');
+  assert.equal(list[0].topic, 'bug');
+  assert.equal(list[0].reply, 'me@example.com');
+  assert.ok(!JSON.stringify(list).includes('127.0.0.1'), 'no IP kept');
+  assert.equal((await post('/api/admin/messages/delete?key=team-key', { id: list[0].id })).status, 200);
+  assert.equal((await get('/api/admin/messages?key=team-key')).body.messages.length, 0);
+  delete process.env.ADMIN_KEY;
+});
+
 test('anonymous play time: seconds per game and per visit, a round counted once', async () => {
   assert.equal((await post('/api/event', { e: 'play', b: 'ludo', n: 90, c: 1 })).status, 200);
   assert.equal((await post('/api/event', { e: 'play', b: 'ludo', n: 30, c: 0 })).status, 200, 'more time, same round');

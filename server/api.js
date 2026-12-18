@@ -301,6 +301,7 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
   }
 
   // anonymous usage counts the app may send (see /privacy.html)
+  const CONTACT_TOPICS = new Set(['feedback', 'bug', 'privacy', 'ads', 'other']);
   const METRIC_EVENTS = new Set(['open', 'ret', 'onboard', 'game', 'share', 'ref', 'tide', 'chest', 'signup', 'ad', 'install', 'play', 'visit']);
   // timed events also add seconds (n, at most 4 hours a report) into metrics[day][event + 'Secs']
   const TIMED_EVENTS = new Set(['play', 'visit']);
@@ -529,6 +530,12 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
         const { saves: _saves, ...rest } = db; // eslint-disable-line no-unused-vars
         return send(res, 200, { exportedAt: now().toISOString(), db: rest, saves: store.saves?.count?.() ?? 0 }, origin);
       }
+      if (req.method === 'GET' && url.pathname === '/api/admin/messages') {
+        // the contact form's inbox, for the team only
+        if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
+        const list = Object.entries(db.messages || {}).map(([id, m]) => ({ id, ...m })).sort((a, b) => b.at - a.at);
+        return send(res, 200, { messages: list }, origin);
+      }
       if (req.method === 'GET' && url.pathname === '/api/leaderboard') {
         const board = url.searchParams.get('board');
         if (!BOARDS[board]) throw fail(400, 'unknown board');
@@ -582,6 +589,31 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
         // all-time count of devices that ever opened the game (never pruned, unlike the daily tallies)
         if (e === 'open' && b === 'd0') { db.joined ||= {}; db.joined.firstOpens = (db.joined.firstOpens || 0) + 1; }
         if (timed && body.n) { const t = (d[e + 'Secs'] ||= {}); t[b] = (t[b] || 0) + body.n; }
+        store.dirty();
+        return send(res, 200, { ok: true }, origin);
+      }
+      if (url.pathname === '/api/contact') {
+        // the Contact page: a message to the team. No IP or player ID is kept.
+        const body = await readBody(req, 8192);
+        if (body.website) return send(res, 200, { ok: true }, origin); // a bot filled the hidden field
+        const message = typeof body.message === 'string' ? body.message.trim() : '';
+        const reply = typeof body.reply === 'string' ? body.reply.trim() : '';
+        const topic = CONTACT_TOPICS.has(body.topic) ? body.topic : 'other';
+        if (message.length < 5 || message.length > 3000) throw fail(400, 'Please write a message (up to 3000 characters).');
+        if (reply.length > 200) throw fail(400, 'That reply address is too long.');
+        const t = now().getTime();
+        db.messages ||= {};
+        for (const [id, m] of Object.entries(db.messages)) if (t - m.at > 180 * 86400000) delete db.messages[id];
+        const ids = Object.keys(db.messages);
+        if (ids.length >= 1000) throw fail(503, 'The inbox is full right now – please try again later.');
+        db.messages[t.toString(36) + randomBytes(3).toString('hex')] = { at: t, topic, message, reply };
+        store.dirty();
+        return send(res, 200, { ok: true }, origin);
+      }
+      if (url.pathname === '/api/admin/messages/delete') {
+        if (!isAdmin(url.searchParams, req.headers)) throw fail(403, 'team only');
+        const body = await readBody(req, 512);
+        if (db.messages && typeof body.id === 'string') delete db.messages[body.id];
         store.dirty();
         return send(res, 200, { ok: true }, origin);
       }
