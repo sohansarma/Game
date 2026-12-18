@@ -274,7 +274,8 @@ test('weekly leagues: verified runs earn points, groups of 30 per division, last
     for (let k = 0; k <= i % 3; k++) {
       const seed = 5000 + i * 10 + k;
       const g = playTower(seed);
-      const res = await post('/api/scores', { board: 'stack', key: 'all', seed, log: g.log, score: g.score, v: ENGINE_VERSION, playerId: players[i].playerId, token: players[i].token });
+      const ts = g.log.map((a) => Math.round(a[1] * 17));
+      const res = await post('/api/scores', { board: 'stack', key: 'all', seed, log: g.log, ts, score: g.score, v: ENGINE_VERSION, playerId: players[i].playerId, token: players[i].token });
       assert.equal(res.status, 200, JSON.stringify(res.body));
     }
   }
