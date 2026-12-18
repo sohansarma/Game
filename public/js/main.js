@@ -1404,9 +1404,8 @@ async function pauseMenu() {
   else if (r === 'quit') {
     if (run?.kind === 'level') showMap(run.n);
     else if (run?.kind === 'arcade') showHub();
-    else if (run?.kind === 'bluffParty') arcadeMenu('bluff');
-    else if (run?.kind === 'local') arcadeMenu(run.id);
-    else if (run?.kind === 'bluffOnline') arcadeMenu('bluff'); // the seat stays yours: come back from Bluff → Play online
+    else if (run?.kind === 'bluffParty' || run?.kind === 'local') showHub();
+    else if (run?.kind === 'bluffOnline') showHub(); // the seat stays yours: come back from Bluff → Play online
     else goHome();
   }
 }
@@ -2282,6 +2281,8 @@ async function arcadeMenu(id) {
       { label: '❓ How to play', value: 'how', cls: 'ghost' },
     ],
   });
+  // closed with ✕ while a finished or left game is still on screen: go home, don't strand the player there
+  if (r === null && view) return showHub();
   if (r === 'play') playArcade(id, { daily: false });
   else if (r === 'daily') playArcade(id, { daily: true });
   else if (r === 'lb') showLeaderboard(id + 'Daily');
