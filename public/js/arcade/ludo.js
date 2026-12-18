@@ -68,7 +68,9 @@ export class LudoGame {
   doRoll(forced) {
     if (this.over || this.phase !== 'roll') return null;
     const pl = this.turn;
-    this.roll = Number.isInteger(forced) && forced >= 1 && forced <= 6 ? forced : 1 + this.rng.int(6);
+    // ranked play gives every seat its own dice stream, so no choice can steer anyone's future rolls
+    const dice = this.dice ? this.dice[pl] : this.rng;
+    this.roll = Number.isInteger(forced) && forced >= 1 && forced <= 6 ? forced : 1 + dice.int(6);
     this.events.push({ kind: 'roll', player: pl, value: this.roll });
     this.sixes = this.roll === 6 ? this.sixes + 1 : 0; // only 6s in a row count
     if (this.sixes >= 3) {
@@ -222,6 +224,7 @@ export function aiChoose(g, skill, rng) {
       });
     }
     if (SAFE.has(a)) v += 15;
+    else if (a >= 0 && SAFE.has(abs(pl, from)) && danger(a)) v -= 10 * skill; // don't leave cover for a hot square
     v -= danger(a) * 25 * skill;
     v += danger(abs(pl, from)) * 20 * skill;
     v += to * 0.5;
@@ -232,7 +235,15 @@ export function aiChoose(g, skill, rng) {
 }
 
 // ---------------------------------------------------------------- ranked league
-const PLACE_POINTS = [0, 300, 120, 40, 10];
+// 1st or 2nd moves you up a table; 3rd/4th ends the run. Eight tables, then the league is won.
+const PLACE_POINTS = [0, 300, 100, 40, 10];
+export const LADDER = 8;
+const SKILL = [0.45, 0.55, 0.65, 0.74, 0.82, 0.88, 0.93, 0.97];
+const mix = (a, b, c) => {
+  let h = (a ^ Math.imul(b + 1, 0x9e3779b1) ^ Math.imul(c + 7, 0x85ebca6b)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0;
+  return (h ^ (h >>> 13)) >>> 0;
+};
 
 class LudoLeague {
   constructor(seed) {
@@ -254,8 +265,8 @@ class LudoLeague {
   }
 
   get score() { return this.points; }
-  get skill() { return Math.min(0.95, 0.35 + this.match * 0.12); }
-  get opponent() { return `Table ${this.match} · bots ${Math.round(this.skill * 100)}% smart`; }
+  get skill() { return SKILL[Math.min(LADDER, Math.max(1, this.match)) - 1]; }
+  get opponent() { return `Table ${this.match}/${LADDER} · bots ${Math.round(this.skill * 100)}% smart`; }
   get game() { return this.g; }
 
   /** Pick your colour – only before the first roll. */
@@ -272,13 +283,15 @@ class LudoLeague {
     const seats = [0, 1, 2, 3].map((i) => (i === this.mySide ? 'human' : 'ai'));
     // you always start the first table; afterwards the seat after you does
     this.g = new LudoGame(this.rng, seats, this.match === 1 ? this.mySide : (this.mySide + 1) % 4);
+    this.g.dice = [0, 1, 2, 3].map((p) => new Rng(mix(this.seed, this.match, p)));
+    this.botRng = new Rng(mix(this.seed, this.match, 9));
     this.runAI();
   }
 
   runAI() {
     const g = this.g;
     let guard = 0;
-    while (!g.over && g.players[g.turn] === 'ai' && guard++ < 20000) g.aiStep(this.skill, this.rng);
+    while (!g.over && g.players[g.turn] === 'ai' && guard++ < 20000) g.aiStep(this.skill, this.botRng);
     // once you've finished, the rest doesn't change your place
     if (!g.over && g.finished.includes(this.mySide)) { g.over = true; g.phase = 'over'; }
   }
@@ -329,11 +342,16 @@ class LudoLeague {
     const me = this.mySide;
     const place = g.placeOf(me);
     const home = g.tokens[me].filter((p) => p === HOME).length;
-    const gained = PLACE_POINTS[place] * this.match + g.captures[me] * 15 + home * 5;
+    const cleared = place <= 2 && this.match >= LADDER;
+    const gained = PLACE_POINTS[place] * (place <= 2 ? this.match : 1) + g.captures[me] * 15 + home * 5 + (cleared ? 500 : 0);
     this.points += gained;
-    const end = { place, gained, match: this.match, winner: place === 1 ? me : null, reason: ['', '1st place', '2nd place', '3rd place', '4th place'][place] };
+    const end = { place, gained, cleared, match: this.match, winner: place === 1 ? me : null, reason: ['', '1st place', '2nd place', '3rd place', '4th place'][place] };
     this.last = end;
-    if (place <= 2) {
+    if (cleared) {
+      if (place === 1) this.wins++;
+      this.over = true;
+      this.overReason = `🏆 League cleared – ${this.wins} table win${this.wins === 1 ? '' : 's'}`;
+    } else if (place <= 2) {
       if (place === 1) this.wins++;
       this.newMatch();
     } else {
@@ -350,6 +368,24 @@ class LudoLeague {
     this.overReason = `Left the league after ${this.match - 1} table${this.match === 2 ? '' : 's'}`;
   }
   quit() { this.resign(); }
+}
+
+/** Server check: a person needs real time to tap. */
+function checkTiming(log, ts) {
+  if (!Array.isArray(ts) || ts.length !== log.length) return 'missing timing – please update the game';
+  let prev = 0, start = null;
+  for (let i = 0; i < log.length; i++) {
+    const t = ts[i];
+    if (!Number.isInteger(t) || t < prev || t > 12 * 3600e3) return 'bad timing';
+    if (log[i][0] === 'r' || log[i][0] === 'm') {
+      if (start === null) start = t;
+      else if (t - prev < 50) return 'too fast';
+    }
+    prev = t;
+  }
+  const acts = log.filter((a) => a[0] === 'r' || a[0] === 'm').length;
+  if (acts > 20 && prev - (start ?? 0) < acts * 350) return 'too fast';
+  return null;
 }
 
 function replay(seed, log) {
@@ -374,7 +410,9 @@ export default {
   icon: '🎲',
   tagline: 'Roll, race & capture · 2–4 players',
   color: ['#ef5350', '#1a237e'],
-  maxLog: 6000,
+  maxLog: 3000,
+  firstTry: true,
+  checkTiming,
   shellsPer: 20,
   milestone: 1500,
   board: true,

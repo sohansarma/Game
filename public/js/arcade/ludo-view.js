@@ -941,7 +941,7 @@ function esc(s) {
 export function hud(sim) {
   return [
     { label: 'Score', value: sim.score.toLocaleString('en-US'), big: true },
-    { label: 'Table', value: `🎲 ${sim.match}` },
+    { label: 'Table', value: `🎲 ${sim.match}/8` },
     { label: 'Wins', value: `🏆 ${sim.wins}` },
   ];
 }
@@ -950,4 +950,4 @@ export const HOW = `<div class="tip">🎲 <b>Tap the dice</b> (bottom centre) to
 <div class="tip">🎲 Tick <b>Auto-roll</b> under the board and the dice roll for you while none of your tokens are out.</div>
 <div class="tip">6️⃣ You need a <b>6</b> to bring a token out. A 6, a capture or getting a token home gives you <b>another roll</b> – but three 6s in a row lose your turn!</div>
 <div class="tip">💥 Land on an opponent to send it back to base – except on ★ safe squares. Reach home with the exact number.</div>
-<div class="tip">🏆 <b>League:</b> pick your colour and face 3 bots. Finish 1st or 2nd to move to a tougher table; 3rd or 4th ends your run.</div>`;
+<div class="tip">🏆 <b>League:</b> pick your colour and face 3 bots. Finish 1st or 2nd to move to a tougher table; 3rd or 4th ends your run. Win through all <b>8 tables</b> to clear the league (+500).</div>`;
