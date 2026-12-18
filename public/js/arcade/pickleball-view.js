@@ -159,12 +159,13 @@ export default class PickleballView {
     if (up < 12 && !scoop) {
       if (Math.abs(dx) < 30) return; // a downward or tiny drag: not a swing
     }
-    // pace from the speed over the last ~90 ms of the stroke (in screen heights per second)
+    // pace from the speed over the last ~60 ms of the stroke (in screen heights per second) – the flick at its fastest
     let j = pts.length - 1;
-    while (j > i0 && end.t - pts[j - 1].t < 90) j--;
+    while (j > i0 && end.t - pts[j - 1].t < 60) j--;
     const b0 = pts[Math.max(i0, j - 1)], dt = Math.max(16, end.t - b0.t);
     const v = Math.hypot(end.x - b0.x, end.y - b0.y) / dt * 1000 / Math.max(300, this.H);
-    const power = clamp((v - 0.45) / 3.6, 0, 1);
+    // easy to hit hard: a brisk swipe (1 screen-height/s) is already a drive; only a real flick (~2.4/s+) goes all-out
+    const power = v < 1 ? clamp((v - 0.3) / 0.7, 0, 1) * SOFT : v < 2 ? SOFT + (v - 1) * (0.8 - SOFT) : clamp(0.8 + (v - 2) * 0.2, 0, 1);
     const aim = clamp(dx / Math.max(24, Math.abs(up)) / 0.95, -1, 1);
     this.swing(aim, power, scoop, g);
   }
