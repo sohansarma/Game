@@ -37,12 +37,14 @@ export default class QuizView {
       const b = e.target.closest('[data-a]');
       if (b?.dataset.a === 'fifty') this.fifty();
       else if (b?.dataset.a === 'skip') this.skip();
+      else if (b?.dataset.a === 'bold') this.toggleBold();
     };
     this.onKey = (e) => {
       if (document.querySelector('.modal.open')) return;
       const k = e.key.toLowerCase();
       const i = ['1', '2', '3', '4'].indexOf(k) >= 0 ? Number(k) - 1 : ['a', 'b', 'c', 'd'].indexOf(k);
       if (this.pending && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); this.advance(); }
+      else if (k === 'x') this.toggleBold();
       else if (i >= 0) { const b = this.el.querySelector(`[data-i="${i}"]`); if (b) this.pick(i, b); }
     };
     window.addEventListener('keydown', this.onKey);
@@ -80,17 +82,20 @@ export default class QuizView {
     this.total = q.limit;
     this.lastTick = Math.ceil(q.limit);
     const sim = this.sim;
+    // tell the engine the clock starts now (the timing check measures from here, not from the last answer)
+    if (sim.shown().ok) this.hooks.onChange?.(sim);
     const flame = sim.streak >= 3 ? `<span class="quiz-streak">🔥 ${sim.streak} streak · ×${sim.mult}</span>` : sim.streak ? `<span class="quiz-streak calm">✨ ${sim.streak} in a row</span>` : '';
     const hearts = Array.from({ length: 3 }, (_, i) => `<span class="${i < sim.lives ? '' : 'gone'}">💖</span>`).join('');
     const word = this.words && q.word ? `<button class="quiz-word" data-say aria-label="Hear the word ${esc(q.word)}">${esc(q.word)} <span aria-hidden="true">🔊</span></button>` : '';
     const long = q.opts.some((o) => o.length > 22);
     this.el.innerHTML = `
       <div class="quiz-top"><span class="quiz-cat">${esc(q.cat)}</span>${flame}<span class="quiz-hearts" aria-label="${sim.lives} hearts left">${hearts}</span></div>
-      <div class="quiz-timer"><i style="--t:1"></i></div>
+      <div class="quiz-timer-row"><div class="quiz-timer"><i style="--t:1"></i></div><b class="quiz-sec">${Math.ceil(q.limit)}</b></div>
       <div class="quiz-card ${this.reduced ? '' : 'pop'}"><div class="quiz-n">Question ${sim.answered + 1}${sim.level > 1 ? ` · Level ${sim.level}` : ''}</div>${word}<div class="quiz-q">${esc(q.text)}</div></div>
       <div class="quiz-opts ${long ? 'list' : 'grid'}">${q.opts.map((o, i) => `<button class="quiz-opt c${i} ${this.reduced ? '' : 'pop'}" style="--d:${i * 70}ms" data-i="${i}"><b>${LETTERS[i]}</b><span>${esc(o)}</span></button>`).join('')}</div>
       <div class="quiz-learn" hidden></div>`;
     this.bar = this.el.querySelector('.quiz-timer i');
+    this.secEl = this.el.querySelector('.quiz-sec');
     this.renderControls();
     if (!this.reduced) sfx.flip();
   }
@@ -99,7 +104,19 @@ export default class QuizView {
     const s = this.sim;
     this.controls.innerHTML = `<div class="quiz-life">
       <button class="btn sm blue" data-a="fifty" ${s.fifty > 0 && !this.locked && !this.q?.removed?.length ? '' : 'disabled'}>✂️ 50:50 <small>×${s.fifty}</small></button>
+      <button class="btn sm ${s.bold ? 'orange on' : 'ghost'} quiz-bold" data-a="bold" aria-pressed="${s.bold}" ${this.locked ? 'disabled' : ''}>🔥 Bold ×2</button>
       <button class="btn sm blue" data-a="skip" ${s.skips > 0 && !this.locked ? '' : 'disabled'}>⏭️ Skip <small>×${s.skips}</small></button></div>`;
+  }
+
+  /** 🔥 Bold: double points, but a miss costs two hearts. Stays on until you switch it off. */
+  toggleBold() {
+    if (this.locked || this.sim.over) return;
+    this.sim.bold = !this.sim.bold;
+    sfx.tap();
+    haptic(10);
+    if (this.sim.bold) this.fx.text(this.W / 2, this.H * 0.3, this.sim.lives <= 2 ? '🔥 Bold! A miss ends the run' : '🔥 Bold! ×2 – a miss costs 2 💖', '#ffb347', 22);
+    this.el.classList.toggle('bold', this.sim.bold);
+    this.renderControls();
   }
 
   say() {
@@ -132,8 +149,9 @@ export default class QuizView {
       sfx.match(Math.min(6, 2 + (res.mult || 1)));
       haptic(15);
       if (!this.reduced) { this.fx.burst(pt.x, pt.y, undefined, 26, 260); this.fx.stars(pt.x, pt.y, 8, 50); }
-      this.fx.text(pt.x, pt.y - 30, `+${res.gained}${res.mult > 1 ? ` ×${res.mult}` : ''}`, '#ffe066', 26);
-      if (res.levelUp) setTimeout(() => { if (!this.destroyed) { sfx.fanfare(4); if (!this.reduced) this.fx.confetti(this.W, this.H, 110); this.fx.text(this.W / 2, this.H * 0.35, `⭐ Level ${res.levelUp}! +1 💖 +1 ✂️`, '#fff', 26); } }, 350);
+      this.fx.text(pt.x, pt.y - 30, `+${res.gained}${res.mult > 1 ? ` ×${res.mult}` : ''}`, res.bold ? '#ffb347' : '#ffe066', res.bold ? 30 : 26);
+      if (res.fast) setTimeout(() => !this.destroyed && this.fx.text(pt.x, pt.y - 62, '⚡ Lightning!', '#80d8ff', 20), 120);
+      if (res.levelUp) setTimeout(() => { if (!this.destroyed) { sfx.fanfare(4); if (!this.reduced) this.fx.confetti(this.W, this.H, 110); this.fx.text(this.W / 2, this.H * 0.35, `⭐ Level ${res.levelUp}!${res.heart ? ' +1 💖' : ''}${res.fifty ? ' +1 ✂️' : ''}`, '#fff', 26); } }, 350);
       else if (this.sim.streak && this.sim.streak % 3 === 0) setTimeout(() => !this.destroyed && this.fx.text(this.W / 2, this.H * 0.25, `🔥 ${this.sim.streak} streak!`, '#ffb347', 28), 250);
     } else {
       btn?.classList.add('wrong');
@@ -143,8 +161,8 @@ export default class QuizView {
       haptic(50);
       this.shake.kick(0.7);
       this.el.querySelector('.quiz-card')?.classList.add('shake');
-      const h = this.el.querySelectorAll('.quiz-hearts span:not(.gone)');
-      h[h.length - 1]?.classList.add('gone', 'pop-out');
+      const h = [...this.el.querySelectorAll('.quiz-hearts span:not(.gone)')];
+      for (const x of h.slice(res.bold ? -2 : -1)) x.classList.add('gone', 'pop-out');
     }
     this.hooks.onChange?.(this.sim);
     this.renderControls();
@@ -225,12 +243,19 @@ export default class QuizView {
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
     const paused = !!document.querySelector('.modal.open') || document.hidden;
+    // back from a pause: restart the clock mark so the paused time doesn't count against you
+    if (this.wasPaused && !paused && !this.locked && this.q && this.sim.shown().ok) this.hooks.onChange?.(this.sim);
+    this.wasPaused = paused;
     if (!this.locked && !paused && this.q) {
       this.left = Math.max(0, this.left - dt);
       const f = this.left / this.total;
       if (this.bar) { this.bar.style.setProperty('--t', f.toFixed(4)); this.bar.classList.toggle('low', this.left < 4); }
       const sec = Math.ceil(this.left);
-      if (sec !== this.lastTick) { this.lastTick = sec; if (sec <= 3 && sec > 0) sfx.tap(); }
+      if (sec !== this.lastTick) {
+        this.lastTick = sec;
+        if (this.secEl) { this.secEl.textContent = sec; this.secEl.classList.toggle('low', sec <= 3); }
+        if (sec <= 3 && sec > 0) { sfx.tap(); haptic(8); }
+      }
       if (this.left <= 0) this.timeUp();
     }
     this.fx.update(dt);

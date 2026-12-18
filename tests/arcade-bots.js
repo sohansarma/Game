@@ -16,6 +16,8 @@ useDict(WORDREEF_DICT);
 function quizBot(sim, rng) {
   const q = sim.q;
   if (!q) { sim.quit(); return; }
+  if (!sim.views) { sim.shown(); return; } // the screen shows the question (starts the clock)
+  if (rng.next() < 0.03) sim.bold = !sim.bold;
   if (sim.fifty && rng.next() < 0.1) { sim.useFifty(); return; }
   if (sim.skips && rng.next() < 0.03) { sim.skip(); return; }
   if (rng.next() < 0.05) { sim.timeout(); return; }

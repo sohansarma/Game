@@ -3511,6 +3511,7 @@ async function endArcade(run) {
     <div class="big-score">${fmt(score)}</div>
     ${(() => { const m = run.sim.missedWord?.(); return m ? `<p class="small muted">👀 Still hiding in the reef: <b>${m.word.toUpperCase()}</b> – could you have spotted it?</p>` : ''; })()}
     ${(() => { const t = run.sim.summary?.(); return t ? `<p class="small">${esc(t)}</p>` : ''; })()}
+    ${(() => { const m = run.sim.review?.(); return m?.length ? `<div class="tip small quiz-review"><b>📚 Missed:</b>${m.map((x) => `<div>${esc(x.text)} → <b>${esc(x.right)}</b></div>`).join('')}</div>` : ''; })()}
     ${isBest ? '<p>🎉 New personal best!</p>' : `<p class="muted">Best: ${fmt(prev.best)}</p>`}
     ${run.daily ? `<p class="small muted">Daily challenge · ${g.firstTry && prevBest ? 'only your first try counts on the board' : score > prevBest && prevBest ? 'improved your best today!' : prevBest ? `today's best ${fmt(Math.max(prevBest, score))}` : 'first try today'}</p>` : ''}
     ${run.challenge && score === run.challenge.score ? `<div class="tip">⚔️ <b>It's a tie</b> with ${esc(run.challenge.who)} at ${fmt(score)}! Rematch to settle it.</div>` : ''}
@@ -3538,7 +3539,7 @@ async function endArcade(run) {
     if (res?.queued) el.textContent = "Offline – we'll submit your score later.";
     else if (res?.skipped) el.textContent = 'Leaderboard is turned off in settings.';
     else if (res?.rank) el.innerHTML = `${run.daily ? "Today's" : 'All-time'} rank: <b>#${res.rank}</b>${res.weekRank ? ` · this week: <b>#${res.weekRank}</b>` : ''}${res.rank > 1 ? (cozyActive() && isNightTime() ? ' – lovely run' : ' – one more try?') : ' 👑'}`;
-    else el.textContent = res?.error || '';
+    else el.textContent = /replay failed|timing/.test(res?.error || '') ? "⚠️ This run couldn't be verified, so it isn't on the leaderboard." : res?.error || '';
   });
   const r = await p;
   if (r === 'again') playArcade(run.id, { daily: run.daily });

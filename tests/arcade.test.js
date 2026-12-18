@@ -17,11 +17,13 @@ function humanTs(log, seed = 1, sim = null) {
     if (!i) return 0;
     if (!sim?.limits || !Array.isArray(a)) return (t += 3000 + rng.int(4000)); // not a quiz
     const limit = sim?.limits[i] || 15;
-    if (a[0] === 'a') { // quiz: answer exactly as late as the clock it claims
+    if (a[0] === 'v') { t = Math.max(t, qStart) + 50 + rng.int(100); return (qStart = t); } // question shown
+    if (a[0] === 'a') { // quiz: answer exactly as late as the clock it claims, then the reveal pause
       t = Math.max(t + 200, qStart + Math.max(1000, (limit - (a[3] || 0)) * 1000 + 300 + rng.int(500)));
-      return (qStart = t);
+      qStart = t + (sim.after?.[i] || 0);
+      return t;
     }
-    if (a[0] === 't') return (qStart = t = Math.max(t, qStart + (limit + 1) * 1000 + rng.int(900)));
+    if (a[0] === 't') { t = Math.max(t, qStart + (limit + 1) * 1000 + rng.int(900)); qStart = t + (sim.after?.[i] || 0); return t; }
     if (a[0] === 'f') return (t += 300);
     if (a[0] === 's' && sim?.limits) { t += 3000; return (qStart = t); }
     return (t += 3000 + rng.int(4000));
