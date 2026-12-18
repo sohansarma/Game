@@ -15,13 +15,26 @@ export const isRed = (c) => suitOf(c) === 1 || suitOf(c) === 2;
 export const WASTE = 7;
 export const FOUND = 8;
 
-const PTS = { wasteToTab: 5, toFound: 10, flip: 5, fromFound: -15, recycle: -50, undo: -5 };
+const PTS = { wasteToTab: 5, toFound: 10, flip: 5, fromFound: -15, recycle: -50, undo: -5, hint: -20 };
+
+/** The shuffled deck for a seed (cards are popped from the end). */
+const deckFor = (s) => new Rng(s ^ 0x5011).shuffle(Array.from({ length: 52 }, (_, i) => i));
+
+/** Every deal is winnable: try reshuffles of the seed until a plain greedy player solves one.
+ *  Deterministic, so the server picks the same deal. */
+export function winnableDeck(seed) {
+  for (let k = 0; k < 40; k++) {
+    const deck = deckFor((seed + Math.imul(k, 0x9e3779b1)) >>> 0);
+    const t = new Klondike(0, deck.slice(), true);
+    if (t.greedySolve()) return deck;
+  }
+  return deckFor(seed);
+}
 
 export class Klondike {
-  constructor(seed) {
+  constructor(seed, deckIn = null, raw = false) {
     this.seed = seed >>> 0;
-    const rng = new Rng(this.seed ^ 0x5011);
-    const deck = rng.shuffle(Array.from({ length: 52 }, (_, i) => i));
+    const deck = deckIn || (raw ? deckFor(this.seed) : winnableDeck(this.seed));
     this.tab = Array.from({ length: 7 }, () => []);   // [{c, up}]
     for (let i = 0; i < 7; i++) for (let j = i; j < 7; j++) this.tab[j].push({ c: deck.pop(), up: i === j });
     this.stock = deck;            // top = end
@@ -31,13 +44,30 @@ export class Klondike {
     this.moves = 0;
     this.passes = 0;
     this.undos = 0;
+    this.hints = 0;
+    this.penalty = 0; // undos and hints: kept outside the snapshots so an undo can't take it back
     this.won = false;
     this.over = false;
     this.overReason = '';
     this.history = [];
+    this.raw = raw;
     this.log = [['k', seedCheck(this.seed)]];
   }
-  get score() { return Math.max(0, this.points); }
+
+  /** Plays the deal out with the hint policy (no undo); true if every card got home. */
+  greedySolve() {
+    let guard = 0, lastFound = -1, since = 0;
+    while (!this.over && guard++ < 600) {
+      if (this.autoReady()) { while (!this.over) { const m = this.autoStep(); if (!m) return false; this.applyAuto(m); } break; }
+      const h = this.hint();
+      if (h) this.move(h.from, h.n, h.to);
+      else if (!this.draw().ok) return false;
+      // a whole pass through the stock with nothing new going home: stuck
+      if (this.foundCount !== lastFound) { lastFound = this.foundCount; since = 0; } else if (++since > 120) return false;
+    }
+    return this.won;
+  }
+  get score() { return Math.max(0, this.points - this.penalty); }
   get foundCount() { return this.found.reduce((n, f) => n + f.length, 0); }
 
   snapshot() {
@@ -51,7 +81,7 @@ export class Klondike {
   draw() {
     if (this.over) return { ok: false };
     if (!this.stock.length && !this.waste.length) return { ok: false };
-    this.history.push(this.snapshot());
+    if (!this.raw) this.history.push(this.snapshot());
     this.log.push(['d']);
     if (this.stock.length) this.waste.push(this.stock.pop());
     else { this.stock = this.waste.reverse(); this.waste = []; this.passes++; if (this.passes > 1) this.points += PTS.recycle; }
@@ -100,7 +130,7 @@ export class Klondike {
 
   move(from, n, to) {
     if (!Number.isInteger(from) || !Number.isInteger(n) || !Number.isInteger(to) || !this.legal(from, n, to)) return { ok: false };
-    this.history.push(this.snapshot());
+    if (!this.raw) this.history.push(this.snapshot());
     this.log.push(['m', from, n, to]);
     let cards;
     if (from < 7) cards = this.tab[from].splice(this.tab[from].length - n, n).map((x) => x.c);
@@ -122,7 +152,7 @@ export class Klondike {
     if (this.foundCount === 52) {
       this.won = true;
       this.over = true;
-      out.bonus = 1000 + Math.max(0, 700 - this.moves * 3) + Math.max(0, 300 - this.undos * 30);
+      out.bonus = 1000 + Math.max(0, 700 - this.moves * 3) + Math.max(0, 300 - this.undos * 30 - this.hints * 30);
       this.points += out.bonus;
       this.overReason = `Solved in ${this.moves} moves!`;
     }
@@ -134,8 +164,20 @@ export class Klondike {
     this.log.push(['u']);
     this.restore(this.history.pop());
     this.undos++;
-    this.points += PTS.undo;
+    this.penalty -= PTS.undo;
     return { ok: true };
+  }
+
+  /** A hint costs points (it's in the log, so the server counts it too). */
+  useHint() {
+    if (this.over) return null;
+    // only a real move costs points; "tap the deck" or "nothing left" is free advice
+    const h = this.hint();
+    if (!h) return this.stock.length || this.waste.length ? { stock: true, free: true } : null;
+    this.log.push(['h']);
+    this.hints++;
+    this.penalty -= PTS.hint;
+    return h;
   }
 
   quit() {
@@ -175,15 +217,67 @@ export class Klondike {
     if (this.waste.length) for (let to = 0; to < 7; to++) if (this.legal(WASTE, 1, to)) return { from: WASTE, n: 1, to };
     return null;
   }
-  /** True once every card is face up and the stock is used: the rest is automatic. */
-  canAutoFinish() {
-    return !this.over && !this.stock.length && !this.waste.length && this.tab.every((p) => p.every((x) => x.up));
+  /** Every tableau card face up: nothing hidden is left to decide. */
+  autoReady() {
+    return !this.over && this.tab.every((p) => p.every((x) => x.up));
   }
-  /** Next foundation move for auto-finish. */
+  /** True when "Finish it" will surely get every card home (checked on a copy). */
+  canAutoFinish() {
+    if (!this.autoReady()) return false;
+    const key = this.snapshot();
+    if (this.autoKey === key) return this.autoOk;
+    const t = new Klondike(0, [], true);
+    [t.tab, t.stock, t.waste, t.found] = JSON.parse(JSON.stringify([this.tab, this.stock, this.waste, this.found]));
+    let guard = 0;
+    while (!t.over && guard++ < 400) { const m = t.autoStep(); if (!m) break; t.applyAuto(m); }
+    this.autoKey = key;
+    this.autoOk = t.foundCount === 52;
+    return this.autoOk;
+  }
+  /** Next step of auto-finish: a card home, else a waste card onto the table, else a draw. */
   autoStep() {
     for (let t = 0; t < 7; t++) { const p = this.tab[t]; if (!p.length) continue; for (let f = 0; f < 4; f++) if (this.legal(t, 1, FOUND + f)) return { from: t, n: 1, to: FOUND + f }; }
+    if (this.waste.length) {
+      for (let f = 0; f < 4; f++) if (this.legal(WASTE, 1, FOUND + f)) return { from: WASTE, n: 1, to: FOUND + f };
+      for (let t = 0; t < 7; t++) if (this.legal(WASTE, 1, t)) return { from: WASTE, n: 1, to: t };
+    }
+    if (this.stock.length || this.waste.length) {
+      // don't draw forever: give up after two full passes with nothing placed
+      if ((this.autoDraws = (this.autoDraws || 0) + 1) > 2 * (this.stock.length + this.waste.length + 2)) return null;
+      return { draw: true };
+    }
     return null;
   }
+  applyAuto(m) {
+    if (m.draw) return this.draw();
+    this.autoDraws = 0;
+    return this.move(m.from, m.n, m.to);
+  }
+  /** No useful move and the deck can't help either: the deal is lost (Undo may still save it). */
+  isStuck() {
+    if (this.over || this.hint()) return false;
+    const pile = [...this.waste, ...this.stock];
+    for (const c of pile) {
+      for (let f = 0; f < 4; f++) if (this.canDrop([c], FOUND + f)) return false;
+      for (let t = 0; t < 7; t++) if (this.canDrop([c], t)) return false;
+    }
+    // a tableau card that could go home (hint covers it) or a run move that frees nothing doesn't count
+    return true;
+  }
+}
+
+/** Server check: a real deal takes real time (auto-finish moves may be quick, the rest can't all be). */
+function checkTiming(log, ts) {
+  if (!Array.isArray(ts) || ts.length !== log.length) return 'missing timing – please update the game';
+  let prev = 0;
+  for (let i = 0; i < log.length; i++) {
+    const t = ts[i];
+    if (!Number.isInteger(t) || t < prev || t > 12 * 3600e3) return 'bad timing';
+    prev = t;
+  }
+  const acts = log.length - 1;
+  if (acts > 20 && prev - (ts[1] ?? 0) < acts * 250) return 'too fast';
+  return null;
 }
 
 function replay(seed, log) {
@@ -192,7 +286,7 @@ function replay(seed, log) {
   for (let i = 1; i < log.length; i++) {
     const a = log[i];
     if (!Array.isArray(a) || sim.over) return { ok: false, reason: 'bad action', sim };
-    const res = a[0] === 'd' ? sim.draw() : a[0] === 'm' ? sim.move(a[1], a[2], a[3]) : a[0] === 'u' ? sim.undo() : a[0] === 'q' ? (sim.quit(), { ok: true }) : null;
+    const res = a[0] === 'd' ? sim.draw() : a[0] === 'm' ? sim.move(a[1], a[2], a[3]) : a[0] === 'u' ? sim.undo() : a[0] === 'h' ? { ok: !!sim.useHint() } : a[0] === 'q' ? (sim.quit(), { ok: true }) : null;
     if (!res) return { ok: false, reason: 'unknown action', sim };
     if (!res.ok) return { ok: false, reason: 'illegal move', sim };
   }
@@ -207,7 +301,9 @@ export default {
   color: ['#26a69a', '#004d40'],
   maxLog: 4000,
   shellsPer: 40,
-  milestone: 1800,
+  milestone: 580,
+  firstTry: true,
+  checkTiming,
   create: (seed) => new Klondike(seed),
   replay,
 };

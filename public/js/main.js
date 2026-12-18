@@ -1676,7 +1676,7 @@ function hubGames() {
 /** Shell Swap first, then the games you play most (or a good starter set), at most 8 incl. the hot game. */
 function featuredGames(games, hot) {
   const s = load();
-  const starters = ['tidepop', 'wordreef', 'carrom', 'teenpatti', 'slicesplash', 'eightball', 'shadowtide', 'reefrush', 'quiz', 'ludo', 'chess', 'solitaire', 'eels'];
+  const starters = ['tidepop', 'wordreef', 'solitaire', 'carrom', 'teenpatti', 'slicesplash', 'eightball', 'shadowtide', 'reefrush', 'quiz', 'ludo', 'chess', 'eels'];
   const score = (g) => (s.played?.[g.id] || 0) * 10 + (starters.includes(g.id) ? 9 - starters.indexOf(g.id) : 0);
   const pick = [games.find((g) => g.id === 'tidepop'), ...games.filter((g) => g.id !== 'tidepop').sort((a, b) => score(b) - score(a))].filter(Boolean).slice(0, 8);
   if (hot && !pick.includes(hot)) pick[pick.length - 1] = hot;
@@ -2230,7 +2230,7 @@ async function arcadeMenu(id) {
     ${hot ? '<div class="reward">🔥 Hot today: 2× shells</div>' : ''}
     <p class="small muted">Your best: <b>${fmt(st.best)}</b> · Today's daily: <b>${today !== undefined ? fmt(today) : 'not played'}</b></p>
     ${(() => { const t = tierOf(g, st.best); return `<p class="small">${t.tier ? `Rank: <b>${t.tier.icon} ${t.tier.name}</b>` : 'Unranked'}${t.next ? ` · ${t.next.icon} ${t.next.name} at <b>${fmt(t.nextAt)}</b>` : ' · top tier!'}</p>`; })()}
-    <div class="tip">📅 The <b>daily challenge</b> is the same for every player today. Best score of the day wins – it ends in <b>${hms(msToReset())}</b>.</div>`, {
+    <div class="tip">📅 The <b>daily challenge</b> is the same for every player today. ${g.firstTry ? 'Only your <b>first try</b> counts' : 'Best score of the day wins'} – it ends in <b>${hms(msToReset())}</b>.</div>`, {
     buttons: [
       { label: `▶ Play${PLAY_MODE[id] ? ` · ${PLAY_MODE[id]}` : ''}`, value: 'play', cls: 'green' },
       ...(id === 'ludo' ? [{ label: '👥 Pass & play · 2–4 players', value: 'party', cls: 'blue' }, { label: '🤖 Quick game vs computer', value: 'cpu', cls: 'blue' }] : []),
@@ -3511,7 +3511,7 @@ async function endArcade(run) {
     ${(() => { const m = run.sim.missedWord?.(); return m ? `<p class="small muted">👀 Still hiding in the reef: <b>${m.word.toUpperCase()}</b> – could you have spotted it?</p>` : ''; })()}
     ${(() => { const t = run.sim.summary?.(); return t ? `<p class="small">${esc(t)}</p>` : ''; })()}
     ${isBest ? '<p>🎉 New personal best!</p>' : `<p class="muted">Best: ${fmt(prev.best)}</p>`}
-    ${run.daily ? `<p class="small muted">Daily challenge · ${score > prevBest && prevBest ? 'improved your best today!' : prevBest ? `today's best ${fmt(Math.max(prevBest, score))}` : 'first try today'}</p>` : ''}
+    ${run.daily ? `<p class="small muted">Daily challenge · ${g.firstTry && prevBest ? 'only your first try counts on the board' : score > prevBest && prevBest ? 'improved your best today!' : prevBest ? `today's best ${fmt(Math.max(prevBest, score))}` : 'first try today'}</p>` : ''}
     ${run.challenge && score === run.challenge.score ? `<div class="tip">⚔️ <b>It's a tie</b> with ${esc(run.challenge.who)} at ${fmt(score)}! Rematch to settle it.</div>` : ''}
     ${run.challenge && score !== run.challenge.score ? (score > run.challenge.score ? `<div class="tip">⚔️ <b>You beat ${esc(run.challenge.who)}!</b> ${fmt(score)} vs ${fmt(run.challenge.score)} – send it back to them!</div>` : `<div class="tip">⚔️ ${esc(run.challenge.who)} wins this one: ${fmt(run.challenge.score)} vs ${fmt(score)}. Rematch?</div>`) : ''}
     ${(() => { const before = tierOf(g, prev.best).tier, after = tierOf(g, Math.max(prev.best, score)).tier; return after && after !== before ? `<div class="reward">🎖️ Ranked up: ${after.icon} ${after.name}!</div>` : ''; })()}

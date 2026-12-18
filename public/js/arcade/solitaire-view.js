@@ -50,6 +50,7 @@ export default class SolitaireView {
       if (a === 'undo') this.undo();
       else if (a === 'hint') this.hint();
       else if (a === 'auto') this.autoFinish();
+      else if (a === 'end') this.hooks.onQuit?.();
     };
     this.renderControls();
     this.last = performance.now();
@@ -73,11 +74,12 @@ export default class SolitaireView {
   resize() {
     const { W, H, dpr } = fitCanvas(this.canvas);
     this.W = W; this.H = H; this.dpr = dpr;
-    const gap = Math.max(4, Math.min(10, W * 0.015));
-    const cw = Math.min((W - gap * 8) / 7, (H - 20) / 6.2);
-    this.cw = cw; this.ch = cw * 1.42; this.gap = gap;
+    // big cards: the whole width, taller cards and wider fans (the tableau grows into the free felt)
+    const gap = Math.max(3, Math.min(8, W * 0.009));
+    const cw = Math.min((W - gap * 8) / 7, (H - 20) / 6.6);
+    this.cw = cw; this.ch = cw * 1.5; this.gap = gap;
     this.x0 = (W - (cw * 7 + gap * 6)) / 2;
-    this.top = 6;
+    this.top = Math.min(18, Math.max(6, H * 0.015));
     this.tabY = this.top + this.ch + gap * 2;
   }
 
@@ -95,12 +97,13 @@ export default class SolitaireView {
     s.stock.forEach((c, i) => out.set(c, { x: st.x - Math.min(i, 6) * 0.4, y: st.y - Math.min(i, 6) * 0.4, up: false, z: i }));
     const w = this.slot(WASTE);
     const n = s.waste.length;
-    s.waste.forEach((c, i) => { const k = Math.max(0, i - (n - 3)); out.set(c, { x: w.x + k * this.cw * 0.22, y: w.y, up: true, z: 100 + i }); });
+    // draw one: only the top card (and a sliver of the one under it) is in play
+    s.waste.forEach((c, i) => { const k = Math.max(0, i - (n - 2)); out.set(c, { x: w.x + k * this.cw * 0.16, y: w.y, up: true, z: 100 + i }); });
     s.found.forEach((f, fi) => { const p = this.slot(FOUND + fi); f.forEach((c, i) => out.set(c, { x: p.x, y: p.y, up: true, z: 200 + i })); });
     const room = this.H - this.tabY - this.ch - 6;
     s.tab.forEach((p, ti) => {
       const downs = p.filter((x) => !x.up).length, ups = p.length - downs;
-      let dOff = this.ch * 0.11, uOff = this.ch * 0.27;
+      let dOff = this.ch * 0.14, uOff = this.ch * 0.33;
       const need = downs * dOff + Math.max(0, ups - 1) * uOff;
       if (need > room && need > 0) { const k = room / need; dOff *= k; uOff *= k; }
       let y = this.tabY;
@@ -163,6 +166,7 @@ export default class SolitaireView {
     if (!d) return;
     this.drag = null;
     if (!d.moved) { // a tap: send it to its best spot
+      if (d.from >= FOUND) { this.nope(d.cards); return; } // home cards come back down only by dragging
       const to = this.sim.bestTarget(d.from, d.n);
       if (to < 0) { this.nope(d.cards); return; }
       this.doMove(d.from, d.n, to);
@@ -212,9 +216,11 @@ export default class SolitaireView {
 
   hint() {
     if (this.sim.over) return;
-    const h = this.sim.hint();
-    if (h) { this.hintAt = { ...h, t0: performance.now() }; sfx.tap(); }
-    else if (this.sim.stock.length || this.sim.waste.length) { this.hintAt = { stock: true, t0: performance.now() }; sfx.tap(); }
+    const h = this.sim.useHint();
+    if (h) {
+      this.hintAt = { ...h, t0: performance.now() }; sfx.tap(); this.after(true);
+      if (h.free) this.fx.text(this.W / 2, this.H * 0.5, 'Tap the deck for a new card (free tip)', '#fff', 17);
+    }
     else this.fx.text(this.W / 2, this.H / 2, 'No moves left – try Undo', '#fff', 20);
   }
 
@@ -225,16 +231,19 @@ export default class SolitaireView {
       if (this.destroyed) return;
       const m = this.sim.autoStep();
       if (!m) { this.autoing = false; this.renderControls(); return; }
-      this.doMove(m.from, m.n, m.to);
+      if (m.draw) this.draw(); else this.doMove(m.from, m.n, m.to);
       if (!this.sim.over) this.autoTimer = setTimeout(step, this.reduced ? 30 : 90);
       else this.autoing = false;
     };
     step();
   }
 
-  after() {
-    this.hintAt = null;
+  after(keepHint = false) {
+    if (!keepHint) this.hintAt = null;
     this.idle = performance.now();
+    const stuck = this.sim.isStuck();
+    if (stuck && !this.stuck) { sfx.bad?.(); this.fx.text(this.W / 2, this.H * 0.55, 'No more moves', '#ffe066', 24); }
+    this.stuck = stuck;
     this.hooks.onChange?.(this.sim);
     this.renderControls();
   }
@@ -256,8 +265,8 @@ export default class SolitaireView {
     const auto = s.canAutoFinish();
     const html = `<div class="sol-ctl">
       <button class="btn sm ghost" data-a="undo" ${s.history.length && !s.over ? '' : 'disabled'}>↶ Undo</button>
-      ${auto ? '<button class="btn sm green sol-auto" data-a="auto">✨ Finish it!</button>' : `<span class="sol-stat">🐚 ${s.foundCount}/52 · ${s.moves} move${s.moves === 1 ? '' : 's'}</span>`}
-      <button class="btn sm ghost" data-a="hint" ${s.over ? 'disabled' : ''}>💡 Hint</button></div>`;
+      ${auto ? '<button class="btn sm green sol-auto" data-a="auto">✨ Finish it!</button>' : this.stuck && !s.over ? '<button class="btn sm green pulse" data-a="end">🏁 No moves – end deal</button>' : `<span class="sol-stat">🐚 ${s.foundCount}/52 · ${s.moves} move${s.moves === 1 ? '' : 's'}</span>`}
+      <button class="btn sm ghost ${this.nudge ? 'pulse' : ''}" data-a="hint" ${s.over ? 'disabled' : ''}>💡 Hint −20</button></div>`;
     if (html !== this.lastCtl) { this.controls.innerHTML = html; this.lastCtl = html; }
   }
 
@@ -268,7 +277,9 @@ export default class SolitaireView {
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
     // nudge with a hint after a long pause
-    if (!this.sim.over && !this.hintAt && !this.drag && now - this.idle > 15000) { this.idle = now; this.hint(); }
+    // stuck for a while: the Hint button glows (a hint costs points, so it's your call)
+    const nudge = !this.sim.over && !this.drag && now - this.idle > 20000;
+    if (nudge !== !!this.nudge) { this.nudge = nudge; this.renderControls(); }
     const L = this.layout();
     const k = this.reduced ? 1 : 1 - Math.exp(-dt * 16);
     for (const [c, t] of L) {
@@ -391,7 +402,7 @@ export default class SolitaireView {
   drawHint(now, L) {
     const h = this.hintAt;
     if (!h) return;
-    const t = (now - h.t0) / 1600;
+    const t = (now - h.t0) / 3200;
     if (t > 1) { this.hintAt = null; return; }
     const { ctx } = this;
     const a = 0.5 + 0.5 * Math.sin(t * Math.PI * 6);

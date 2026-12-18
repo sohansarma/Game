@@ -95,7 +95,7 @@ export const BOTS = {
   // Greedy: hints first, then draw; gives up after a few passes.
   solitaire(sim) {
     if (sim.moves > 1200 || sim.passes > 3) { sim.quit(); return; }
-    if (sim.canAutoFinish()) { const m = sim.autoStep(); sim.move(m.from, m.n, m.to); return; }
+    if (sim.canAutoFinish()) { const m = sim.autoStep(); if (m) { sim.applyAuto(m); return; } }
     const h = sim.hint();
     if (h) sim.move(h.from, h.n, h.to);
     else if (!sim.draw().ok) sim.quit();
