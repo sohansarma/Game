@@ -89,9 +89,11 @@ export function modal(html, { buttons = [], dismissable = true, onOpen, row = fa
   closeModal(null);
   const m = $('#modal');
   const sheet = $('.sheet', m);
-  sheet.innerHTML = html + (buttons.length
+  // a visible ✕ on every sheet that can be dismissed (before, only a tap outside or Esc closed it)
+  sheet.innerHTML = (dismissable ? '<button class="sheet-close" aria-label="Close" data-close-sheet>✕</button>' : '') + html + (buttons.length
     ? `<div class="actions ${row ? 'row2' : ''}">${buttons.map((b, i) => `<button class="btn ${b.cls || ''}" data-i="${i}">${b.label}</button>`).join('')}</div>`
     : '');
+  sheet.classList.toggle('closable', dismissable);
   m.classList.add('open');
   m.setAttribute('aria-hidden', 'false');
   // the dialog is named by its heading, and everything behind it is inert
@@ -110,6 +112,8 @@ export function modal(html, { buttons = [], dismissable = true, onOpen, row = fa
       });
     }
     m.onclick = (e) => { if (dismissable && e.target === m) closeModal(null); };
+    const x = $('[data-close-sheet]', sheet);
+    if (x) x.onclick = () => { sfx.tap(); closeModal(null); };
     m.onkeydown = (e) => {
       if (dismissable && e.key === 'Escape') closeModal(null);
       if (e.key === 'Tab') {
@@ -123,7 +127,7 @@ export function modal(html, { buttons = [], dismissable = true, onOpen, row = fa
     };
     onOpen?.(sheet);
     watchOverflow(sheet);
-    const first =$('input:not([readonly]):not([type=checkbox]):not([type=range]), button:not([disabled]), select, textarea', sheet);
+    const first = $('input:not([readonly]):not([type=checkbox]):not([type=range]), button:not([disabled]):not(.sheet-close), select, textarea', sheet);
     (first || sheet).focus({ preventScroll: true });
   });
 }

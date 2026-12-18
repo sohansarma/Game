@@ -622,6 +622,11 @@ body.cozy .btn, body.cozy .game-card .tag, body.cozy .seg-btn.on { filter: none;
    gradient as a mismatched box. */
 .modal .sheet > .actions { position: sticky; bottom: -22px; margin: 18px -18px -22px; padding: 14px 18px 22px; border-radius: 0 0 23px 23px; }
 .modal .sheet.scrolls > .actions { background: linear-gradient(to bottom, transparent, var(--sheet-end, #123a80) 14px); }
+/* the ✕ in the top-right corner of a sheet that can be closed (sticky, so it stays put while a long sheet scrolls) */
+.sheet { position: relative; }
+.sheet .sheet-close { position: sticky; top: -10px; float: right; margin: -12px -8px -30px 0; z-index: 2; width: 36px; height: 36px; border-radius: 50%; border: 2px solid rgba(255,255,255,.3); background: var(--sheet-end, #123a80); color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.35); font-family: inherit; font-weight: 700; font-size: 1rem; line-height: 1; cursor: pointer; display: grid; place-items: center; }
+.sheet .sheet-close:hover, .sheet .sheet-close:focus-visible { filter: brightness(1.35); border-color: rgba(255,255,255,.6); }
+.sheet.closable > .sheet-close + h2 { padding: 0 30px; }
 .cube-scramble, .cube-moves { font-family: ui-monospace, Menlo, monospace; text-align: center; padding: 4px 8px; border-radius: 10px; background: rgba(0,0,0,.18); max-width: 100%; overflow-wrap: anywhere; }
 
 /* Ludo: house rules sheet + reactions */
