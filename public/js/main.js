@@ -1598,6 +1598,7 @@ const VIEWS = {
   slicesplash: () => import('./arcade/slicesplash-view.js'),
   eightball: () => import('./arcade/eightball-view.js'),
   shadowtide: () => import('./arcade/shadowtide-view.js'),
+  pickleball: () => import('./arcade/pickleball-view.js'),
 };
 
 /** The stress buster: an endless sheet of bubble wrap. No score, no timer. */
@@ -1676,7 +1677,7 @@ function hubGames() {
 /** Shell Swap first, then the games you play most (or a good starter set), at most 8 incl. the hot game. */
 function featuredGames(games, hot) {
   const s = load();
-  const starters = ['tidepop', 'wordreef', 'solitaire', 'carrom', 'teenpatti', 'slicesplash', 'eightball', 'bluff', 'eels', 'shadowtide', 'reefrush', 'quiz', 'ludo', 'chess'];
+  const starters = ['tidepop', 'pickleball', 'wordreef', 'solitaire', 'carrom', 'teenpatti', 'slicesplash', 'eightball', 'bluff', 'eels', 'shadowtide', 'reefrush', 'quiz', 'ludo', 'chess'];
   const score = (g) => (s.played?.[g.id] || 0) * 10 + (starters.includes(g.id) ? 9 - starters.indexOf(g.id) : 0);
   const pick = [games.find((g) => g.id === 'tidepop'), ...games.filter((g) => g.id !== 'tidepop').sort((a, b) => score(b) - score(a))].filter(Boolean).slice(0, 8);
   if (hot && !pick.includes(hot)) pick[pick.length - 1] = hot;
@@ -2218,7 +2219,7 @@ async function arcadeHow(id) {
 }
 
 /** What the main Play button starts, said the same way for every game. */
-const PLAY_MODE = { chess: 'bot ladder', ludo: 'league vs bots', bluff: 'league vs 3 bots', teenpatti: '15 hands vs 3 bots', reefrush: '5 rounds vs 3 bots', eightball: 'bot ladder', shadowtide: 'fighter ladder', carrom: 'boards vs a bot', tictac: 'tables vs bots' };
+const PLAY_MODE = { chess: 'bot ladder', ludo: 'league vs bots', bluff: 'league vs 3 bots', teenpatti: '15 hands vs 3 bots', reefrush: '5 rounds vs 3 bots', eightball: 'bot ladder', shadowtide: 'fighter ladder', pickleball: 'pro ladder', carrom: 'boards vs a bot', tictac: 'tables vs bots' };
 
 /** Word Wise's word book: every word you've met, the shaky ones first. */
 async function wordBook() {
@@ -2257,6 +2258,7 @@ async function arcadeMenu(id) {
       ...(id === 'bluff' ? [{ label: '🌐 Play online with friends', value: 'online', cls: 'blue' }, { label: '👥 Pass & play · 2–4 players', value: 'party', cls: 'blue' }] : []),
       ...(id === 'carrom' ? [{ label: '👥 Pass & play · 2 players', value: 'local-carrom', cls: 'blue' }] : []),
       ...(id === 'eightball' ? [{ label: '🎱 Cue rack', value: 'cues', cls: 'blue' }] : []),
+      ...(id === 'pickleball' ? [{ label: '🤖 Friendly game · pick a pro & scoring', value: 'pb-friendly', cls: 'blue' }] : []),
       ...(id === 'words' ? [{ label: '📚 My words', value: 'wordbook', cls: 'blue' }] : []),
       ...(id === 'eels' ? [2, 3, 4].map((n) => ({ label: `👥 Pass & play · ${n} players`, value: `local-${n}`, cls: 'blue' })) : []),
       ...(id === 'tictac' ? [{ label: '👥 Pass & play · classic', value: 'local', cls: 'blue' }, { label: '👥 Pass & play · fading shells', value: 'local-fade', cls: 'blue' }] : []),
@@ -2271,6 +2273,7 @@ async function arcadeMenu(id) {
   else if (r === 'lb') showLeaderboard(id + 'Daily');
   else if (r === 'how') { await arcadeHow(id); arcadeMenu(id); }
   else if (r === 'wordbook') { await wordBook(); arcadeMenu(id); }
+  else if (r === 'pb-friendly') pickleballFriendly();
   else if (r === 'cues') { const { cueShop } = await import('./arcade/pool-cues.js'); await cueShop(); arcadeMenu(id); }
   else if (r === 'friend') versusMenu(id);
   else if (r === 'online') bluffOnlineMenu();
@@ -2290,9 +2293,39 @@ async function arcadeMenu(id) {
   } else if (r === 'pz-daily' || r === 'pz-more') playChessPuzzle({ daily: r === 'pz-daily' });
 }
 
+/** Pickleball friendly game: choose the pro, the scoring system and the length. Not ranked. */
+async function pickleballFriendly() {
+  const { BOTS, Pickleball } = await import('./arcade/pickleball.js');
+  const st = { bot: 0, scoring: 'side', target: 11, ...(load().pbFriendly || {}) };
+  const seg = (key, items) => `<div class="seg" data-key="${key}">${items.map(([v, l]) => `<button class="seg-btn ${String(v) === String(st[key]) ? 'on' : ''}" data-v="${v}" aria-pressed="${String(v) === String(st[key])}">${l}</button>`).join('')}</div>`;
+  const LEVELS = ['Beginner', 'Easy', 'Easy+', 'Medium', 'Medium+', 'Hard', 'Expert', 'Champion'];
+  const r = await modal(`<h2>🏓 Friendly game</h2>
+    <p class="muted small">One game against the pro of your choice – practice, not ranked.</p>
+    <h3>Opponent</h3>${seg('bot', BOTS.map((b, i) => [i, `${b.icon} ${esc(b.short)}<small>${LEVELS[i]}</small>`]))}
+    <h3>Scoring</h3>${seg('scoring', [['side', 'Classic side-out<small>only the server scores</small>'], ['rally', 'Rally<small>every rally scores</small>']])}
+    <h3>Game to</h3>${seg('target', [[11, '11'], [15, '15'], [21, '21']])}
+    <p class="small muted">Win by 2. Real rules: diagonal serves, the two-bounce rule and no volleys in the kitchen.</p>`, {
+    buttons: [{ label: '▶ Start game', value: 'go', cls: 'green' }, { label: 'Back', value: null, cls: 'ghost' }],
+    onOpen: (sheet) => {
+      for (const group of $$('.seg', sheet)) {
+        for (const b of $$('.seg-btn', group)) b.onclick = () => {
+          $$('.seg-btn', group).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+          const k = group.dataset.key;
+          st[k] = k === 'scoring' ? b.dataset.v : Number(b.dataset.v);
+          sfx.tap();
+        };
+      }
+    },
+  });
+  if (r !== 'go') return arcadeMenu('pickleball');
+  update((d) => { d.pbFriendly = st; });
+  const bot = BOTS[st.bot];
+  playLocal('pickleball', () => new Pickleball(randSeed(), { single: { bot: st.bot, target: st.target, sideOut: st.scoring === 'side' } }), `vs ${bot.icon} ${bot.short} · ${st.scoring === 'side' ? 'side-out' : 'rally'} to ${st.target}`);
+}
+
 /** Chess, Ludo & Bluff are played on a real-looking wooden table instead of the arcade frame. */
 const TABLE_THEME = '#24170f';
-const IMMERSIVE = new Set(['teenpatti', 'reefrush', 'slicesplash', 'eightball', 'shadowtide', 'carrom', 'wordreef']);
+const IMMERSIVE = new Set(['teenpatti', 'reefrush', 'slicesplash', 'eightball', 'shadowtide', 'carrom', 'wordreef', 'pickleball']);
 function applyTable(el, id) {
   const on = id === 'chess' || id === 'ludo' || id === 'bluff' || id === 'carrom';
   el.classList.toggle('table-mode', on);
@@ -2301,7 +2334,7 @@ function applyTable(el, id) {
   el.classList.toggle('bluff-clean', id === 'bluff');
   // the canvas games fill the whole screen: a slim floating HUD on top, buttons floating at the bottom
   el.classList.toggle('immersive', IMMERSIVE.has(id));
-  el.classList.toggle('hud-min', id === 'slicesplash' || id === 'eightball' || id === 'carrom');
+  el.classList.toggle('hud-min', id === 'slicesplash' || id === 'eightball' || id === 'carrom' || id === 'pickleball');
   el.style.backgroundImage = on ? tableBackgroundCSS() : '';
   // Android tints its status and navigation bars with the theme colour: match the wooden table
   setThemeColor(on ? TABLE_THEME : undefined);

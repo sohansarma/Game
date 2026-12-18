@@ -9,6 +9,7 @@ import { strength } from '../public/js/arcade/teenpatti.js';
 import { botShot as poolBotShot, botPlace as poolBotPlace } from '../public/js/arcade/eightball.js';
 import { useDict } from '../public/js/arcade/wordreef.js';
 import { botShot } from '../public/js/arcade/carrom.js';
+import { predictPath, KITCHEN, SERVE_CLOCK, L, R, U, D, DINK, DRIVE, LOB } from '../public/js/arcade/pickleball.js';
 import WORDREEF_DICT from '../public/js/arcade/wordreef-dict.js';
 
 useDict(WORDREEF_DICT);
@@ -55,6 +56,33 @@ export const BOTS = {
     const p = sim.f[0], e = sim.f[1], d = Math.abs(e.x - p.x);
     const r = rng.next();
     const m = d > 160 ? (e.x > p.x ? 2 : 1) : r < 0.3 ? 32 : r < 0.55 ? 16 : r < 0.65 ? 8 : r < 0.7 ? 4 : r < 0.75 ? 80 : 0;
+    sim.input(sim.tick, m);
+  },
+  // Reads the ball's path, runs to a legal contact point (letting serve and return bounce,
+  // never volleying in the kitchen) and swings at it; retires after three minutes of play.
+  pickleball(sim, rng) {
+    sim.advance(sim.tick + 4);
+    if (sim.over) return;
+    if (sim.tick > 60 * 180) { sim.quit(); return; }
+    const me = sim.p[0], b = sim.ball;
+    let m = 0, tx = me.x, ty = me.y;
+    if (sim.phase === 'serve' && sim.server === 0 && sim.clock < SERVE_CLOCK - 40 && rng.next() < 0.2) m |= rng.next() < 0.6 ? DINK : DRIVE;
+    if (sim.phase === 'rally' && sim.lastHitter === 1 && b.live) {
+      const pr = predictPath(b, 240);
+      for (let i = 0; i < pr.pts.length; i++) {
+        const q = pr.pts[i], bn = q.bn + sim.bounces;
+        if (bn >= 2) break;
+        if (q.y > -0.5 || q.z < 0.3 || q.z > 6) continue;
+        if (bn === 0 && (sim.shotNo < 3 || q.y - 0.8 > -KITCHEN - 0.4)) continue;
+        tx = q.x - 1.2; ty = q.y - 0.8;
+        if (i < 30 && rng.next() < 0.4) m |= me.y > -11 && rng.next() < 0.7 ? DINK : rng.next() < 0.85 ? DRIVE : LOB;
+        break;
+      }
+    } else if (sim.phase === 'rally') { tx = 0; ty = sim.shotNo >= 2 ? -8.2 : me.y; }
+    if (sim.phase === 'rally' || sim.phase === 'serve') {
+      if (tx > me.x + 0.4) m |= R; else if (tx < me.x - 0.4) m |= L;
+      if (ty > me.y + 0.4) m |= U; else if (ty < me.y - 0.4) m |= D;
+    }
     sim.input(sim.tick, m);
   },
   // Plays the first legal card (colour of its biggest suit for wilds), shouts RUSH most of the time, catches when it can.

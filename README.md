@@ -1,6 +1,6 @@
 # 🐚 Tidepop Arcade
 
-**Tidepop is a free, cozy arcade by the sea: 15 games for all ages, a shared daily puzzle, a home to decorate, and a Creator Studio.** The games are 🌊 Tide of the Day (daily puzzle), 🐚 Shell Swap (match-3), Reef Blocks, ♟️ Chess, 🎲 Ludo, 🃏 Bluff, 🧊 Cube Twist, Deep Miner, Puffer Dash, Sea Serpent, Shell Merge, Reef Tower, Sort Splash, Coral Breaker and Crab Catch. Every arcade game has a daily challenge, a weekly tournament, an all-time board and challenge links you can send to friends. All scores are verified by replaying the game.
+**Tidepop is a free, cozy arcade by the sea: 16 games for all ages, a shared daily puzzle, a home to decorate, and a Creator Studio.** The games are 🌊 Tide of the Day (daily puzzle), 🐚 Shell Swap (match-3), Reef Blocks, ♟️ Chess, 🎲 Ludo, 🃏 Bluff, 🧊 Cube Twist, Deep Miner, Puffer Dash, Sea Serpent, Shell Merge, Reef Tower, Sort Splash, Coral Breaker, Crab Catch and 🏓 Pickleball. Every arcade game has a daily challenge, a weekly tournament, an all-time board and challenge links you can send to friends. All scores are verified by replaying the game.
 
 The original game: Swap cute sea creatures in an **endless match-3 adventure**, take on a **Daily Dive** where everyone gets the same board, chase a **weekly endless Deep Dive**, or relax with **Reef Blocks**, a block puzzle. Each mode has a **fair leaderboard**: the server replays every submitted game, so scores can't be faked.
 
@@ -61,6 +61,10 @@ You open the app into the **Arcade hub**. It's built to bring you back every day
 ## 🌊 Tide of the Day
 
 A Wordle-style daily ritual at the top of the Arcade: one shared flood puzzle a day (same for everyone, numbered from Tide #1 on 2026-11-18). The tide starts in the top-left corner; pick a colour to flood every touching tile of it and fill the 10×10 board within the move limit. A greedy two-move-lookahead solver sets **par** (limit = par + 3). Colours also carry symbols for colour-blind players. Only the **first try** is ranked (the daily board keeps first attempts, verified by replay). Results share as an emoji grid (*Tide #12 🌊 13/16 · on par ⛳*), with stats: played, win %, tide streak, best streak and a histogram vs par. It counts toward daily missions and pays shells. Code: `public/js/arcade/tide.js`, `tide-view.js`.
+
+### 🏓 Pickleball
+
+A real-rules pickleball ladder on a seaside pier court: beat 8 sea pros in a row (🐢 Shelly up to 🦑 Kraken), each match to 11, win by 2, rally scoring. Friendly games (Arcade → 🏓 → *Friendly game*) let you pick the pro, side-out or rally scoring and 11/15/21. The sim enforces the rules: an underhand diagonal serve that must land past the kitchen line in the correct box, server on the right when their score is even, the two-bounce rule, no volleys in the kitchen (momentum counts), lines are in, a 10-second serve clock, and nets, outs and double bounces. Move with the joystick (or arrows/WASD) and tap DINK, DRIVE or LOB; the shot fires when the ball reaches you, and timing it well makes it more accurate. A landing ring (red when it's heading out), rule reminders and coach tips teach as you play. Code: `public/js/arcade/pickleball.js`, `pickleball-view.js`.
 
 ## 🏝️ Tide Pool (your cozy home)
 

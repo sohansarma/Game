@@ -442,6 +442,36 @@ export const sfx = {
     if (!ok()) return;
     [392, 370, 349, 311].forEach((f, i) => tone(f, i === 3 ? 0.7 : 0.28, { type: 'triangle', vol: 0.16, when: i * 0.26, to: i === 3 ? f * 0.85 : undefined, verb: 0.3 }));
   },
+  // ---- Pickleball
+  pock(power = 0.5, pan = 0) { // a paddle meets a hollow plastic ball: the signature "pock"
+    if (!ok()) return;
+    const f = 820 + power * 520;
+    tone(f, 0.055, { type: 'triangle', vol: 0.16 + power * 0.16, to: f * 0.5, pan, verb: 0.14, attack: 0.001 });
+    tone(f * 2.4, 0.022, { type: 'sine', vol: 0.06 + power * 0.06, pan, verb: 0.04, attack: 0.001 });
+    noise(0.03, { vol: 0.08 + power * 0.1, type: 'bandpass', from: 2600, to: 1300, q: 2.4, pan, verb: 0.08 });
+  },
+  courtBounce(pan = 0, vol = 1) { // the ball skips off the court
+    if (!ok()) return;
+    tone(380, 0.06, { type: 'sine', vol: 0.11 * vol, to: 230, pan, verb: 0.06, attack: 0.001 });
+    noise(0.022, { vol: 0.05 * vol, type: 'bandpass', from: 1700, to: 900, q: 2, pan, verb: 0.04 });
+  },
+  netCord() { // into the tape and mesh
+    if (!ok()) return;
+    noise(0.2, { vol: 0.15, type: 'lowpass', from: 1100, to: 260, q: 1, verb: 0.1 });
+    tone(150, 0.14, { type: 'triangle', vol: 0.1, to: 90, verb: 0.05 });
+  },
+  whistle(long = false) { // the referee's pea whistle: two close tones beat into a trill
+    if (!ok()) return;
+    const d = long ? 0.55 : 0.26;
+    tone(2650, d, { type: 'sine', vol: 0.06, verb: 0.15, attack: 0.01 });
+    tone(2735, d, { type: 'sine', vol: 0.05, verb: 0.15, attack: 0.01 });
+  },
+  applause(big = false) { // the stands clap
+    if (!ok()) return;
+    const n = big ? 26 : 12;
+    for (let i = 0; i < n; i++) noise(0.035, { vol: (big ? 0.07 : 0.05) * (0.6 + Math.random() * 0.4), when: i * 0.045 + Math.random() * 0.05, type: 'bandpass', from: 1200 + Math.random() * 1400, to: 900, q: 1.2, pan: Math.random() * 1.6 - 0.8, verb: 0.35 });
+    if (big) sparkle(6, { vol: 0.035, when: 0.1 });
+  },
 };
 
 export function haptic(ms = 15) {

@@ -23,8 +23,9 @@ import reefrush from './reefrush.js';
 import slicesplash from './slicesplash.js';
 import eightball from './eightball.js';
 import shadowtide from './shadowtide.js';
+import pickleball from './pickleball.js';
 
-export const ARCADE = [chess, ludo, bluff, stack, tictac, eels, quiz, words, solitaire, wordreef, carrom, teenpatti, reefrush, slicesplash, eightball, shadowtide];
+export const ARCADE = [chess, ludo, bluff, stack, tictac, eels, quiz, words, solitaire, wordreef, carrom, teenpatti, reefrush, slicesplash, eightball, shadowtide, pickleball];
 
 export const ARCADE_BY_ID = Object.fromEntries(ARCADE.map((g) => [g.id, g]));
 
