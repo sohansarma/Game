@@ -292,6 +292,10 @@ export class LudoVersus {
       this.game.players[this.game.turn] = 'ai'; // a seat handed to a bot plays like any other bot
       this.game.aiStep(this.skill, this.rng);
     }
+    // offline: once every person at the table is home, the bots' race for the last places is just waiting
+    const g = this.game;
+    if (!g.over && !this.dice && !g.rules.teams && this.seats.some((x) => x === 'human')
+      && this.seats.every((x, i) => x !== 'human' || g.finished.includes(i))) { g.over = true; g.phase = 'over'; }
     if (this.game.over) this.over = true;
   }
   roll() {

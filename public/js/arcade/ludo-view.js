@@ -374,7 +374,7 @@ export default class LudoView {
       3: [[-0.22, -0.1], [0.22, -0.1], [0, 0.16]],
       4: [[-0.2, -0.16], [0.2, -0.16], [-0.2, 0.16], [0.2, 0.16]],
     };
-    const SCALE = { 1: 1, 2: 0.78, 3: 0.68, 4: 0.62 };
+    const SCALE = { 1: 1, 2: 0.86, 3: 0.76, 4: 0.7 };
     return placed.map((tok) => {
       const stack = Math.min(4, groups.get(tok.k));
       let [x, y] = this.toScreen(tok.r, tok.c);
@@ -435,7 +435,7 @@ export default class LudoView {
         this.activeSeat = e.player;
         const p = this.panelRect(e.player);
         const local = this.isLocal(e.player);
-        const fast = !local && load().settings.ludoFast;
+        const fast = !local && fastBots();
         this.die = { value: e.value, rollT0: now, seat: e.player, dur: this.reduced ? 1 : local ? 760 : fast ? 300 : 560, from: [p.x + p.w / 2, p.y + p.h / 2], yaw: (now % 1000) / 1000 - 0.5 };
         if (e.value === 6 && !local && Math.random() < 0.25) this.react(e.player, '🎉');
         sfx.dice ? sfx.dice() : sfx.tap();
@@ -448,7 +448,7 @@ export default class LudoView {
         const path = [];
         if (e.from < 0) path.push(0);
         else for (let p = e.from + 1; p <= e.to; p++) path.push(p);
-        this.anim = { player: e.player, token: e.token, path, step: 0, t0: now, captured: e.captured, ms: this.reduced ? 25 : this.isLocal(e.player) ? 160 : load().settings.ludoFast ? 60 : 120 };
+        this.anim = { player: e.player, token: e.token, path, step: 0, t0: now, captured: e.captured, ms: this.reduced ? 25 : this.isLocal(e.player) ? 160 : fastBots() ? (e.captured.length ? 110 : 45) : 120 };
         // bots have feelings too
         if (e.captured.length) {
           if (!this.isLocal(e.player) && Math.random() < 0.7) this.react(e.player, ['😎', '😂', '🦈'][Math.floor(Math.random() * 3)], 700);
@@ -458,7 +458,7 @@ export default class LudoView {
       }
       case 'pass':
         this.flashNote(`${this.label(e.player)}: no move possible`);
-        this.wait = now + 500 * slow;
+        this.wait = now + (this.isLocal(e.player) || !fastBots() ? 500 : 220) * slow;
         break;
       case 'three6':
         this.flashNote(`Three 6s in a row – ${this.label(e.player)} loses the turn!`);
@@ -471,15 +471,19 @@ export default class LudoView {
       case 'turn':
         this.activeSeat = e.player;
         this.renderControls();
-        this.wait = now + 200 * slow;
+        this.wait = now + (this.isLocal(e.player) || !fastBots() ? 200 : 90) * slow;
         break;
       case 'finish':
         this.flashNote(`🏆 ${this.label(e.player)} finished ${['', '1st', '2nd', '3rd', '4th'][e.place]}!`);
         sfx.win();
         this.wait = now + 900 * slow;
         break;
+      case 'decided':
+        this.flashNote('Two bots are home – the top two are taken');
+        this.wait = now + 900 * slow;
+        break;
       case 'end':
-        this.shown = e.fresh ? this.game.players.map(() => [-1, -1, -1, -1]) : this.game.tokens.map((ts) => ts.slice());
+        this.shown = e.fresh ? this.game.tokens.map((ts) => ts.map(() => (this.game.rules.quick ? 0 : -1))) : this.game.tokens.map((ts) => ts.slice());
         this.activeSeat = this.game.turn;
         this.hooks.onRound?.(e.end, this.sim);
         break;
@@ -509,8 +513,9 @@ export default class LudoView {
               this.flashNote(`💥 ${this.label(a.player)} captured ${this.label(c.player)}!`);
             }
             if (a.path[a.path.length - 1] === HOME) { sfx.coin(); this.flashNote(`🏠 ${this.label(a.player)} got a token home!`); }
+            const botQuick = !this.isLocal(a.player) && fastBots() && !a.captured.length;
             this.anim = null;
-            this.wait = now + (this.reduced ? 60 : 260);
+            this.wait = now + (this.reduced ? 60 : botQuick ? 120 : 260);
           }
         }
       } else if (this.queue.length) {
@@ -677,7 +682,7 @@ export default class LudoView {
       }
       ctx.fillStyle = active ? '#ffd45e' : 'rgba(255,255,255,0.7)';
       const home = g.tokens[seat].filter((x) => x === HOME).length;
-      let sub = `home ${home}/4`;
+      let sub = `home ${home}/${g.tokens[seat].length}`;
       if (place >= 0) sub = `🏆 ${['1st', '2nd', '3rd', '4th'][place]} place`;
       else if (active) {
         const mine = this.isLocal(seat) && !this.busy();
@@ -934,6 +939,9 @@ function roundedRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+/** Fast bots are on unless turned off in the setup sheet. */
+const fastBots = () => load().settings.ludoFast !== false;
+
 function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -946,8 +954,8 @@ export function hud(sim) {
   ];
 }
 
-export const HOW = `<div class="tip">🎲 <b>Tap the dice</b> (bottom centre) to roll, then <b>tap a glowing token</b> to move it. If there's only one possible move (say only one token is out and you didn't roll a 6), it moves by itself.</div>
+export const HOW = `<div class="tip">🎲 <b>Tap the dice</b> beside your name tag to roll, then <b>tap a glowing token</b> to move it. If there's only one possible move (say only one token is out and you didn't roll a 6), it moves by itself.</div>
 <div class="tip">🎲 Tick <b>Auto-roll</b> under the board and the dice roll for you while none of your tokens are out.</div>
 <div class="tip">6️⃣ You need a <b>6</b> to bring a token out. A 6, a capture or getting a token home gives you <b>another roll</b> – but three 6s in a row lose your turn!</div>
 <div class="tip">💥 Land on an opponent to send it back to base – except on ★ safe squares. Reach home with the exact number.</div>
-<div class="tip">🏆 <b>League:</b> pick your colour and face 3 bots. Finish 1st or 2nd to move to a tougher table; 3rd or 4th ends your run. Win through all <b>8 tables</b> to clear the league (+500).</div>`;
+<div class="tip">🏆 <b>League:</b> pick your colour and face 3 bots. Finish 1st or 2nd to move to a tougher table; 3rd or 4th ends your run. Win through all <b>8 tables</b> to clear the league (+500). League tables are quick: 3 tokens each, one already out, and bots play fast.</div>`;

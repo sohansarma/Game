@@ -2239,7 +2239,7 @@ async function arcadeMenu(id) {
       ...(id === 'carrom' ? [{ label: '👥 Pass & play · 2 players', value: 'local-carrom', cls: 'blue' }] : []),
       ...(id === 'eels' ? [2, 3, 4].map((n) => ({ label: `👥 Pass & play · ${n} players`, value: `local-${n}`, cls: 'blue' })) : []),
       ...(id === 'tictac' ? [{ label: '👥 Pass & play · classic', value: 'local', cls: 'blue' }, { label: '👥 Pass & play · fading shells', value: 'local-fade', cls: 'blue' }] : []),
-      ...(g.board ? [{ label: '👥 Play a friend', value: 'friend', cls: 'blue' }] : []),
+      ...(g.board ? [{ label: '🌐 Play a friend online', value: 'friend', cls: 'blue' }] : []),
       { label: `📅 Daily challenge${today === undefined ? ' (new!)' : ''}`, value: 'daily', cls: 'blue' },
       { label: '🏆 Leaderboard', value: 'lb', cls: 'ghost' },
       { label: '❓ How to play', value: 'how', cls: 'ghost' },
@@ -2342,6 +2342,7 @@ const LUDO_RULES = [
   ['master', '🏁 Capture before home', 'A token can only enter its home lane after you have captured someone'],
   ['joda', '🧱 Joda blocks', 'Two of your tokens on one square can\'t be captured'],
   ['quick', '⚡ Quick start', 'Everyone starts with one token already out'],
+  ['short', '🏃 Short game', 'Two tokens each – done in half the time'],
 ];
 const BOT_SKILL = [[0.3, '🙂 Easy'], [0.6, '😀 Normal'], [0.95, '😈 Hard']];
 
@@ -2353,7 +2354,7 @@ function ludoSetupHtml({ bots = true, teams = false } = {}) {
     <div class="rule-list">${LUDO_RULES.map(([k, name, desc]) => `<label class="rule"><input type="checkbox" data-rule="${k}" ${r[k] ? 'checked' : ''}><span><b>${name}</b><span class="small muted">${desc}</span></span></label>`).join('')}
     ${teams ? `<label class="rule"><input type="checkbox" data-rule="teams" ${r.teams ? 'checked' : ''}><span><b>🤝 Team Up 2v2</b><span class="small muted">Red + Yellow vs Green + Blue. Partners never capture each other; a team wins when both are home. Uses all 4 seats.</span></span></label>` : ''}</div>
     ${bots ? `<h3 style="margin-top:12px">🤖 Bots</h3><div class="seg" id="ls-skill">${BOT_SKILL.map(([v, l]) => `<button class="seg-btn ${Math.abs(skill - v) < 0.01 ? 'on' : ''}" data-v="${v}" aria-pressed="${Math.abs(skill - v) < 0.01}">${l}</button>`).join('')}</div>
-    <label class="rule" style="margin-top:8px"><input type="checkbox" id="ls-fast" ${load().settings.ludoFast ? 'checked' : ''}><span><b>⏩ Fast bots</b><span class="small muted">Bots roll and move quicker</span></span></label>` : ''}`;
+    <label class="rule" style="margin-top:8px"><input type="checkbox" id="ls-fast" ${load().settings.ludoFast !== false ? 'checked' : ''}><span><b>⏩ Fast bots</b><span class="small muted">Bots roll and move quicker</span></span></label>` : ''}`;
 }
 function wireLudoSetup(sheet) {
   for (const b of $$('#ls-skill .seg-btn', sheet)) b.onclick = () => { $$('#ls-skill .seg-btn', sheet).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }); sfx.tap(); };
@@ -2363,7 +2364,7 @@ function readLudoSetup(sheet) {
   for (const c of $$('[data-rule]', sheet)) rules[c.dataset.rule] = c.checked;
   const sk = $('#ls-skill .seg-btn.on', sheet);
   const skill = sk ? Number(sk.dataset.v) : load().ludoSkill ?? 0.6;
-  const fast = $('#ls-fast', sheet) ? $('#ls-fast', sheet).checked : !!load().settings.ludoFast;
+  const fast = $('#ls-fast', sheet) ? $('#ls-fast', sheet).checked : load().settings.ludoFast !== false;
   update((d) => { d.ludoRules = { ...(d.ludoRules || {}), ...rules }; d.ludoSkill = skill; d.settings.ludoFast = fast; });
   return { rules, skill };
 }
@@ -2372,7 +2373,7 @@ async function ludoVsComputer() {
   const me = await pickLudoColour();
   if (me === null) return arcadeMenu('ludo');
   let setup = null;
-  const n = await modal(`<h2>🤖 Play the computer</h2><h3>How many bots?</h3>${ludoSetupHtml({ bots: true, teams: true })}`, {
+  const n = await modal(`<h2>🤖 Play the computer</h2>${ludoSetupHtml({ bots: true, teams: true })}<h3 style="margin-top:14px">How many bots?</h3>`, {
     buttons: [{ label: '1 bot (head to head)', value: '1' }, { label: '2 bots', value: '2', cls: 'blue' }, { label: '3 bots (full table)', value: '3', cls: 'blue' }],
     onOpen: (sheet) => {
       wireLudoSetup(sheet);
@@ -3380,7 +3381,12 @@ async function endVersus(run) {
       html = `<h2>🤝 Team ${label(wt[0])} & ${label(wt[1])} win!</h2><p class="muted">${wt.map((i) => LUDO_COLOURS[i][2]).join(' + ')} brought every token home.</p>`;
       sfx.win();
     } else html = '';
-    if (!wt) html = `<h2>🎲 Final standings</h2><div class="list">${places.map((p) => `<div class="item"><span class="rank">${['🥇', '🥈', '🥉', '4️⃣'][p.place - 1]}</span><span class="name">${esc(p.name)}</span></div>`).join('')}</div>`;
+    if (!wt) {
+      const mine = sim.mySide !== undefined ? places.find((p) => p.seat === sim.mySide) : null;
+      const head = !mine ? `🎲 ${esc(places[0].name)} wins!` : mine.place === 1 ? '🏆 You win!' : `${['', '', '🥈', '🥉', '🎲'][mine.place]} You finished ${['', '1st', '2nd', '3rd', '4th'][mine.place]}`;
+      const caps = sim.game.captures;
+      html = `<div class="big-emoji">${!mine || mine.place === 1 ? '🎉' : '🎲'}</div><h2>${head}</h2><div class="list">${places.map((p) => `<div class="item"><span class="rank">${['🥇', '🥈', '🥉', '4️⃣'][p.place - 1]}</span><span class="name">${esc(p.name)}</span><span class="small muted">${caps[p.seat] ? `💥 ${caps[p.seat]}` : ''}</span></div>`).join('')}</div>`;
+    }
     sfx.win();
   }
   const r = await modal(html, { dismissable: false, buttons: [
@@ -3448,7 +3454,7 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
       onChange: refresh,
       onOver: () => endArcade(run),
       onRound: (end) => {
-        if (end.winner && end.winner === (sim.mySide || 'w')) toast(`🏆 ${end.reason}! +${fmt(end.gained)} · next: ${sim.opponent}`);
+        if ((end.winner ?? null) !== null && end.winner === (sim.mySide ?? 'w')) toast(`🏆 ${end.reason}! +${fmt(end.gained)} · next: ${sim.opponent}`);
         else if (end.place && run.id === 'bluff') toast(end.place <= 2 ? `🃏 ${end.reason}! +${fmt(end.gained)} · next table: sharper bots` : `🃏 ${end.reason} · +${fmt(end.gained)}`);
         else if (end.place) toast(end.place <= 2 ? `🎲 ${end.reason}! +${fmt(end.gained)} · next table: smarter bots` : `🎲 ${end.reason} · +${fmt(end.gained)}`);
         else if (!end.winner) toast(`🤝 ${end.reason} · +${fmt(end.gained)} · rematch!`);

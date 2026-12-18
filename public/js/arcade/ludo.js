@@ -26,7 +26,7 @@ export const abs = (player, p) => (p < 0 || p > 50 ? -1 : (START[player] + p) % 
  *  quick   – each player starts with one token already out
  *  teams   – 2v2: seats 0+2 vs 1+3; partners never capture each other; a team wins when both are home
  */
-export const DEFAULT_RULES = { master: false, joda: false, quick: false, teams: false };
+export const DEFAULT_RULES = { master: false, joda: false, quick: false, teams: false, tokens: 4 };
 
 export class LudoGame {
   /** players: 4 controller tags ('human' | 'ai' | 'remote') or null for an empty seat */
@@ -34,7 +34,8 @@ export class LudoGame {
     this.rules = { ...DEFAULT_RULES, ...(rules || {}) };
     this.rng = rng;
     this.players = players;
-    this.tokens = players.map(() => [this.rules.quick ? 0 : -1, -1, -1, -1]);
+    const n = this.rules.short ? 2 : Math.max(1, Math.min(4, this.rules.tokens || 4));
+    this.tokens = players.map(() => [this.rules.quick ? 0 : -1, -1, -1, -1].slice(0, n));
     this.turn = first !== null && players[first] ? first : players.findIndex(Boolean);
     this.phase = 'roll'; // 'roll' | 'move'
     this.roll = 0;
@@ -236,8 +237,9 @@ export function aiChoose(g, skill, rng) {
 
 // ---------------------------------------------------------------- ranked league
 // 1st or 2nd moves you up a table; 3rd/4th ends the run. Eight tables, then the league is won.
-const PLACE_POINTS = [0, 300, 100, 40, 10];
+const PLACE_POINTS = [0, 300, 100, 60, 25];
 export const LADDER = 8;
+export const LEAGUE_RULES = { quick: true, tokens: 3 };
 const SKILL = [0.45, 0.55, 0.65, 0.74, 0.82, 0.88, 0.93, 0.97];
 const mix = (a, b, c) => {
   let h = (a ^ Math.imul(b + 1, 0x9e3779b1) ^ Math.imul(c + 7, 0x85ebca6b)) >>> 0;
@@ -282,7 +284,8 @@ class LudoLeague {
     this.match++;
     const seats = [0, 1, 2, 3].map((i) => (i === this.mySide ? 'human' : 'ai'));
     // you always start the first table; afterwards the seat after you does
-    this.g = new LudoGame(this.rng, seats, this.match === 1 ? this.mySide : (this.mySide + 1) % 4);
+    // league tables use Quick start (one token already out) so a table fits a coffee break
+    this.g = new LudoGame(this.rng, seats, this.match === 1 ? this.mySide : (this.mySide + 1) % 4, LEAGUE_RULES);
     this.g.dice = [0, 1, 2, 3].map((p) => new Rng(mix(this.seed, this.match, p)));
     this.botRng = new Rng(mix(this.seed, this.match, 9));
     this.runAI();
@@ -292,8 +295,11 @@ class LudoLeague {
     const g = this.g;
     let guard = 0;
     while (!g.over && g.players[g.turn] === 'ai' && guard++ < 20000) g.aiStep(this.skill, this.botRng);
-    // once you've finished, the rest doesn't change your place
-    if (!g.over && g.finished.includes(this.mySide)) { g.over = true; g.phase = 'over'; }
+    // once you've finished – or two bots have, so you can't make the top two – the rest doesn't matter
+    if (!g.over && (g.finished.includes(this.mySide) || g.finished.length >= 2)) {
+      if (!g.finished.includes(this.mySide)) g.events.push({ kind: 'decided', player: this.mySide });
+      g.over = true; g.phase = 'over';
+    }
   }
 
   myTurn() {
