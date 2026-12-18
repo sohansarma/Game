@@ -2243,6 +2243,7 @@ async function arcadeMenu(id) {
   const st = arcadeStats(id);
   const today = st.daily[dayKey()];
   const hot = id === hotGameId();
+  api.prefetchRunSeed(id); // so ▶ Play starts instantly on a server-issued seed
   const r = await modal(`<h2>${g.icon} ${esc(g.title)}</h2>
     <p class="muted">${esc(g.tagline)}</p>
     ${hot ? '<div class="reward">🔥 Hot today: 2× shells</div>' : ''}
@@ -3443,12 +3444,20 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
     colour = await pickLudoColour(daily ? "Today's league – pick your colour" : 'League – pick your colour');
     if (colour === null) return arcadeMenu(id);
   }
-  const runSeed = forcedSeed !== undefined ? forcedSeed : randSeed();
+  // endless runs are ranked only on a seed the server hands out (no seed
+  // shopping); a friend's challenge seed is played for fun, off the boards
+  let runSeed = forcedSeed, unranked = forcedSeed !== undefined ? 'challenge' : null;
+  if (forcedSeed === undefined && daily) runSeed = randSeed();
+  else if (forcedSeed === undefined) {
+    const t = await api.takeRunSeed(id, randSeed());
+    runSeed = t.seed;
+    if (!t.ranked) unranked = 'offline';
+  }
   const playSeed = forcedSeed !== undefined ? forcedSeed : arcadeSeed(id, daily, key, runSeed);
   const sim = g.create(playSeed);
   if (colour !== null && sim.setColour) sim.setColour(colour);
   const t0 = performance.now();
-  const run = { kind: 'arcade', id, daily, key, seed: runSeed, playSeed, sim, challenge, ts: [0] };
+  const run = { kind: 'arcade', id, daily, key, seed: runSeed, playSeed, sim, challenge, unranked, ts: [0] };
   const stamp = run.stamp = () => { while (run.ts.length < sim.log.length) run.ts.push(Math.round(performance.now() - t0)); };
   currentRun = run;
   setBackground(g.color);
@@ -3555,15 +3564,19 @@ async function endArcade(run) {
     ],
   });
   let rank = null;
-  (score > 0 ? submitRun({ board, key: run.daily ? run.key : 'all', seed: run.seed, log: run.sim.log, ts: run.ts, score }) : Promise.resolve({ error: 'Score some points to get on the leaderboard.' })).then((res) => {
+  const unrankedWhy = run.unranked === 'challenge' ? { info: "Challenge runs are just between friends – they don't go on the leaderboard." }
+    : run.unranked === 'offline' ? { info: "Played offline – only runs started online go on the leaderboard." } : null;
+  (unrankedWhy ? Promise.resolve(unrankedWhy) : score > 0 ? submitRun({ board, key: run.daily ? run.key : 'all', seed: run.seed, log: run.sim.log, ts: run.ts, score }) : Promise.resolve({ error: 'Score some points to get on the leaderboard.' })).then((res) => {
     rank = res?.rank;
     if (res?.rank && run.daily) update((d) => { d.lastRanks = { ...(d.lastRanks || {}), [`${board}:${run.key}`]: res.rank }; });
     const el = $('#r-rank');
     if (!el) return;
-    if (res?.queued) el.textContent = "Offline – we'll submit your score later.";
+    if (res?.info) el.textContent = res.info;
+    else if (res?.queued) el.textContent = "Offline – we'll submit your score later.";
     else if (res?.skipped) el.textContent = 'Leaderboard is turned off in settings.';
     else if (res?.rank) el.innerHTML = `${run.daily ? "Today's" : 'All-time'} rank: <b>#${res.rank}</b>${res.weekRank ? ` · this week: <b>#${res.weekRank}</b>` : ''}${res.rank > 1 ? (cozyActive() && isNightTime() ? ' – lovely run' : ' – one more try?') : ' 👑'}`;
-    else el.textContent = /replay failed|timing/.test(res?.error || '') ? "⚠️ This run couldn't be verified, so it isn't on the leaderboard." : res?.error || '';
+    else el.textContent = /replay failed|timing/.test(res?.error || '') ? "⚠️ This run couldn't be verified, so it isn't on the leaderboard."
+      : /not started online/.test(res?.error || '') ? 'This run started offline or expired, so it isn\'t on the leaderboard.' : res?.error || '';
   });
   const r = await p;
   if (r === 'again') playArcade(run.id, { daily: run.daily });

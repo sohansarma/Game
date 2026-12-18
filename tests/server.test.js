@@ -272,7 +272,7 @@ test('weekly leagues: verified runs earn points, groups of 30 per division, last
   // everyone plays endless Reef Tower runs (verified by replay)
   for (let i = 0; i < players.length; i++) {
     for (let k = 0; k <= i % 3; k++) {
-      const seed = 5000 + i * 10 + k;
+      const { seed } = (await post('/api/run', { board: 'stack', playerId: players[i].playerId, token: players[i].token })).body;
       const g = playTower(seed);
       const ts = g.log.map((a) => Math.round(a[1] * 17));
       const res = await post('/api/scores', { board: 'stack', key: 'all', seed, log: g.log, ts, score: g.score, v: ENGINE_VERSION, playerId: players[i].playerId, token: players[i].token });
@@ -380,4 +380,60 @@ test('online ludo: a seat nobody plays any more is handed to a bot after a pause
   assert.notEqual(a.game.turn, seat, 'the bot took the absent player\'s turn');
   assert.ok(a.game.over || JSON.stringify(before) !== JSON.stringify(a.game.tokens) || a.game.turn !== seat);
   assert.equal((await call(ps[1], { action: 'move', code: 'XYZ34', moves: ['r'] })).status, 409, 'the absent player cannot move any more');
+});
+
+test('endless runs need a server-issued seed: single use, per game, per player, real time', async () => {
+  const me = await register('Calm Seal 31');
+  const other = await register('Bright Ray 32');
+  const run = (who, board = 'stack') => post('/api/run', { board, playerId: who.playerId, token: who.token });
+  const sub = (who, seed, g, extra = {}) => post('/api/scores', { board: 'stack', key: 'all', seed, log: g.log, ts: g.log.map((a) => Math.round(a[1] * 17)), score: g.score, v: ENGINE_VERSION, playerId: who.playerId, token: who.token, ...extra });
+  assert.equal((await run({ playerId: me.playerId, token: 'nope' })).status, 401, 'needs a player');
+  assert.equal((await run(me, 'stackDaily')).status, 400, 'dailies use the day seed');
+  assert.equal((await run(me, 'nope')).status, 400);
+  // a seed you picked yourself doesn't rank
+  const own = playTower(12345);
+  assert.equal((await sub(me, 12345, own)).status, 422, 'self-picked seed');
+  const { seed } = (await run(me)).body;
+  assert.ok(Number.isInteger(seed));
+  const g = playTower(seed);
+  assert.equal((await sub(other, seed, g)).status, 422, "someone else's seed");
+  assert.equal((await sub(me, 12345, own, { board: 'stackWeek', key: weekKey() })).status, 422, 'weekly board needs one too');
+  const ok = await sub(me, seed, g);
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal((await sub(me, seed, g)).status, 422, 'a seed counts once');
+  // a seed for one game doesn't rank another
+  const pool = (await run(me, 'eightball')).body.seed;
+  assert.equal((await sub(me, pool, playTower(pool))).status, 422, 'wrong game');
+});
+
+test('a run cannot claim to have lasted longer than its seed has existed', { skip: remote }, async () => {
+  const { createServer } = await import('../server/server.js');
+  const d = mkdtempSync(path.join(tmpdir(), 'tidepop-clock-'));
+  let t = Date.parse('2026-12-01T10:00:00Z');
+  const { server } = createServer({ dataDir: d, now: () => new Date(t), runClock: true });
+  await new Promise((r) => server.listen(0, r));
+  const b = `http://127.0.0.1:${server.address().port}`;
+  const p = (u, body) => fetch(b + u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  try {
+    const me = (await p('/api/register', { name: 'Quiet Crab 40' })).body;
+    const go = async (wait, stretch) => {
+      const { seed } = (await p('/api/run', { board: 'stack', playerId: me.playerId, token: me.token })).body;
+      const g = playTower(seed);
+      const ts = g.log.map((a) => Math.round(a[1] * 17 * stretch));
+      t += wait;
+      return p('/api/scores', { board: 'stack', key: 'all', seed, log: g.log, ts, score: g.score, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
+    };
+    const g0 = playTower(1); // rough length of a bot run, to size the waits
+    const len = g0.log[g0.log.length - 1][1] * 17;
+    assert.equal((await go(len + 1000, 1)).status, 200, 'sent after the run really took place');
+    assert.equal((await go(1000, 40)).status, 422, 'claims far more time than has passed');
+    // and a seed left unplayed for 6 hours expires
+    const { seed } = (await p('/api/run', { board: 'stack', playerId: me.playerId, token: me.token })).body;
+    const g = playTower(seed);
+    t += 6 * 3600e3 + 1;
+    assert.equal((await p('/api/scores', { board: 'stack', key: 'all', seed, log: g.log, ts: g.log.map((a) => Math.round(a[1] * 17)), score: g.score, v: ENGINE_VERSION, playerId: me.playerId, token: me.token })).status, 422, 'expired seed');
+  } finally {
+    server.close();
+    rmSync(d, { recursive: true, force: true });
+  }
 });

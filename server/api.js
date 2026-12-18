@@ -135,7 +135,16 @@ const processEnv = () => (typeof process !== 'undefined' && process.env) || {};
  * worker.js (Cloudflare) adapt their own request objects to it.
  *   env – settings (ADMIN_KEY, ALLOWED_ORIGIN, TIDEPOP_* timings); defaults to process.env
  */
-export function createApi(store, { now = () => new Date(), env = processEnv(), origin = env.ALLOWED_ORIGIN || '*', rate = {} } = {}) {
+// Server-issued run seeds for the endless (all-time / weekly) arcade boards:
+// a run can only be ranked on a seed the server handed this player, each seed
+// counts once, and seeds expire. So nobody can hunt for a lucky layout
+// offline, practise one seed over and over, or replay a known-good run.
+export const RUN_TTL = 6 * 3600e3; // a seed must be played and sent within 6 hours
+const RUN_KEEP = 16; // unplayed seeds kept per player (oldest dropped)
+const RUN_PER_HOUR = 240; // new runs a player can start in an hour
+const RUN_CLOCK_SLACK = 90e3; // allowance for clock drift and the round trip
+
+export function createApi(store, { now = () => new Date(), env = processEnv(), origin = env.ALLOWED_ORIGIN || '*', rate = {}, runClock = env.TIDEPOP_RUN_CLOCK !== 'off' } = {}) {
   const { db } = store;
   // community games were removed: drop their stored games and leaderboards
   if (db.creations || Object.keys(db.boards || {}).some((b) => b.startsWith('ugc:'))) {
@@ -197,6 +206,47 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
     store.dirty();
     const rank = ranking(id).findIndex(([pid]) => pid === playerId) + 1;
     return { score: board[playerId]?.score ?? score, best: board[playerId]?.score, rank, improved };
+  }
+
+  // ---- server-issued run seeds (see RUN_TTL)
+  function freshRuns(playerId) {
+    db.runs ||= {};
+    const t = now().getTime();
+    const mine = db.runs[playerId];
+    if (mine && mine.list.some((r) => t - r.at >= RUN_TTL)) mine.list = mine.list.filter((r) => t - r.at < RUN_TTL);
+    return mine;
+  }
+  function issueRun(body) {
+    auth(body);
+    const g = gameForBoard(String(body.board || ''));
+    if (!g || body.board !== g.id) throw fail(400, 'unknown board');
+    const t = now().getTime();
+    freshRuns(body.playerId);
+    const mine = (db.runs[body.playerId] ||= { list: [], hour: t, n: 0 });
+    if (t - mine.hour >= 3600e3) { mine.hour = t; mine.n = 0; }
+    if (mine.n >= RUN_PER_HOUR) throw fail(429, 'lots of runs this hour – take a short break');
+    mine.n++;
+    const seed = randomBytes(4).readUInt32BE(0);
+    mine.list.push({ g: g.id, seed, at: t });
+    if (mine.list.length > RUN_KEEP) mine.list.splice(0, mine.list.length - RUN_KEEP);
+    // forget players who haven't asked for a run in a while
+    if (Math.random() < 0.02) for (const [pid, r] of Object.entries(db.runs)) if (t - r.hour > 2 * RUN_TTL) delete db.runs[pid];
+    store.dirty();
+    return { seed, ttl: RUN_TTL };
+  }
+  /** Checks and spends the run seed of an endless-board submission. */
+  function useRun(body, board) {
+    const g = gameForBoard(board);
+    const seed = Number(body.seed);
+    const mine = freshRuns(body.playerId);
+    const i = mine ? mine.list.findIndex((r) => r.g === g.id && r.seed === seed) : -1;
+    if (i < 0) throw fail(422, 'this run was not started online (or has expired)');
+    const run = mine.list[i];
+    // the run can't have taken longer than the time since the seed was handed out
+    const took = Array.isArray(body.ts) && Number.isFinite(body.ts[body.ts.length - 1]) ? body.ts[body.ts.length - 1] : 0;
+    if (runClock && took > now().getTime() - run.at + RUN_CLOCK_SLACK) throw fail(422, 'run timing does not add up');
+    mine.list.splice(i, 1);
+    store.dirty();
   }
 
   // ---- weekly leagues: groups of up to 30 in the same division
@@ -403,6 +453,7 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
 
     const key = String(body.key || '');
     const score = v.score;
+    if (BOARDS[board].arcade && !BOARDS[board].daily) useRun(body, board);
     // Daily Dive: only the first finished attempt of the day is ranked.
     const res = record(boardId(board, key), body.playerId, score, { keepFirst: board === 'daily' || !!BOARDS[board].firstOnly });
     addLeaguePoints(body.playerId, res.improved);
@@ -570,6 +621,8 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
         }
         case '/api/scores':
           return send(res, 200, await handleScore(body, req.verified), origin);
+        case '/api/run':
+          return send(res, 200, issueRun(body), origin);
         default:
           throw fail(404, 'not found');
       }

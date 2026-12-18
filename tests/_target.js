@@ -12,7 +12,7 @@ export const remote = !!process.env.TIDEPOP_TEST_BASE;
 export async function startTarget(name, opts = {}) {
   if (remote) return { base: process.env.TIDEPOP_TEST_BASE.replace(/\/$/, ''), store: null, dir: null, close() {} };
   const dir = mkdtempSync(path.join(tmpdir(), `tidepop-${name}-`));
-  const { server, store } = createServer({ dataDir: dir, ...opts });
+  const { server, store } = createServer({ dataDir: dir, runClock: false, ...opts });
   await new Promise((r) => server.listen(0, r));
   return {
     base: `http://127.0.0.1:${server.address().port}`, store, dir,

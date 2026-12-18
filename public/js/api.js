@@ -293,6 +293,48 @@ export async function forgetMe() {
   return r;
 }
 
+// ---------------------------------------------------------------------------
+// Server-issued run seeds for the endless arcade boards (see server/api.js).
+// The next seed is fetched ahead, so starting a run never waits on the network.
+const RUN_FRESH = 5 * 3600e3; // the server keeps a seed 6 h; don't use one that's nearly stale
+const runAhead = {}; // game id → Promise<{ seed, at } | null>
+let runFailAt = 0; // when the last fetch failed: don't keep a player waiting while offline
+async function fetchRun(game) {
+  if (Date.now() - runFailAt < 20000) return null;
+  try {
+    const p = await ensureRegistered();
+    const r = await req('/run', { method: 'POST', body: JSON.stringify({ board: game, playerId: p.playerId, token: p.token }) }, 2500);
+    return Number.isInteger(r.seed) ? { seed: r.seed >>> 0, at: Date.now() } : null;
+  } catch (e) {
+    if (!e.status) runFailAt = Date.now();
+    return null;
+  }
+}
+/** Whether endless runs need a seed from the server to be ranked. */
+async function needsRunSeed() {
+  const s = load();
+  return !!s.settings.leaderboard && !inArtifact() && !(await sharedDb());
+}
+/** Fetch the seed for this game's next run in the background. */
+export async function prefetchRunSeed(game) {
+  if (runAhead[game] || !(await needsRunSeed())) return;
+  const p = (runAhead[game] = fetchRun(game));
+  if (!(await p)) delete runAhead[game]; // offline: try again next time
+}
+/**
+ * A seed for a new endless run: { seed, ranked }. ranked=false means the
+ * server couldn't be reached (the run is played on a local seed and isn't
+ * sent); local=true means this copy of the game picks its own seeds.
+ */
+export async function takeRunSeed(game, localSeed) {
+  if (!(await needsRunSeed())) return { seed: localSeed, ranked: true, local: true };
+  let r = runAhead[game] ? await runAhead[game] : null;
+  delete runAhead[game];
+  if (!r || Date.now() - r.at > RUN_FRESH) r = await fetchRun(game);
+  prefetchRunSeed(game);
+  return r ? { seed: r.seed, ranked: true } : { seed: localSeed, ranked: false };
+}
+
 /** Submit a run. entry = { board, key, log, seed?, level? } */
 export async function submit(entry) {
   const s = load();

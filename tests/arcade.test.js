@@ -81,7 +81,8 @@ for (const g of ARCADE) {
 let srv, base, dir;
 before(async () => {
   dir = mkdtempSync(path.join(tmpdir(), 'tidepop-arcade-'));
-  ({ server: srv } = createServer({ dataDir: dir, rate: { capacity: 500 } }));
+  // runClock off: the test timestamps describe minutes-long human runs sent at once
+  ({ server: srv } = createServer({ dataDir: dir, rate: { capacity: 500 }, runClock: false }));
   await new Promise((r) => srv.listen(0, r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
@@ -93,12 +94,13 @@ test('server verifies arcade submissions (endless + daily)', async () => {
   const me = reg.body;
   const key = dayKey();
   for (const g of ARCADE) {
-    const sim = play(g, 4242, 3);
-    const ok = await post('/api/scores', { board: g.id, key: 'all', seed: 4242, log: sim.log, ts: humanTs(sim.log, 1, sim), score: sim.score, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
+    const { seed } = (await post('/api/run', { board: g.id, playerId: me.playerId, token: me.token })).body;
+    const sim = play(g, seed, 3);
+    const forged = await post('/api/scores', { board: g.id, key: 'all', seed, log: sim.log, ts: humanTs(sim.log, 1, sim), score: sim.score + 10, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
+    assert.equal(forged.status, 422, `${g.id} forged score rejected`);
+    const ok = await post('/api/scores', { board: g.id, key: 'all', seed, log: sim.log, ts: humanTs(sim.log, 1, sim), score: sim.score, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
     assert.equal(ok.status, 200, `${g.id}: ${ok.body.error}`);
     assert.equal(ok.body.verified, sim.score);
-    const forged = await post('/api/scores', { board: g.id, key: 'all', seed: 4242, log: sim.log, ts: humanTs(sim.log, 1, sim), score: sim.score + 10, v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
-    assert.equal(forged.status, 422, `${g.id} forged score rejected`);
     const daily = play(g, arcadeSeed(g.id, true, key, 0), 5);
     const d = await post('/api/scores', { board: g.id + 'Daily', key, seed: 0, log: daily.log, ts: humanTs(daily.log, 1, daily), v: ENGINE_VERSION, playerId: me.playerId, token: me.token });
     assert.equal(d.status, 200, `${g.id} daily: ${d.body.error}`);
