@@ -3,15 +3,18 @@
 // net with mesh and tape, players as a hand and paddle over a spot on the court
 // (no bodies in the way of the ball) with real strokes,
 // a ball with shadow and trail, predicted-landing markers, referee calls,
-// rule hints, a broadcast scoreboard and touch / keyboard controls.
+// rule hints, a broadcast scoreboard and swipe-to-swing controls: your feet
+// move on their own, you play with the paddle.
 // The simulation is deterministic; this only draws it and feeds it buttons.
-import { TPS, HALF_W, HALF_L, KITCHEN, NET_POST, netH, L, R, U, D, DINK, DRIVE, LOB, predictPath, inCourt, MATCHES, SERVE_CLOCK, BALL_R } from './pickleball.js';
+import { TPS, HALF_W, HALF_L, KITCHEN, NET_POST, netH, predictPath, contactAhead, inCourt, MATCHES, BALL_R, SOFT, SWEET } from './pickleball.js';
 import { Particles, Shake, ease, roundRect, fitCanvas, playInsets, clamp, lerp, fitText } from './fx.js';
 import { sfx, haptic } from '../audio.js';
 
 const FONT = "ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif";
 const STEP = 1000 / TPS;
-const KEYS = { ArrowLeft: L, a: L, ArrowRight: R, d: R, ArrowUp: U, w: U, ArrowDown: D, s: D, j: DINK, z: DINK, k: DRIVE, x: DRIVE, ' ': DRIVE, l: LOB, c: LOB };
+// keyboard: arrows aim (held), then a swing key – soft, hard or lob
+const AIM_KEYS = { ArrowLeft: -1, a: -1, ArrowRight: 1, d: 1 };
+const SWING_KEYS = { j: [22, 0], z: [22, 0], k: [72, 0], x: [72, 0], ' ': [72, 0], ArrowUp: [72, 0], w: [72, 0], l: [55, 1], c: [55, 1] };
 const ME = { shirt: '#ff7a29', shorts: '#1b2a4a', skin: '#f2c18d', paddle: '#ffd23f', cap: '#ffffff', hair: '#4e342e' };
 const GOOD = '#7cff9b', BAD = '#ff6b6b', GOLD = '#ffd45e', CYAN = '#8ff3ff';
 const FANS = ['🐠', '🐡', '🦀', '🐙', '🐳', '🦭', '🐢', '🦐', '🐬', '🦞', '🐟', '🪼'];
@@ -22,7 +25,7 @@ const STROKES = {
   drive: [-2.0, 1.3, 2.2, 1.0, -0.75, 12], smash: [-0.9, -2.4, 1.8, 0.1, -1.1, 12],
   dink: [-0.45, 0.45, 1.2, 0.45, 0.05, 14], drop: [-0.5, 0.8, 1.3, 0.55, -0.05, 14],
   lob: [-0.3, 2.3, 1.1, 0.9, -0.3, 14], block: [-0.1, 0.15, 0.7, 0.3, 0.15, 10],
-  ret: [-1.6, 1.1, 1.9, 0.95, -0.6, 13],
+  ret: [-1.6, 1.1, 1.9, 0.95, -0.6, 13], whiff: [-2.2, 1.0, 1.9, 1.0, -0.7, 12],
   sHard: [-1.2, 2.6, 2.3, 2.6, -0.4, 13], sSoft: [-0.7, 2.0, 1.8, 2.5, -0.1, 14], sLob: [-0.5, 2.9, 1.6, 2.6, 0.1, 14],
 };
 const SWING_LEN = 14;
@@ -43,7 +46,7 @@ export default class PickleballView {
     this.controls = controls; this.sim = sim; this.hooks = hooks; this.reduced = reducedMotion;
     this.fx = new Particles(); this.shake = new Shake();
     this.destroyed = false; this.overSent = false;
-    this.stick = 0; this.keys = 0; this.taps = 0;
+    this.aimKeys = new Set(); this.gesture = null; this.swipes = [];
     this.acc = 0; this.nextN = 0; this.t = 0;
     this.trail = [];
     this.banners = [];
@@ -69,7 +72,7 @@ export default class PickleballView {
     this.onKeyUp = (e) => this.key(e, false);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
-    this.onBlur = () => { this.stick = 0; this.keys = 0; this.taps = 0; this.knob(0, 0); this.push(); };
+    this.onBlur = () => { this.aimKeys.clear(); this.gesture = null; };
     window.addEventListener('blur', this.onBlur);
     this.prev = performance.now();
     this.loop = this.loop.bind(this);
@@ -83,91 +86,118 @@ export default class PickleballView {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
+    for (const [el, ev, fn] of this.ptr || []) el.removeEventListener(ev, fn);
   }
 
   // ------------------------------------------------------------ controls
   buildControls() {
     this.controls.innerHTML = `<div class="pb-controls">
-      <div class="pb-stick" role="application" aria-label="Move: drag the stick"><div class="pb-ring"></div><div class="pb-knob"></div></div>
-      <div class="pb-mid"><div class="pb-hint" aria-live="polite"></div></div>
-      <div class="pb-shots">
-        <button class="pb-b pb-lob" data-m="${LOB}" aria-label="Lob"><b>LOB</b><small>high &amp; deep</small></button>
-        <button class="pb-b pb-dink" data-m="${DINK}" aria-label="Dink or drop shot"><b>DINK</b><small>soft</small></button>
-        <button class="pb-b pb-drive" data-m="${DRIVE}" aria-label="Drive or smash"><b>DRIVE</b><small>hard</small></button>
+      <div class="pb-pad" role="application" aria-label="Swing: swipe up on the court or here">
+        <div class="pb-hint" aria-live="polite"></div>
+        <div class="pb-howto"><span><b>↑</b> swipe to swing</span><span><b>slow</b> soft · <b>fast</b> hard</span><span><b>↖ ↗</b> aim</span><span><b>↓↑</b> scoop = lob</span></div>
       </div></div>`;
-    this.stickEl = this.controls.querySelector('.pb-stick');
-    this.knobEl = this.controls.querySelector('.pb-knob');
     this.hintEl = this.controls.querySelector('.pb-hint');
-    this.shotEls = [...this.controls.querySelectorAll('.pb-b')];
-    // the stick: 8 directions from the drag
-    let sid = null;
-    const move = (e) => {
-      const r = this.stickEl.getBoundingClientRect();
-      const R0 = r.width / 2;
-      let dx = (e.clientX - (r.left + R0)) / R0, dy = (e.clientY - (r.top + R0)) / R0;
-      const m = Math.hypot(dx, dy);
-      if (m > 1) { dx /= m; dy /= m; }
-      this.knob(dx, dy);
-      let bits = 0;
-      if (m > 0.22) {
-        if (dx < -0.38) bits |= L; else if (dx > 0.38) bits |= R;
-        if (dy < -0.38) bits |= U; else if (dy > 0.38) bits |= D;
-      }
-      if (bits !== this.stick) { this.stick = bits; this.push(); }
-    };
-    this.stickEl.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      sid = e.pointerId;
-      try { this.stickEl.setPointerCapture?.(e.pointerId); } catch { /* not capturable */ }
-      this.stickEl.classList.add('on');
-      move(e);
-    });
-    this.stickEl.addEventListener('pointermove', (e) => { if (e.pointerId === sid) move(e); });
-    const end = (e) => { if (e.pointerId !== sid) return; sid = null; this.stickEl.classList.remove('on'); this.knob(0, 0); this.stick = 0; this.push(); };
-    this.stickEl.addEventListener('pointerup', end);
-    this.stickEl.addEventListener('pointercancel', end);
-    this.stickEl.addEventListener('lostpointercapture', end);
-    for (const b of this.shotEls) {
-      const bits = Number(b.dataset.m);
-      b.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        b.classList.add('down');
-        this.taps |= bits; this.push();
-        sfx.tap();
-      });
-      const up = () => { if (!b.classList.contains('down')) return; b.classList.remove('down'); this.taps &= ~bits; this.push(); };
-      b.addEventListener('pointerup', up);
-      b.addEventListener('pointercancel', up);
-      b.addEventListener('pointerleave', up);
-      b.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.padEl = this.controls.querySelector('.pb-pad');
+    // swipe anywhere on the court or the pad below it
+    this.ptr = [];
+    const on = (el, ev, fn) => { el.addEventListener(ev, fn); this.ptr.push([el, ev, fn]); };
+    for (const el of [this.canvas, this.padEl]) {
+      on(el, 'pointerdown', (e) => this.gDown(e, el));
+      on(el, 'pointermove', (e) => this.gMove(e));
+      on(el, 'pointerup', (e) => this.gUp(e));
+      on(el, 'pointercancel', (e) => { if (this.gesture?.id === e.pointerId) this.gesture = null; });
+      on(el, 'contextmenu', (e) => e.preventDefault());
     }
   }
 
-  knob(dx, dy) {
-    if (this.knobEl) this.knobEl.style.transform = `translate(calc(-50% + ${dx * 34}px), calc(-50% + ${dy * 34}px))`;
+  // ------------------------------------------------------------ the swing gesture
+  // A swipe is a paddle stroke: its angle aims, its speed sets the pace, and a
+  // scoop (dipping down before sweeping up) gets under the ball for a lob. The
+  // swing fires as soon as the stroke is long enough, or when the finger lifts.
+  gDown(e, el) {
+    if (e.button > 0 || this.gesture) return;
+    e.preventDefault();
+    try { el.setPointerCapture?.(e.pointerId); } catch { /* not capturable */ }
+    const pt = { x: e.clientX, y: e.clientY, t: e.timeStamp || performance.now() };
+    this.gesture = { id: e.pointerId, pts: [pt], x0: pt.x, y0: pt.y, maxDown: 0, done: false };
+  }
+
+  gMove(e) {
+    const g = this.gesture;
+    if (!g || g.id !== e.pointerId || g.done) return;
+    const pt = { x: e.clientX, y: e.clientY, t: e.timeStamp || performance.now() };
+    g.pts.push(pt);
+    if (g.pts.length > 40) g.pts.shift();
+    g.maxDown = Math.max(g.maxDown, pt.y - g.y0);
+    // a long enough upward stroke swings right away – no waiting for the finger to lift
+    const low = g.y0 + g.maxDown;
+    if (low - pt.y > Math.max(70, this.H * 0.16)) this.fire(g);
+  }
+
+  gUp(e) {
+    const g = this.gesture;
+    if (!g || g.id !== e.pointerId) return;
+    this.gesture = null;
+    if (g.done) return;
+    const pt = { x: e.clientX, y: e.clientY, t: e.timeStamp || performance.now() };
+    g.pts.push(pt);
+    const dx = pt.x - g.x0, dy = pt.y - g.y0;
+    if (Math.hypot(dx, dy) < 14 && pt.t - g.pts[0].t < 350) { this.swing(0, 0.18, false, g); return; } // a tap: a soft punch
+    this.fire(g);
+  }
+
+  fire(g) {
+    g.done = true;
+    const pts = g.pts, end = pts[pts.length - 1];
+    const lowY = g.y0 + g.maxDown;
+    const scoop = g.maxDown > 18 && lowY - end.y > 26;
+    // the stroke: from its lowest point (after a scoop) or its start, to now
+    let i0 = 0;
+    if (scoop) { for (let i = 0; i < pts.length; i++) if (pts[i].y >= lowY - 0.5) { i0 = i; break; } }
+    const a = pts[i0];
+    const dx = end.x - a.x, up = a.y - end.y;
+    if (up < 12 && !scoop) {
+      if (Math.abs(dx) < 30) return; // a downward or tiny drag: not a swing
+    }
+    // pace from the speed over the last ~90 ms of the stroke (in screen heights per second)
+    let j = pts.length - 1;
+    while (j > i0 && end.t - pts[j - 1].t < 90) j--;
+    const b0 = pts[Math.max(i0, j - 1)], dt = Math.max(16, end.t - b0.t);
+    const v = Math.hypot(end.x - b0.x, end.y - b0.y) / dt * 1000 / Math.max(300, this.H);
+    const power = clamp((v - 0.45) / 3.6, 0, 1);
+    const aim = clamp(dx / Math.max(24, Math.abs(up)) / 0.95, -1, 1);
+    this.swing(aim, power, scoop, g);
+  }
+
+  /** Swing the paddle now. */
+  swing(aim, power, lob, g = null) {
+    const sim = this.sim;
+    if (sim.over || this.paused()) return;
+    const before = sim.log.length;
+    sim.swing(sim.tick, Math.round(aim * 100), Math.round(power * 100), lob ? 1 : 0);
+    if (sim.log.length === before) return;
+    this.hooks.onChange?.(sim);
+    sfx.tap();
+    // the stroke's streak, fading on the screen
+    if (g) {
+      const cv = this.canvas.getBoundingClientRect();
+      this.swipes.push({ pts: g.pts.map((p) => ({ x: p.x - cv.left, y: p.y - cv.top })), t0: performance.now(), col: lob ? '#c9a6ff' : power < SOFT ? '#7cffc4' : power > 0.85 ? '#ff8a4c' : '#ffd45e' });
+      if (this.swipes.length > 3) this.swipes.shift();
+    }
+    const label = lob ? 'LOB' : power < SOFT ? (power < 0.15 ? 'TOUCH' : 'SOFT') : power > 0.86 ? 'ALL OUT!' : 'HARD';
+    this.swingLabel = { text: label, t0: performance.now(), col: lob ? '#c9a6ff' : power < SOFT ? GOOD : power > 0.86 ? '#ff8a4c' : GOLD };
   }
 
   key(e, down) {
-    const bits = KEYS[e.key] ?? KEYS[e.key?.toLowerCase?.()];
-    if (!bits || e.repeat || document.querySelector('.modal.open')) return;
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(e.key)) e.preventDefault();
-    if (down) this.keys |= bits; else this.keys &= ~bits;
-    this.push();
-  }
-
-  /** Hand the current button state to the simulation. */
-  push() {
-    const sim = this.sim;
-    if (sim.over || this.paused()) return;
-    let mask = (this.stick | this.keys | this.taps) & 127;
-    // a tap pressed and released inside one tick would never be seen: hold it until the next tick
-    const fresh = mask & ~sim.mask;
-    if (fresh) { this.freshBits = fresh; this.freshTick = sim.tick; }
-    const lost = sim.mask & ~mask & (this.freshBits || 0);
-    if (lost && sim.tick === this.freshTick) { mask |= lost; this.redo = true; }
-    const before = sim.log.length;
-    sim.input(sim.tick, mask);
-    if (sim.log.length !== before) this.hooks.onChange?.(sim);
+    if (document.querySelector('.modal.open')) return;
+    const k = e.key?.length === 1 ? e.key.toLowerCase() : e.key;
+    if (k in AIM_KEYS) { e.preventDefault(); if (down) this.aimKeys.add(k); else this.aimKeys.delete(k); return; }
+    const sw = SWING_KEYS[k];
+    if (!sw || !down || e.repeat) return;
+    e.preventDefault();
+    let aim = 0;
+    for (const a of this.aimKeys) aim += AIM_KEYS[a] * 0.65;
+    this.swing(clamp(aim, -1, 1), sw[0] / 100, !!sw[1]);
   }
 
   paused() { return !!document.querySelector('.modal.open') || document.hidden; }
@@ -377,7 +407,6 @@ export default class PickleballView {
         if (b.shown) { this.trail.push({ x: b.x, y: b.y, z: b.z, live: b.live }); if (this.trail.length > 12) this.trail.shift(); }
       }
       if (this.acc > STEP * 4) this.acc = 0;
-      if (this.redo && sim.tick > this.freshTick) { this.redo = false; this.freshBits = 0; this.push(); }
     }
     const evs = sim.events.filter((e) => e.n >= this.nextN);
     if (evs.length) { this.nextN = evs[evs.length - 1].n + 1; for (const e of evs) this.handle(e); }
@@ -396,7 +425,7 @@ export default class PickleballView {
     if (sim.phase === 'serve' && sim.server === 0) {
       serving = true;
       const left = Math.ceil(sim.clock / TPS);
-      text = left <= 5 ? `Serve! ${left}s` : 'Your serve';
+      text = left <= 5 ? `Swipe to serve! ${left}s` : 'Your serve – swipe up';
     } else if (sim.phase === 'serve' || (sim.phase === 'rally' && sim.shotNo === 1 && sim.lastHitter === 1)) text = 'Let the serve bounce';
     const key = text + serving;
     if (key === this.hintKey) return;
@@ -405,8 +434,6 @@ export default class PickleballView {
     this.hintEl.classList.toggle('show', !!text);
     this.hintEl.classList.toggle('urgent', serving && sim.clock < 5 * TPS);
     this.controls.querySelector('.pb-controls')?.classList.toggle('serving', serving);
-    const lbl = serving ? [['LOB', 'lob serve'], ['SOFT', 'safe serve'], ['POWER', 'fast serve']] : [['LOB', 'high & deep'], ['DINK', 'soft'], ['DRIVE', 'hard']];
-    this.shotEls.forEach((b, i) => { b.innerHTML = `<b>${lbl[i][0]}</b><small>${lbl[i][1]}</small>`; });
   }
 
   // ------------------------------------------------------------ events → sound & effects
@@ -464,8 +491,8 @@ export default class PickleballView {
         if (e.side === 0) {
           haptic(e.type === 'smash' ? [20, 20, 30] : 10);
           if (e.timing === 'perfect') this.coach('timing', null);
-          else if (e.timing === 'late') this.coach('timing', 'Tap a shot a moment BEFORE the ball arrives – a green ring means perfect timing');
-          if (e.n === 3 && me.y < -14) this.coach('move', 'Now move up to the kitchen line – just never volley from inside it');
+          else if (e.timing === 'late') { this.coach('timing', 'A bit late! Swing as the ring closes on your paddle'); this.fx.text(this.W / 2, this.boardBottom - 120, 'LATE', '#ffb347', 16); }
+          else if (e.timing === 'early') this.fx.text(this.W / 2, this.boardBottom - 120, 'EARLY', '#ffb347', 16);
         }
         break;
       }
@@ -480,6 +507,13 @@ export default class PickleballView {
           if (dl < 0.3) this.fx.text(p.x, p.y - 18, 'IN!', CYAN, 18);
         }
         if (e.side === 0 && this.land) this.land.done = true;
+        break;
+      }
+      case 'whiff': {
+        const ps = this.padScreen[0];
+        if (ps) this.fx.text(ps.x, ps.y - ps.s * 2, 'TOO EARLY', '#ffb347', 16);
+        sfx.tap();
+        this.coach('whiff', 'Too early – wait for the ring to close on your paddle, then swipe');
         break;
       }
       case 'net': this.netWobble = { x: e.x, t0: now }; sfx.netCord(); break;
@@ -751,19 +785,9 @@ export default class PickleballView {
 
   /** Where the ball will cross this player's contact plane, if it is coming to them. */
   reachFor(side) {
-    const sim = this.sim, pl = sim.p[side], b = sim.ball, f = side === 0 ? 1 : -1;
-    if (sim.phase !== 'rally' || !b.live || sim.lastHitter === side) return null;
-    const pr = this.paths[side] || (this.paths[side] = predictPath(b, 150));
-    for (let i = 0; i < pr.pts.length; i++) {
-      const q = pr.pts[i];
-      if (q.bn + sim.bounces >= 2) return null;
-      if (q.y * f > 0) continue;
-      if ((q.y - (pl.y + f * PLANE)) * f > 0) continue;
-      const dx = (q.x - pl.x) * f;
-      if (Math.abs(dx) > 4.2 || q.z > 8.4) return null;
-      return { dx, z: q.z, i };
-    }
-    return null;
+    if (this.paths[side] === undefined || this.paths[side] === null) this.paths[side] = contactAhead(this.sim, side, 150) || false;
+    const c = this.paths[side];
+    return c && Math.abs(c.dx) <= 4.2 && c.z <= 8.4 ? c : null;
   }
 
   /** The paddle's pose this frame: face centre offset from the player (dx to their right, dw forward), height, tilt and hand. */
@@ -775,9 +799,9 @@ export default class PickleballView {
     let hand = st.hand, dx = 1.5, z = 2.9, dw = 0, tilt = 0.32, open = 1, ghost = false;
     const serving = sim.phase === 'serve' && sim.server === side;
     const reach = this.reachFor(side);
-    if (sw && sw.t0 !== st.swT0) { // a swing with no hit event (a fault): start it at the ball
+    if (sw && sw.t0 !== st.swT0) { // a swing with no hit event (a fault or a whiff): start it at the ball, or out front
       const b = sim.ball, f = side === 0 ? 1 : -1;
-      st.c = { dx: (b.x - pl.x) * f, z: clamp(b.z, 0.3, 8.2) }; st.swT0 = sw.t0;
+      st.c = sw.type === 'whiff' || !b.shown ? { dx: 1.6, z: 2.6 } : { dx: (b.x - pl.x) * f, z: clamp(b.z, 0.3, 8.2) }; st.swT0 = sw.t0;
     }
     if (sw && age < SWING_LEN + 12 && st.c) {
       // the stroke: from the contact point through a follow-through, then home again
@@ -792,7 +816,7 @@ export default class PickleballView {
       dw = lerp(0, s[2] * t, k);
       tilt = lerp(0.32, lerp(s[3], s[4], t), k);
       open = 1 - 0.45 * Math.sin(Math.PI * clamp(age / len, 0, 1)) * k;
-      ghost = age < len && (sw.type === 'drive' || sw.type === 'smash' || sw.type === 'ret' || sw.type === 'sHard');
+      ghost = age < len && (sw.type === 'drive' || sw.type === 'smash' || sw.type === 'ret' || sw.type === 'sHard' || sw.type === 'whiff');
       return { dx, z, dw, tilt, hand, open, ghost, flashA: clamp(1 - age / 5, 0, 1) };
     }
     if (serving) {
@@ -806,7 +830,7 @@ export default class PickleballView {
       z = lerp(2.9, clamp(reach.z, 0.4, 8), e);
       tilt = 0.32;
       // a queued shot takes the paddle back, more for a drive, low for a lob
-      const mine = side === 0 && pl.queued && sim.tick - pl.queued.t <= 75;
+      const mine = side === 0 && pl.queued;
       const q = mine ? pl.queued.type : side === 1 && reach.i < 26 ? 'drive' : null;
       if (q) {
         const u = clamp((mine ? sim.tick - pl.queued.t + frac : 26 - reach.i) / 10, 0, 1);
@@ -978,27 +1002,55 @@ export default class PickleballView {
   drawChargeAndChips(ctx, now) {
     const sim = this.sim, me = sim.p[0];
     const feet = this.P(me.x, me.y, 0);
-    // the timing ring: white while it primes, green in the sweet spot
-    if (me.queued && sim.phase === 'rally') {
-      const age = sim.tick - me.queued.t;
-      if (age <= 75) {
-        const sweet = age >= 12 && age <= 40;
-        // around the paddle: it fills as the shot primes and glows green in the sweet spot
-        const ps = this.padScreen[0] || { x: feet.x, y: feet.y, s: feet.k * PAD };
-        const R0 = ps.s * 1.75;
-        ctx.save(); ctx.translate(ps.x, ps.y);
-        if (sweet) { ctx.globalAlpha = 0.22; ctx.fillStyle = GOOD; ctx.beginPath(); ctx.arc(0, 0, R0, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }
-        ctx.lineWidth = 3.5; ctx.strokeStyle = sweet ? GOOD : age > 40 ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.85)';
-        ctx.beginPath(); ctx.arc(0, 0, R0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, age / 12)); ctx.stroke();
-        ctx.restore();
+    // the timing ring: it closes on your paddle as the ball comes in – swing as it meets the paddle
+    const reach = this.reachFor(0), ps = this.padScreen[0];
+    if (reach && ps && sim.lastHitter === 1 && !me.queued && reach.i < 60) {
+      // it closes a beat before contact, as a swipe started on green lands in the sweet spot
+      const lead = (SWEET[0] + SWEET[1]) / 2 + 3, k = reach.i - lead;
+      const R0 = ps.s * 1.6, r = R0 * (1 + Math.max(0, k) / 9);
+      const now2 = reach.i >= SWEET[0] + 1 && reach.i <= SWEET[1] + 8;
+      ctx.save(); ctx.translate(ps.x, ps.y);
+      if (now2) { ctx.globalAlpha = 0.25; ctx.fillStyle = GOOD; ctx.beginPath(); ctx.arc(0, 0, R0, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }
+      ctx.lineWidth = now2 ? 4 : 2.5;
+      ctx.strokeStyle = now2 ? GOOD : reach.i < SWEET[0] ? 'rgba(255,140,90,0.9)' : `rgba(255,255,255,${clamp(0.95 - k / 60, 0.3, 0.9)})`;
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+      if (now2) { ctx.font = `900 12px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = GOOD; ctx.fillText('SWING!', 0, -R0 - 10); }
+      ctx.restore();
+    }
+    // a swing in the air: the paddle's ready ring, and what kind of swing it was
+    if (me.queued && ps) {
+      ctx.save(); ctx.translate(ps.x, ps.y);
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+      ctx.beginPath(); ctx.arc(0, 0, ps.s * 1.6, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+    const sl = this.swingLabel;
+    if (sl && now - sl.t0 < 700 && ps) {
+      const t = (now - sl.t0) / 700;
+      ctx.save(); ctx.globalAlpha = 1 - t; ctx.font = `900 13px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(4,14,34,0.8)';
+      const y = ps.y + ps.s * 2.4 - t * 10;
+      ctx.strokeText(sl.text, ps.x, y); ctx.fillStyle = sl.col; ctx.fillText(sl.text, ps.x, y);
+      ctx.restore();
+    }
+    // your swipes, as fading streaks
+    this.swipes = this.swipes.filter((w) => now - w.t0 < 420);
+    for (const w of this.swipes) {
+      const t = (now - w.t0) / 420;
+      ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      for (let i = 1; i < w.pts.length; i++) {
+        const f = i / w.pts.length;
+        ctx.globalAlpha = (1 - t) * f * 0.8; ctx.strokeStyle = w.col; ctx.lineWidth = 2 + f * 9 * (1 - t);
+        ctx.beginPath(); ctx.moveTo(w.pts[i - 1].x, w.pts[i - 1].y); ctx.lineTo(w.pts[i].x, w.pts[i].y); ctx.stroke();
       }
+      ctx.restore();
     }
     // a rule hint over your head
     let chip = null;
     if (sim.phase === 'rally' && sim.lastHitter === 1 && sim.ball.live) {
       if (sim.bounces === 0 && sim.shotNo < 3) chip = ['⬇ LET IT BOUNCE', '#ffd45e', '#3b2a00'];
       else if (sim.bounces === 0 && Math.abs(me.y) <= KITCHEN) chip = ['⚠ NO VOLLEY IN THE KITCHEN', '#ff6b6b', '#fff'];
-    } else if (sim.phase === 'serve' && sim.server === 0) chip = [sim.clock < 5 * TPS ? `⏱ SERVE · ${Math.ceil(sim.clock / TPS)}s` : '🎯 TAP A SHOT TO SERVE', '#8ff3ff', '#05303a'];
+    } else if (sim.phase === 'serve' && sim.server === 0) chip = [sim.clock < 5 * TPS ? `⏱ SERVE · ${Math.ceil(sim.clock / TPS)}s` : '🎯 SWIPE UP TO SERVE', '#8ff3ff', '#05303a'];
     if (chip) {
       const head = this.P(me.x, me.y, 7.6);
       ctx.font = `900 11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1102,9 +1154,11 @@ export function hud(sim) {
 
 export const HOW = `<div class="tip">🏓 <b>Singles pickleball</b> vs eight sea pros, each tougher than the last – lose a match and the run ends.</div>
 <div class="tip">🧮 Ladder games use <b>rally scoring</b> to 11, win by 2: every rally scores and the winner serves. Friendly games can use classic <b>side-out scoring</b> instead (only the server scores).</div>
-<div class="tip">🕹️ <b>Drag the stick</b> to run. Tap <b>DINK</b> (soft – a drop shot from deep), <b>DRIVE</b> (hard – a smash on a high ball) or <b>LOB</b> just <b>before</b> the ball reaches you: the paddle swings when it arrives. A ring fills around your paddle – green = perfect timing. The coloured circle on the court is where you stand; it flashes red if a volley there would be a kitchen fault. Hold ◀ ▶ while you hit to aim.</div>
-<div class="tip">🎯 <b>Serve</b> underhand, diagonally into the glowing box. It must clear the kitchen – landing on the kitchen line is a fault. You have 10 seconds after the score call. Serve from the right when your score is even, the left when it's odd.</div>
+<div class="tip">🏓 <b>You play with the paddle.</b> Your feet move on their own, like a real player's: you run to the ball, let it bounce when the rules say so, stay behind the kitchen line to volley and move up to the net after the return.</div>
+<div class="tip">👆 <b>Swipe up to swing</b> – on the court or the pad below it. The swipe is your stroke: its <b>angle aims</b> (up-left goes left, up-right goes right), its <b>speed sets the pace</b> – a gentle swipe dinks (a drop shot from deep), a fast one drives (a smash on a high ball), an all-out flick is fastest but can sail long. <b>Scoop</b> – dip down, then sweep up – to lob. A tap plays a soft punch.</div>
+<div class="tip">⏱ <b>Timing:</b> a ring closes on your paddle as the ball comes in – swing as it turns green for a perfect, accurate shot. Too early and you whiff; a moment late and you hit it behind you, less cleanly.</div>
+<div class="tip">🎯 <b>Serve</b> with a swipe, underhand, diagonally into the glowing box: aim it with the swipe's angle. It must clear the kitchen – landing on the kitchen line is a fault. You have 10 seconds after the score call. Serve from the right when your score is even, the left when it's odd.</div>
 <div class="tip">⬇ <b>Two-bounce rule:</b> the return of serve and the third shot must bounce before anyone hits them. After that you may volley (hit it out of the air).</div>
 <div class="tip">🚫 <b>The kitchen</b> (the 7-ft zone by the net): you can't volley while standing in it, and a volley's momentum mustn't carry you in. Step in only to play a ball that has bounced.</div>
 <div class="tip">📏 Lines are in. A ball that lands out, hits the net or bounces twice loses the rally. A white ring shows where a ball will land – a red one means it's going out: let it go!</div>
-<div class="tip">⌨️ Keyboard: arrows/WASD to move, J dink, K or Space drive, L lob.</div>`;
+<div class="tip">⌨️ Keyboard: hold ◀ ▶ (or A/D) to aim, then J soft, K / Space / ▲ hard, L lob – timed like a swipe.</div>`;

@@ -9,7 +9,7 @@ import { strength } from '../public/js/arcade/teenpatti.js';
 import { botShot as poolBotShot, botPlace as poolBotPlace } from '../public/js/arcade/eightball.js';
 import { useDict } from '../public/js/arcade/wordreef.js';
 import { botShot } from '../public/js/arcade/carrom.js';
-import { predictPath, KITCHEN, SERVE_CLOCK, L, R, U, D, DINK, DRIVE, LOB } from '../public/js/arcade/pickleball.js';
+import { contactAhead, SERVE_CLOCK } from '../public/js/arcade/pickleball.js';
 import WORDREEF_DICT from '../public/js/arcade/wordreef-dict.js';
 
 useDict(WORDREEF_DICT);
@@ -58,32 +58,21 @@ export const BOTS = {
     const m = d > 160 ? (e.x > p.x ? 2 : 1) : r < 0.3 ? 32 : r < 0.55 ? 16 : r < 0.65 ? 8 : r < 0.7 ? 4 : r < 0.75 ? 80 : 0;
     sim.input(sim.tick, m);
   },
-  // Reads the ball's path, runs to a legal contact point (letting serve and return bounce,
-  // never volleying in the kitchen) and swings at it; retires after three minutes of play.
+  // Footwork is automatic: it just swings – serving after a moment, and meeting each
+  // incoming ball with a swipe of random aim and pace, timed roughly right; retires after three minutes.
   pickleball(sim, rng) {
-    sim.advance(sim.tick + 4);
+    sim.advance(sim.tick + 2);
     if (sim.over) return;
     if (sim.tick > 60 * 180) { sim.quit(); return; }
-    const me = sim.p[0], b = sim.ball;
-    let m = 0, tx = me.x, ty = me.y;
-    if (sim.phase === 'serve' && sim.server === 0 && sim.clock < SERVE_CLOCK - 40 && rng.next() < 0.2) m |= rng.next() < 0.6 ? DINK : DRIVE;
-    if (sim.phase === 'rally' && sim.lastHitter === 1 && b.live) {
-      const pr = predictPath(b, 240);
-      for (let i = 0; i < pr.pts.length; i++) {
-        const q = pr.pts[i], bn = q.bn + sim.bounces;
-        if (bn >= 2) break;
-        if (q.y > -0.5 || q.z < 0.3 || q.z > 6) continue;
-        if (bn === 0 && (sim.shotNo < 3 || q.y - 0.8 > -KITCHEN - 0.4)) continue;
-        tx = q.x - 1.2; ty = q.y - 0.8;
-        if (i < 30 && rng.next() < 0.4) m |= me.y > -11 && rng.next() < 0.7 ? DINK : rng.next() < 0.85 ? DRIVE : LOB;
-        break;
-      }
-    } else if (sim.phase === 'rally') { tx = 0; ty = sim.shotNo >= 2 ? -8.2 : me.y; }
-    if (sim.phase === 'rally' || sim.phase === 'serve') {
-      if (tx > me.x + 0.4) m |= R; else if (tx < me.x - 0.4) m |= L;
-      if (ty > me.y + 0.4) m |= U; else if (ty < me.y - 0.4) m |= D;
+    const me = sim.p[0];
+    if (sim.phase === 'serve' && sim.server === 0 && !me.wind && sim.clock < SERVE_CLOCK - 40 && rng.next() < 0.1) {
+      sim.swing(sim.tick, rng.int(81) - 40, rng.int(101), rng.next() < 0.1 ? 1 : 0);
+    } else if (sim.phase === 'rally' && sim.lastHitter === 1 && !me.queued) {
+      const c = contactAhead(sim);
+      if (c && c.i <= 16 && rng.next() < 0.35) sim.swing(sim.tick, rng.int(121) - 60, 5 + rng.int(90), rng.next() < 0.08 ? 1 : 0);
     }
-    sim.input(sim.tick, m);
+    // a practice swing between points now and then (keeps the log's real-time pace like a person's)
+    if (sim.tick - sim.log[sim.log.length - 1][1] > 120) sim.swing(sim.tick, 0, rng.int(101), 0);
   },
   // Plays the first legal card (colour of its biggest suit for wilds), shouts RUSH most of the time, catches when it can.
   reefrush(sim, rng) {
