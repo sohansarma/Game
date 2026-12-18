@@ -103,10 +103,13 @@ export const BOTS = {
   // Knows the answer about 80% of the time, sometimes uses a lifeline.
   quiz: quizBot,
   words: quizBot,
-  // Rolls; rerolls away from eels while it has bubbles.
+  // Rolls; rerolls both dice when both land on eels, otherwise picks the further die.
   eels(sim) {
-    if (sim.canDecide()) sim.reroll();
-    else if (sim.myTurn()) sim.roll();
+    if (sim.canPick()) {
+      const r = sim.race, d = r.pending.dice;
+      if (r.bubbles[0] > 0 && !r.pending.rerolled && d.every((x) => r.outcome(0, x).via === 'eel')) sim.bubble();
+      else sim.pick(r.outcome(0, d[0]).to >= r.outcome(0, d[1]).to ? 0 : 1);
+    } else if (sim.myTurn()) sim.roll();
     else sim.quit();
   },
   // Random legal cells; it soon loses to the ladder.

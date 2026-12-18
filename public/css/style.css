@@ -837,7 +837,8 @@ body.reduced-motion .rs-fish { display: none; }
 }
 
 /* ---- Eels & Ladders controls ---- */
-.eel-ctl { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; }
+.eel-ctl { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 52px; }
+.eel-pick small { opacity: .85; font-weight: 700; margin-left: 4px; }
 .eel-status { font-weight: 700; text-align: center; }
 .eel-roll { min-width: 220px; font-size: 1.15rem; animation: eel-pulse 1.1s ease-in-out infinite; }
 @keyframes eel-pulse { 50% { scale: 1.06; } }

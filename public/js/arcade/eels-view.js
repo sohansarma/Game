@@ -23,16 +23,25 @@ export default class EelsView {
     this.die = { value: 1, t0: 0, thrown: false };
     this.destroyed = false;
     this.overSent = false;
-    this.decide = null;
+    this.picking = null; // { dice: [a, b], t0 } – your two dice, waiting for a pick
     this.reset(sim.events || []);
     this.resize();
     if (typeof ResizeObserver !== 'undefined') { this.obs = new ResizeObserver(() => !this.destroyed && this.resize()); this.obs.observe(canvas); }
-    this.onDown = () => this.rollTap();
+    this.onDown = (e) => {
+      if (this.picking) {
+        const rect = canvas.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+        const i = (this.pickSpots || []).findIndex((q) => Math.hypot(q.x - x, q.y - y) < q.r * 1.3);
+        if (i >= 0) this.act(`pick${i}`);
+        return;
+      }
+      this.rollTap();
+    };
     canvas.addEventListener('pointerdown', this.onDown);
     this.onKey = (e) => {
       if (document.querySelector('.modal.open')) return;
-      if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); this.decide ? this.act('keep') : this.rollTap(); }
-      else if (e.key === 'b' && this.decide) this.act('reroll');
+      if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!this.picking) this.rollTap(); }
+      else if ((e.key === '1' || e.key === '2') && this.picking) this.act(`pick${Number(e.key) - 1}`);
+      else if (e.key === 'b' && this.picking) this.act('bubble');
     };
     window.addEventListener('keydown', this.onKey);
     this.controls.onclick = (e) => { const b = e.target.closest('[data-a]'); if (b) this.act(b.dataset.a); };
@@ -76,6 +85,8 @@ export default class EelsView {
     this.bs = cw * 10; this.bh = ch * 10;
     this.bx = (W - this.bs) / 2; this.by = top + 4;
     this.tray = { y: this.by + this.bh + 8, h: bottom - 4 };
+    // a resize clears the canvas: paint straight away so the board never flashes blank
+    if (this.last) this.draw(performance.now(), 0);
   }
 
   sq(n) {
@@ -89,48 +100,59 @@ export default class EelsView {
 
   // ------------------------------------------------------------ turn input
   rollTap() {
-    if (this.busy() || this.decide) return;
+    if (this.busy() || this.picking) return;
     if (!this.sim.myTurn()) return;
     const res = this.sim.roll();
     if (!res.ok) return;
     this.hooks.onChange?.(this.sim);
-    if (res.decide) {
-      this.throwDie(res.decide, true, () => {
-        this.decide = res.decide;
-        sfx.bad(); haptic(20);
-        this.renderControls();
-      });
-      this.renderControls();
-      return;
-    }
-    this.handle(res);
+    this.showPick(res.pick);
+  }
+
+  /** Two dice tumble into the tray; then you pick one. Equal dice need no choice. */
+  showPick(dice) {
+    this.picking = { dice, t0: performance.now() };
+    sfx.dice();
+    this.renderControls();
+    if (dice[0] === dice[1]) setTimeout(() => { if (!this.destroyed && this.picking?.dice === dice) this.act('pick0'); }, this.reduced ? 150 : 700);
   }
 
   act(a) {
     if (a === 'roll') return this.rollTap();
-    if (!this.decide || this.busy()) return;
-    const res = a === 'reroll' ? this.sim.reroll() : this.sim.keep();
+    if (!this.picking || this.busy()) return;
+    if (performance.now() - this.picking.t0 < (this.reduced ? 80 : 450)) return; // let the dice land first
+    if (a === 'bubble') {
+      const res = this.sim.bubble();
+      if (!res.ok) return;
+      sfx.special();
+      const q = this.pickSpots?.[0];
+      this.fx.bubbles(q?.x || this.W - 60, q?.y || this.tray.y + 30, 16, 40);
+      this.hooks.onChange?.(this.sim);
+      this.showPick(res.pick);
+      return;
+    }
+    const res = this.sim.pick(a === 'pick1' ? 1 : 0);
     if (!res.ok) return;
-    if (a === 'reroll') { sfx.special(); this.fx.bubbles(this.die.x || this.W - 60, this.die.y || this.tray.y + 30, 16, 40); }
-    this.decide = null;
+    this.die = { ...this.die, value: this.picking.dice[a === 'pick1' ? 1 : 0], thrown: false, owner: this.race.turn };
+    this.picking = null;
+    haptic(10);
     this.hooks.onChange?.(this.sim);
-    this.handle(res, a === 'keep');
+    this.handle(res);
   }
 
-  handle(res, alreadyThrown) {
+  handle(res) {
     const evs = res.events;
-    this.playEvents(evs, alreadyThrown ? 1 : 0);
+    this.playEvents(evs);
     if (res.end) this.queueEnd(res.end, res.next || []);
     this.renderControls();
   }
 
   busy() { return !!this.cur || this.queue.length > 0; }
 
-  playEvents(list, skipFirstThrow = 0) {
-    list.forEach((ev, i) => {
+  playEvents(list) {
+    list.forEach((ev) => {
       const fast = ev.p !== 0 && !this.sim.party;
-      if (!(skipFirstThrow && i === 0)) this.queue.push({ dur: fast ? 420 : 560, start: () => this.throwDie(ev.die, false, null, ev), tick: () => {}, wait: true });
-      else if (ev.rerolled) this.queue.push({ dur: 520, start: () => this.throwDie(ev.die, false, null, ev), tick: () => {} });
+      // your own dice were already shown when you picked; bots throw theirs (quickly)
+      if (fast) this.queue.push({ dur: 340, start: () => this.throwDie(ev.die, false, null, ev), tick: () => {}, wait: true });
       this.queueMove(ev, fast);
     });
   }
@@ -143,7 +165,7 @@ export default class EelsView {
   }
 
   queueMove(ev, fast) {
-    const hop = this.reduced ? 40 : fast ? 95 : 150;
+    const hop = this.reduced ? 40 : fast ? 70 : 130;
     // the path square by square (bouncing back off 100)
     const path = [];
     let n = ev.from;
@@ -227,7 +249,7 @@ export default class EelsView {
         const won = this.sim.party || end.place === 1;
         if (!this.sim.party && end.place === 1) { sfx.win(); if (!this.reduced) this.fx.confetti(this.W, this.H, 130); }
         else if (!this.sim.party && end.place >= 3) sfx.lose();
-        this.endCard = { text: this.sim.party ? end.reason : end.place === 1 ? '🏆 You won the board!' : `You came ${['', '1st', '2nd', '3rd', '4th'][end.place]}`, sub: this.sim.party ? '' : `+${end.gained}${end.bonus ? ` · 🫧 bonus +${end.bonus}` : ''}`, t0: performance.now(), won };
+        this.endCard = { text: this.sim.party ? end.reason : end.place === 1 ? '🏆 You won the board!' : `You came ${['', '1st', '2nd', '3rd', '4th'][end.place]}`, sub: this.sim.party ? '' : `+${end.gained}${end.climbed ? ` · 🪜×${end.climbed}` : ''}${end.bonus ? ` · 🫧 bonus +${end.bonus}` : ''}`, t0: performance.now(), won };
       },
       tick() {},
       done: () => {
@@ -242,6 +264,7 @@ export default class EelsView {
         }
         this.hooks.onRound?.(end);
         if (this.sim.over) { this.finish(); return; }
+        this.sim.startNext(); // only now does the next board appear
         this.reset(next);
         this.banner();
         this.renderControls();
@@ -260,9 +283,15 @@ export default class EelsView {
     const r = this.race;
     const who = r.turn;
     let html;
-    if (this.decide) {
-      html = `<div class="eel-ctl"><span class="eel-status">🐍 A <b>${this.decide}</b> lands in an eel's mouth!</span>
-        <div class="row" style="gap:8px;justify-content:center"><button class="btn sm green" data-a="reroll">🫧 Reroll (${r.bubbles[who]} left)</button><button class="btn sm ghost" data-a="keep">Take the eel</button></div></div>`;
+    if (this.picking) {
+      const opt = (d, i) => {
+        const o = r.outcome(who, d);
+        const tag = o.to === SIZE ? '🏁 home!' : o.via === 'ladder' ? `🪜 → ${o.to}` : o.via === 'eel' ? `🐍 → ${o.to}` : `→ ${o.to}`;
+        return `<button class="btn sm ${o.via === 'eel' ? 'ghost' : 'green'} eel-pick" data-a="pick${i}">🎲 ${d} <small>${tag}</small></button>`;
+      };
+      const [a, b] = this.picking.dice;
+      const canBubble = r.bubbles[who] > 0 && !r.pending?.rerolled;
+      html = `<div class="eel-ctl"><div class="row" style="gap:6px;justify-content:center;flex-wrap:nowrap">${opt(a, 0)}${a !== b ? opt(b, 1) : ''}${canBubble ? `<button class="btn sm blue" data-a="bubble" title="Reroll both dice">🫧 ${r.bubbles[who]}</button>` : ''}</div></div>`;
     } else if (!this.busy() && this.sim.myTurn() && !r.over) {
       const name = this.sim.party ? `${ICONS[who]} ${r.names[who]}` : 'Your turn';
       html = `<div class="eel-ctl"><button class="btn green eel-roll" data-a="roll" style="--c:${COLOURS[who]}">🎲 Roll · ${name}</button></div>`;
@@ -298,6 +327,7 @@ export default class EelsView {
     this.shake.apply(ctx, dt);
     this.drawBoard(now);
     this.drawLadders(now);
+    this.drawLadderFeet(now);
     this.drawEels(now);
     this.drawTray(now);
     this.drawTokens(now);
@@ -520,6 +550,7 @@ export default class EelsView {
   drawDie(now) {
     const { ctx } = this;
     const size = Math.min(48, this.tray.h * 0.62);
+    if (this.picking) { this.drawPick(now, size); return; }
     const cx = this.bx + this.bs - size * 0.9, cy = this.tray.y + this.tray.h / 2;
     this.die.x = cx; this.die.y = cy;
     const t = this.die.thrown ? (now - this.die.t0) / 560 : 1;
@@ -528,12 +559,63 @@ export default class EelsView {
       const pose = throwPose(t, cx - this.bs * 0.45, cy - 40, cx, cy);
       drawDie3D(ctx, pose.x, pose.y - pose.z * size * 0.8, size * (1 + pose.z * 0.25), this.die.value, pose.spin, 0.3, undefined, undefined);
     } else {
-      const canTap = this.sim.myTurn() && !this.busy() && !this.decide;
+      const canTap = this.sim.myTurn() && !this.busy() && !this.picking;
       ctx.save();
       if (canTap) { ctx.shadowColor = colour; ctx.shadowBlur = 16 + 8 * Math.sin(now / 250); }
       drawDie3D(ctx, cx, cy - (canTap && !this.reduced ? Math.abs(Math.sin(now / 300)) * 3 : 0), size, this.die.value, 0, 0);
       ctx.restore();
     }
+  }
+
+  /** A soft glowing ring on every ladder foot, so you can tell which end you climb from. */
+  drawLadderFeet(now) {
+    const { ctx } = this;
+    ctx.save();
+    ctx.strokeStyle = `rgba(255,230,120,${0.45 + 0.25 * Math.sin(now / 400)})`;
+    ctx.lineWidth = 2;
+    for (const a of Object.keys(this.race.board.ladders)) {
+      const q = this.sq(Number(a));
+      ctx.beginPath(); ctx.ellipse(q.x, q.y + this.ch * 0.18, this.c * 0.36, this.ch * 0.16, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** Your two dice in the tray, and a ring on the square each would take you to. */
+  drawPick(now, size) {
+    const { ctx } = this, r = this.race, who = r.turn;
+    const cy = this.tray.y + this.tray.h / 2;
+    const xs = [this.bx + this.bs - size * 2.3, this.bx + this.bs - size * 0.9];
+    const t = (now - this.picking.t0) / 450;
+    this.pickSpots = [];
+    this.picking.dice.forEach((d, i) => {
+      if (i === 1 && d === this.picking.dice[0]) { this.pickSpots.push(this.pickSpots[0]); }
+      const cx = xs[i];
+      if (t < 1 && !this.reduced) {
+        const pose = throwPose(t, cx - this.bs * 0.4, cy - 40, cx, cy);
+        drawDie3D(ctx, pose.x, pose.y - pose.z * size * 0.8, size * (1 + pose.z * 0.25), d, pose.spin + i, 0.3);
+      } else {
+        ctx.save();
+        ctx.shadowColor = COLOURS[who]; ctx.shadowBlur = 14 + 6 * Math.sin(now / 220 + i);
+        drawDie3D(ctx, cx, cy, size, d, 0, 0);
+        ctx.restore();
+        ctx.fillStyle = '#fff'; ctx.font = '800 11px system-ui, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(i ? '2' : '1', cx, cy + size * 0.72);
+      }
+      if (this.pickSpots.length <= i) this.pickSpots.push({ x: cx, y: cy, r: size * 0.6 });
+      if (t >= 1) {
+        // where it lands, before any ladder or eel
+        const o = r.outcome(who, d), q = this.sq(o.land);
+        ctx.save();
+        ctx.strokeStyle = o.via === 'eel' ? '#ff5252' : o.via === 'ladder' ? '#ffe066' : '#ffffff';
+        ctx.lineWidth = 3; ctx.setLineDash([5, 4]); ctx.lineDashOffset = -now / 40;
+        ctx.beginPath(); ctx.arc(q.x, q.y, this.c * 0.46, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.beginPath(); ctx.arc(q.x + this.c * 0.34, q.y - this.ch * 0.34, 9, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = '800 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(d), q.x + this.c * 0.34, q.y - this.ch * 0.34);
+        ctx.restore();
+      }
+    });
   }
 
   drawCards(now) {
@@ -573,7 +655,7 @@ export function hud(sim) {
   ];
 }
 
-export const HOW = `<div class="tip">🎲 Tap <b>Roll</b> (or the board) and race your shell from start to the 👑 on square 100 before the three sea bots.</div>
-<div class="tip">🪜 Land at the foot of a <b>kelp ladder</b> to climb it. Land in an <b>eel's mouth</b> and you slide down to its tail.</div>
-<div class="tip">🫧 When your roll would feed you to an eel, spend a <b>bubble</b> to roll again. Win a board to earn one back; leftover bubbles score 25 each at the end.</div>
-<div class="tip">🏁 You need the exact number to reach 100 – too much and you bounce back. A 6 rolls again. Five boards make a cup: 1st place scores big!</div>`;
+export const HOW = `<div class="tip">🎲 Tap <b>Roll</b> and you throw <b>two dice</b>. <b>Pick one</b> to move your shell by – the board shows where each would land (yellow ring: a ladder, red: an eel). Race the three sea bots to the 👑 on square 100.</div>
+<div class="tip">🪜 Land at the foot of a <b>kelp ladder</b> (glowing ring) to climb it (+10 points). Land in an <b>eel's mouth</b> and you slide down to its tail.</div>
+<div class="tip">🫧 Don't like either die? Spend a <b>bubble</b> to reroll both. Win a board to earn one back; bubbles you keep score 50 each at the end of the cup.</div>
+<div class="tip">🏁 You need the exact number to reach 100 – too much and you bounce back. Picking a 6 rolls again. Once you're home the board ends. Five boards make a cup, and the bots get sharper each board.</div>`;

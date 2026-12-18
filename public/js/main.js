@@ -1676,7 +1676,7 @@ function hubGames() {
 /** Shell Swap first, then the games you play most (or a good starter set), at most 8 incl. the hot game. */
 function featuredGames(games, hot) {
   const s = load();
-  const starters = ['tidepop', 'wordreef', 'solitaire', 'carrom', 'teenpatti', 'slicesplash', 'eightball', 'bluff', 'shadowtide', 'reefrush', 'quiz', 'ludo', 'chess', 'eels'];
+  const starters = ['tidepop', 'wordreef', 'solitaire', 'carrom', 'teenpatti', 'slicesplash', 'eightball', 'bluff', 'eels', 'shadowtide', 'reefrush', 'quiz', 'ludo', 'chess'];
   const score = (g) => (s.played?.[g.id] || 0) * 10 + (starters.includes(g.id) ? 9 - starters.indexOf(g.id) : 0);
   const pick = [games.find((g) => g.id === 'tidepop'), ...games.filter((g) => g.id !== 'tidepop').sort((a, b) => score(b) - score(a))].filter(Boolean).slice(0, 8);
   if (hot && !pick.includes(hot)) pick[pick.length - 1] = hot;
@@ -3456,6 +3456,7 @@ async function playArcade(id, { daily, seed: forcedSeed, challenge } = {}) {
       onOver: () => endArcade(run),
       onRound: (end) => {
         if ((end.winner ?? null) !== null && end.winner === (sim.mySide ?? 'w')) toast(`🏆 ${end.reason}! +${fmt(end.gained)} · next: ${sim.opponent}`);
+        else if (end.place && run.id === 'eels') toast(end.place === 1 ? `🪜 ${end.reason}! +${fmt(end.gained)}` : `🪜 ${end.reason} · +${fmt(end.gained)}`);
         else if (end.place && run.id === 'bluff') toast(end.place <= 2 ? `🃏 ${end.reason}! +${fmt(end.gained)} · next table: sharper bots` : `🃏 ${end.reason} · +${fmt(end.gained)}`);
         else if (end.place) toast(end.place <= 2 ? `🎲 ${end.reason}! +${fmt(end.gained)} · next table: smarter bots` : `🎲 ${end.reason} · +${fmt(end.gained)}`);
         else if (!end.winner) toast(`🤝 ${end.reason} · +${fmt(end.gained)} · rematch!`);
