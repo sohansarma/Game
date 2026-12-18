@@ -105,9 +105,57 @@ export default class PickleballView {
       on(el, 'pointerdown', (e) => this.gDown(e, el));
       on(el, 'pointermove', (e) => this.gMove(e));
       on(el, 'pointerup', (e) => this.gUp(e));
-      on(el, 'pointercancel', (e) => { if (this.gesture?.id === e.pointerId) this.gesture = null; });
+      on(el, 'pointercancel', (e) => { if (this.gesture?.id === e.pointerId) { this.gesture = null; this.handOff(); } });
       on(el, 'contextmenu', (e) => e.preventDefault());
     }
+    // a mouse moves the paddle just by hovering over the court
+    on(this.canvas, 'pointerleave', (e) => { if (e.pointerType === 'mouse' && !this.gesture) this.handOff(); });
+  }
+
+  // ------------------------------------------------------------ the paddle follows your hand
+  // A finger moves the paddle relative to where it touched down (so it works from the pad
+  // below the court too); a mouse cursor places it directly. Either way it tilts with the
+  // motion, and it eases back to the player's own stance when you let go.
+  handTrack(e, down = false) {
+    const cv = this.canvas.getBoundingClientRect();
+    const x = e.clientX - cv.left, y = e.clientY - cv.top, t = performance.now();
+    const abs = e.pointerType === 'mouse';
+    let h = this.hand;
+    if (!h || down || h.off) {
+      const ps = this.padScreen[0];
+      h = this.hand = { abs, x, y, t, ax: x, ay: y, px: ps ? ps.x : x, py: ps ? ps.y : y, vx: 0, vy: 0, off: 0 };
+    } else {
+      const dt = Math.max(4, t - h.t);
+      h.vx = lerp(h.vx, ((x - h.x) / dt) * 1000, 0.5); h.vy = lerp(h.vy, ((y - h.y) / dt) * 1000, 0.5);
+      h.x = x; h.y = y; h.t = t; h.abs = abs;
+    }
+  }
+
+  handOff() { if (this.hand && !this.hand.off) this.hand.off = performance.now(); }
+
+  /** Where the hand puts the paddle (screen px), and its weight (0 = the player's own stance, 1 = all yours). */
+  handTarget(now) {
+    const h = this.hand;
+    if (!h) return null;
+    const w = h.off ? 1 - clamp((now - h.off) / 380, 0, 1) : now - h.t < 2500 ? 1 : 1 - clamp((now - h.t - 2500) / 500, 0, 1);
+    if (w <= 0) { if (h.off) this.hand = null; return null; }
+    const sx = h.abs ? h.x : h.px + (h.x - h.ax) * 1.25, sy = h.abs ? h.y : h.py + (h.y - h.ay) * 1.25;
+    // the hand's speed decays when it stops moving
+    const still = clamp((now - h.t) / 120, 0, 1);
+    return { sx, sy, vx: h.vx * (1 - still), vy: h.vy * (1 - still), w };
+  }
+
+  /** Screen point → paddle offset (ft to the right, height) on the player's contact plane. */
+  screenToPose(pl, sx, sy) {
+    const wy = pl.y + PLANE;
+    let z = 3;
+    for (let i = 0; i < 3; i++) {
+      const a = this.P(pl.x, wy, z), b = this.P(pl.x, wy, z + 1), dy = b.y - a.y;
+      if (Math.abs(dy) < 0.01) break;
+      z = clamp(z + (sy - a.y) / dy, 0.3, 7.5);
+    }
+    const c = this.P(pl.x, wy, z);
+    return { dx: clamp((sx - c.x) / c.k / PAD * 1.6, -4, 4), z };
   }
 
   // ------------------------------------------------------------ the swing gesture
@@ -120,10 +168,12 @@ export default class PickleballView {
     try { el.setPointerCapture?.(e.pointerId); } catch { /* not capturable */ }
     const pt = { x: e.clientX, y: e.clientY, t: e.timeStamp || performance.now() };
     this.gesture = { id: e.pointerId, pts: [pt], x0: pt.x, y0: pt.y, maxDown: 0, done: false };
+    this.handTrack(e, e.pointerType !== 'mouse');
   }
 
   gMove(e) {
     const g = this.gesture;
+    if (e.pointerType === 'mouse' ? e.target === this.canvas || g?.id === e.pointerId : g?.id === e.pointerId) this.handTrack(e);
     if (!g || g.id !== e.pointerId || g.done) return;
     const pt = { x: e.clientX, y: e.clientY, t: e.timeStamp || performance.now() };
     g.pts.push(pt);
@@ -138,6 +188,7 @@ export default class PickleballView {
     const g = this.gesture;
     if (!g || g.id !== e.pointerId) return;
     this.gesture = null;
+    if (e.pointerType !== 'mouse') this.handOff();
     if (g.done) return;
     const pt = { x: e.clientX, y: e.clientY, t: e.timeStamp || performance.now() };
     g.pts.push(pt);
@@ -156,9 +207,7 @@ export default class PickleballView {
     if (scoop) { for (let i = 0; i < pts.length; i++) if (pts[i].y >= lowY - 0.5) { i0 = i; break; } }
     const a = pts[i0];
     const dx = end.x - a.x, up = a.y - end.y;
-    if (up < 12 && !scoop) {
-      if (Math.abs(dx) < 30) return; // a downward or tiny drag: not a swing
-    }
+    if (up < 24 && !scoop) return; // a sideways, downward or tiny drag just moves the paddle: not a swing
     // pace from the speed over the last ~60 ms of the stroke (in screen heights per second) – the flick at its fastest
     let j = pts.length - 1;
     while (j > i0 && end.t - pts[j - 1].t < 60) j--;
@@ -818,7 +867,7 @@ export default class PickleballView {
       tilt = lerp(0.32, lerp(s[3], s[4], t), k);
       open = 1 - 0.45 * Math.sin(Math.PI * clamp(age / len, 0, 1)) * k;
       ghost = age < len && (sw.type === 'drive' || sw.type === 'smash' || sw.type === 'ret' || sw.type === 'sHard' || sw.type === 'whiff');
-      return { dx, z, dw, tilt, hand, open, ghost, flashA: clamp(1 - age / 5, 0, 1) };
+      return { dx, z, dw, tilt, hand, open, ghost, flashA: clamp(1 - age / 5, 0, 1), stroke: true };
     }
     if (serving) {
       // ball in the free hand, paddle low and back for an underhand swing
@@ -900,11 +949,26 @@ export default class PickleballView {
   drawPaddle(ctx, side, now) {
     const sim = this.sim, pl = sim.p[side], f = side === 0 ? 1 : -1;
     const ps = this.pose(side, now), st = this.pads[side];
-    // ease the resting pose; a stroke is drawn exactly
-    const tgt = ps;
-    if (!st.cur || ps.flashA > 0 || ps.ghost) st.cur = { ...tgt };
+    // your paddle goes where your hand takes it – except while a stroke plays out, and it's
+    // drawn to the ball in the last instants before contact so the hit lines up
+    let tgt = ps, follow = 0;
+    const ht = side === 0 && !ps.stroke ? this.handTarget(now) : null;
+    if (ht) {
+      const reach = this.reachFor(0);
+      const w = ht.w * (reach ? clamp((reach.i - 3) / 9, 0, 1) : 1);
+      if (w > 0) {
+        const hp = this.screenToPose(pl, ht.sx, ht.sy);
+        const hand = hp.dx >= 0 ? 1 : -1;
+        // tilt with the sideways motion, lean forward as it sweeps up
+        const tilt = 0.32 * hand + clamp(ht.vx / 900, -1, 1) * 0.9;
+        const dw = clamp(-ht.vy / 1600, -0.6, 1.4);
+        tgt = { ...ps, dx: lerp(ps.dx, hp.dx, w), z: lerp(ps.z, hp.z, w), dw: lerp(ps.dw, dw, w), tilt: lerp(ps.tilt, tilt * hand, w), hand: w > 0.5 ? hand : ps.hand, ghost: ps.ghost || (w > 0.5 && Math.hypot(ht.vx, ht.vy) > 1400) };
+        follow = w;
+      }
+    }
+    if (!st.cur || ps.flashA > 0 || (ps.ghost && !follow)) st.cur = { ...tgt };
     else {
-      const a = 1 - Math.exp(-this.dtF * 16);
+      const a = 1 - Math.exp(-this.dtF * (follow ? 16 + 24 * follow : 16));
       for (const k of ['dx', 'z', 'dw', 'tilt', 'open']) st.cur[k] = lerp(st.cur[k], tgt[k], a);
       st.cur.hand = tgt.hand;
     }
@@ -924,7 +988,7 @@ export default class PickleballView {
     // motion ghosts on fast strokes
     st.hist.push({ x: c.x, y: c.y, rot, s });
     if (st.hist.length > 4) st.hist.shift();
-    if (ps.ghost && !this.reduced) {
+    if (tgt.ghost && !this.reduced) {
       for (let i = 0; i < st.hist.length - 1; i++) {
         const h = st.hist[i];
         ctx.globalAlpha = 0.12 + i * 0.08;
@@ -1156,7 +1220,7 @@ export function hud(sim) {
 export const HOW = `<div class="tip">🏓 <b>Singles pickleball</b> vs eight sea pros, each tougher than the last – lose a match and the run ends.</div>
 <div class="tip">🧮 Ladder games use <b>rally scoring</b> to 11, win by 2: every rally scores and the winner serves. Friendly games can use classic <b>side-out scoring</b> instead (only the server scores).</div>
 <div class="tip">🏓 <b>You play with the paddle.</b> Your feet move on their own, like a real player's: you run to the ball, let it bounce when the rules say so, stay behind the kitchen line to volley and move up to the net after the return.</div>
-<div class="tip">👆 <b>Swipe up to swing</b> – on the court or the pad below it. The swipe is your stroke: its <b>angle aims</b> (up-left goes left, up-right goes right), its <b>speed sets the pace</b> – a gentle swipe dinks (a drop shot from deep), a fast one drives (a smash on a high ball), an all-out flick is fastest but can sail long. <b>Scoop</b> – dip down, then sweep up – to lob. A tap plays a soft punch.</div>
+<div class="tip">👆 <b>Swipe up to swing</b> – on the court or the pad below it. The swipe is your stroke: its <b>angle aims</b> (up-left goes left, up-right goes right), its <b>speed sets the pace</b> – a gentle swipe dinks (a drop shot from deep), a fast one drives (a smash on a high ball), an all-out flick is fastest but can sail long. <b>Scoop</b> – dip down, then sweep up – to lob. A tap plays a soft punch. Your paddle follows your finger (or your mouse) as you move it, and swings with your stroke.</div>
 <div class="tip">⏱ <b>Timing:</b> a ring closes on your paddle as the ball comes in – swing as it turns green for a perfect, accurate shot. Too early and you whiff; a moment late and you hit it behind you, less cleanly.</div>
 <div class="tip">🎯 <b>Serve</b> with a swipe, underhand, diagonally into the glowing box: aim it with the swipe's angle. It must clear the kitchen – landing on the kitchen line is a fault. You have 10 seconds after the score call. Serve from the right when your score is even, the left when it's odd.</div>
 <div class="tip">⬇ <b>Two-bounce rule:</b> the return of serve and the third shot must bounce before anyone hits them. After that you may volley (hit it out of the air).</div>
