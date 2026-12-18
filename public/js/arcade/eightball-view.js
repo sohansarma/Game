@@ -10,12 +10,26 @@
 import { TW, TH, R, POCKETS, HEAD_Y, FOOT, MAX_RACKS, LIVES, groupOf, isStripe } from './eightball.js';
 import { Particles, Shake, ease, roundRect, fitCanvas, playInsets, clamp, lerp, fitText } from './fx.js';
 import { sfx, haptic } from '../audio.js';
+import { myCue, cueAids, cueShop } from './pool-cues.js';
 
 const FONT = "ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif";
 const BALL_COL = ['#f6f3ea', '#f7c900', '#1f5fe0', '#e8262b', '#6b2fc9', '#ff7a12', '#139a4d', '#8c1c2c', '#111116'];
 const colOf = (id) => BALL_COL[id > 8 ? id - 8 : id];
 const BOT_AIM_MS = 650, BOT_PULL_MS = 420, STRIKE_MS = 110;
 const IVORY = '#f7f3e8';
+const FOLLOW_MS = 380;
+const BOT_CUE = { tip: '#4a5568', fer: '#f7fafc', s0: '#e2d3b5', s1: '#9c7f55', joint: '#a0aec0', b0: '#2d3748', b1: '#0b0f17', inlay: '#cbd5e0', wrap: '#1a202c' }; // the cue follows through and fades after the strike
+/** Each rung of the ladder is played in a different hall: cloth (light → dark), rail wood, trim. */
+const VENUES = [
+  { cloth: ['#2cae7a', '#178a5c', '#0d6343'], cush: '#0e6a45', wood: ['#45230e', '#7e4623', '#5c3215'], trim: '#d9b26a' },
+  { cloth: ['#3d9be9', '#1f74c4', '#114b88'], cush: '#155a9e', wood: ['#2b1a12', '#5a3a26', '#3e2718'], trim: '#e3c07a' },
+  { cloth: ['#33b5ae', '#188a85', '#0b5d59'], cush: '#0d6a65', wood: ['#3a2a1a', '#6d5236', '#4d3a25'], trim: '#c9d6df' },
+  { cloth: ['#d2523f', '#a8352a', '#74201a'], cush: '#8a2a20', wood: ['#1b1b1f', '#3a3a42', '#26262c'], trim: '#e0e0e8' },
+  { cloth: ['#8a6ce0', '#6847c2', '#432a8c'], cush: '#4f3398', wood: ['#2a1630', '#563064', '#3b2045'], trim: '#f0c75e' },
+  { cloth: ['#3d4b6e', '#283452', '#161e33'], cush: '#202b47', wood: ['#0d0d12', '#2b2b36', '#1a1a22'], trim: '#5ee0ff' },
+  { cloth: ['#d9a43c', '#b07f22', '#7a5512'], cush: '#8f6518', wood: ['#2a0f0f', '#5e2121', '#401616'], trim: '#ffe28a' },
+  { cloth: ['#1f9e6a', '#0f6e48', '#06402a'], cush: '#0a5a3a', wood: ['#05080a', '#1d2a2a', '#0f1717'], trim: '#7cffc4' },
+];
 
 // ------------------------------------------------------------ 3D helpers (looks only)
 function rot3(v, k, a) { // Rodrigues: rotate v around unit axis k by a
@@ -56,6 +70,8 @@ export default class EightballView {
     this.mode = null;
     this.hint = '';
     this.wheelRoll = 0;
+    this.venue = VENUES[Math.min(sim.level, VENUES.length - 1)];
+    this.setCue(myCue());
     this.disp = { balls: sim.rack.table.balls.map((b) => (b.on ? [b.x, b.y] : null)) };
     this.initOrient();
     sim.record = true;
@@ -76,6 +92,8 @@ export default class EightballView {
     this.pullEvents();
     this.renderControls();
   }
+
+  setCue(cue) { this.cue = cue; this.aids = cueAids(cue); }
 
   destroy() {
     this.destroyed = true;
@@ -133,20 +151,28 @@ export default class EightballView {
     const outer = () => roundRect(ctx, x0 - rail, y0 - rail, cw + rail * 2, ch + rail * 2, rail * 1.1);
     // shadow under the table
     ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.75)'; ctx.shadowBlur = 30; ctx.shadowOffsetY = 12;
-    ctx.fillStyle = '#2a1608'; outer(); ctx.fill(); ctx.restore();
+    ctx.fillStyle = this.venue.wood[0]; outer(); ctx.fill(); ctx.restore();
     // wooden rail
     const wood = ctx.createLinearGradient(x0 - rail, 0, x0 + cw + rail, 0);
-    wood.addColorStop(0, '#45230e'); wood.addColorStop(0.06, '#7e4623'); wood.addColorStop(0.5, '#5c3215'); wood.addColorStop(0.94, '#7e4623'); wood.addColorStop(1, '#45230e');
+    const V = this.venue, [w0, w1, w2] = V.wood;
+    wood.addColorStop(0, w0); wood.addColorStop(0.06, w1); wood.addColorStop(0.5, w2); wood.addColorStop(0.94, w1); wood.addColorStop(1, w0);
     ctx.fillStyle = wood; outer(); ctx.fill();
     ctx.save(); outer(); ctx.clip();
     ctx.globalAlpha = 0.13; ctx.strokeStyle = '#1d0c03'; ctx.lineWidth = 1;
     for (let i = 0; i < 46; i++) { const yy = y0 - rail + (i / 46) * (ch + rail * 2); ctx.beginPath(); ctx.moveTo(x0 - rail, yy); ctx.bezierCurveTo(x0 + cw * 0.3, yy + 6, x0 + cw * 0.6, yy - 6, x0 + cw + rail, yy + 3); ctx.stroke(); }
     ctx.restore();
     ctx.strokeStyle = 'rgba(255,220,170,0.28)'; ctx.lineWidth = 1.2; roundRect(ctx, x0 - rail + 1, y0 - rail + 1, cw + rail * 2 - 2, ch + rail * 2 - 2, rail); ctx.stroke();
+    // inner bevel where the rail meets the cushion
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 3; ctx.strokeRect(x0 - 1.5, y0 - 1.5, cw + 3, ch + 3);
     // cloth, lit from above
     const cloth = ctx.createRadialGradient(cx, cy, 10, cx, cy, ch * 0.62);
-    cloth.addColorStop(0, '#2cae7a'); cloth.addColorStop(0.6, '#178a5c'); cloth.addColorStop(1, '#0d6343');
+    cloth.addColorStop(0, V.cloth[0]); cloth.addColorStop(0.6, V.cloth[1]); cloth.addColorStop(1, V.cloth[2]);
     ctx.fillStyle = cloth; ctx.fillRect(x0, y0, cw, ch);
+    // the hall's crest, printed faintly in the middle of the cloth
+    ctx.save(); ctx.globalAlpha = 0.09; ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = `900 ${Math.round(cw * 0.1)}px ${FONT}`; ctx.fillText('REEF POOL', cx, cy);
+    ctx.font = `${Math.round(cw * 0.16)}px ${FONT}`; ctx.fillText('🐚', cx, cy - cw * 0.16);
+    ctx.restore();
     ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, cw, ch); ctx.clip(); ctx.globalAlpha = 0.06;
     for (let i = 0; i < 1400; i++) { ctx.fillStyle = i % 2 ? '#000' : '#fff'; ctx.fillRect(x0 + (((i * 97) % 1009) / 1009) * cw, y0 + (((i * 389) % 2003) / 2003) * ch, 1, 1); }
     ctx.restore();
@@ -155,7 +181,7 @@ export default class EightballView {
     const strip = (ax, ay, bx, by, nx, ny) => {
       const l = Math.hypot(bx - ax, by - ay), dx = (bx - ax) / l, dy = (by - ay) / l;
       const p1 = [ax + nx * cu + dx * cu, ay + ny * cu + dy * cu], p2 = [bx + nx * cu - dx * cu, by + ny * cu - dy * cu];
-      ctx.fillStyle = '#0e6a45';
+      ctx.fillStyle = V.cush;
       ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p1[0], p1[1]); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = 'rgba(170,255,210,0.28)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
     };
@@ -167,8 +193,11 @@ export default class EightballView {
     strip(x0 + cw, y0 + gap, x0 + cw, y0 + ch / 2 - sideGap, -1, 0);
     strip(x0 + cw, y0 + ch / 2 + sideGap, x0 + cw, y0 + ch - gap, -1, 0);
     // sights on the rail
-    ctx.fillStyle = '#f4e6c4';
-    const dia = (x, y) => { ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4); ctx.fillRect(-2, -2, 4, 4); ctx.restore(); };
+    const dia = (x, y) => {
+      ctx.save(); ctx.translate(x, y);
+      const g = ctx.createRadialGradient(-0.8, -0.8, 0.2, 0, 0, 3); g.addColorStop(0, '#fff'); g.addColorStop(0.5, V.trim); g.addColorStop(1, 'rgba(0,0,0,0.6)');
+      ctx.fillStyle = g; ctx.rotate(Math.PI / 4); ctx.fillRect(-2.4, -2.4, 4.8, 4.8); ctx.restore();
+    };
     for (let i = 1; i < 8; i++) { if (i === 4) continue; const y = y0 + (ch * i) / 8; dia(x0 - rail / 2, y); dia(x0 + cw + rail / 2, y); }
     for (let i = 1; i < 4; i++) { const x = x0 + (cw * i) / 4; dia(x, y0 - rail / 2); dia(x, y0 + ch + rail / 2); }
     // head string + foot spot
@@ -178,6 +207,16 @@ export default class EightballView {
     // pockets: leather mouth + deep hole
     for (const p of POCKETS) {
       const px = this.tx(p.x), py = this.ty(p.y), pr = p.r * k * 0.9;
+      // metal pocket plate over the rail (a rounded cap at the corners, a half-moon at the sides)
+      ctx.save();
+      // only on the rail: the outer edge minus the cloth
+      ctx.beginPath(); roundRect(ctx, x0 - rail, y0 - rail, cw + rail * 2, ch + rail * 2, rail * 1.1); ctx.rect(x0 + cw, y0, -cw, ch); ctx.clip('evenodd');
+      const mr = pr + rail * 0.55 + 2;
+      const mg = ctx.createLinearGradient(px - mr, py - mr, px + mr, py + mr);
+      mg.addColorStop(0, '#fdfdfd'); mg.addColorStop(0.3, V.trim); mg.addColorStop(0.65, '#5b5547'); mg.addColorStop(1, '#1c1a16');
+      ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(px, py, mr, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.restore();
       ctx.fillStyle = '#1a1009'; ctx.beginPath(); ctx.arc(px, py, pr + 4, 0, Math.PI * 2); ctx.fill();
       const pg = ctx.createRadialGradient(px, py - pr * 0.3, 1, px, py, pr);
       pg.addColorStop(0, '#000'); pg.addColorStop(0.8, '#050506'); pg.addColorStop(1, '#2a2a2e');
@@ -235,14 +274,26 @@ export default class EightballView {
       if (this.inBox(p, this.powerBox, 10)) { this.mode = 'power'; this.powerY0 = p.y; this.power = 0; return; }
       if (Math.hypot(p.x - this.spinBtn.x, p.y - this.spinBtn.y) < this.spinBtn.r + 10) { this.spinOpen = true; sfx.tap(); return; }
       if (this.inBox(p, this.wheelBox, 8)) { this.mode = 'fine'; this.fineY = p.y; return; }
-      this.mode = 'aim'; this.aimAt(this.toWorld(p)); return;
+      // aiming: a tap points the cue at that spot; a drag turns it smoothly with your finger
+      this.mode = 'aim'; this.aimStart = p; this.aimMoved = false; this.aimPrev = this.fingerAngle(p); return;
     }
     if (this.myPlace) { this.mode = 'place'; this.pointer = this.toWorld(p); }
   }
   pointerMove(e) {
     if (!this.mode) return;
     const p = this.local(e);
-    if (this.mode === 'aim' && this.myAim) this.aimAt(this.toWorld(p));
+    if (this.mode === 'aim' && this.myAim) {
+      if (!this.aimMoved && Math.hypot(p.x - this.aimStart.x, p.y - this.aimStart.y) < 6) return;
+      this.aimMoved = true;
+      const a = this.fingerAngle(p);
+      let d = a - this.aimPrev;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      this.aimPrev = a;
+      // close to the cue ball a finger sweeps through big angles: slow the cue down there
+      const c = this.cueBall(), dist = c ? Math.hypot(p.x - this.tx(c.x), p.y - this.ty(c.y)) : 200;
+      this.turn(d * clamp(dist / 160, 0.25, 1));
+    }
     else if (this.mode === 'fine' && this.myAim) { this.turn((p.y - this.fineY) * 0.0016); this.wheelRoll += p.y - this.fineY; this.fineY = p.y; }
     else if (this.mode === 'power' && this.myAim) {
       const pw = clamp((p.y - this.powerY0) / (this.powerBox.h * 0.9), 0, 1);
@@ -255,6 +306,7 @@ export default class EightballView {
     if (!this.mode) return;
     const m = this.mode;
     this.mode = null;
+    if (m === 'aim' && !this.aimMoved && this.myAim) { this.aimAt(this.toWorld(this.local(e))); sfx.tap(); return; }
     if (m === 'power') {
       if (this.power >= 0.03 && this.myAim) this.fire(this.power);
       else this.power = 0;
@@ -270,9 +322,15 @@ export default class EightballView {
     const dx = (p.x - c.x) / c.r, dy = (p.y - c.y) / c.r;
     if (Math.hypot(dx, dy) > 1.25) { if (down) this.spinOut = true; return; } // a tap outside closes the picker
     this.spinOut = false;
-    let x = dx, y = -dy; const l = Math.hypot(x, y); if (l > 0.8) { x *= 0.8 / l; y *= 0.8 / l; }
+    const lim = this.aids.spin;
+    let x = dx, y = -dy; const l = Math.hypot(x, y); if (l > lim) { x *= lim / l; y *= lim / l; }
     this.spin = [Math.abs(x) < 0.1 ? 0 : x, Math.abs(y) < 0.1 ? 0 : y];
     if (down) sfx.tap();
+  }
+  /** Angle of a screen point around the cue ball. */
+  fingerAngle(p) {
+    const c = this.cueBall();
+    return c ? Math.atan2(p.y - this.ty(c.y), p.x - this.tx(c.x)) : 0;
   }
   aimAt(p) {
     const c = this.cueBall();
@@ -291,10 +349,11 @@ export default class EightballView {
   fire(power) {
     if (!this.myAim) return;
     const [ux, uy] = this.aim;
-    const res = this.sim.shoot(Math.round(ux * 10000), Math.round(uy * 10000), Math.max(1, Math.round(power * 1000)), Math.round(this.spin[0] * 100), Math.round(this.spin[1] * 100));
+    const res = this.sim.shoot(Math.round(ux * 10000), Math.round(uy * 10000), Math.max(1, Math.round(power * this.aids.power * 1000)), Math.round(this.spin[0] * 100), Math.round(this.spin[1] * 100));
     if (!res) { sfx.bad(); this.power = 0; return; }
     haptic(15);
     this.strike = { t0: performance.now(), from: power, aim: this.aim.slice() };
+    this.follow = { t0: performance.now() + STRIKE_MS, aim: this.aim.slice(), at: this.cueBall(), power };
     this.power = 0;
     this.hooks.onChange?.(this.sim);
     this.pullEvents();
@@ -312,12 +371,13 @@ export default class EightballView {
       const retry = this.rack.winner === 1;
       this.controls.innerHTML = `<div class="pl-controls"><button class="btn green pl-next" data-a="next">${retry ? `Try again vs ${bot} ▶` : `Next: ${bot} ▶`}</button></div>`;
     } else if (this.myAim) {
-      this.controls.innerHTML = '<div class="pl-controls"><div class="pl-note">Drag to aim · pull the cue on the left down, let go to shoot</div></div>';
+      this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">Drag to turn the cue · tap to point it · pull the cue on the left down to shoot</div><button class="btn sm ghost pl-cue" data-a="cue" aria-label="Change cue">🎱 ${this.cue.name}</button></div>`;
     } else if (this.myPlace) {
       this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">${this.rack.breakShot ? '🎱 Drag the cue ball behind the line and let go' : '✋ Ball in hand · drag it anywhere and let go'}</div></div>`;
     } else {
       this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">${this.sim.over ? '' : this.botAnim || (this.playing && this.playing.side === 1) ? `${bot} is shooting…` : this.rack.turn === 1 && this.rack.winner < 0 ? `${bot} is lining up…` : ''}</div></div>`;
     }
+    for (const b of this.controls.querySelectorAll('[data-a="cue"]')) b.onclick = async () => { await cueShop(); if (!this.destroyed) { this.setCue(myCue()); this.spin = this.spin.map((v) => clamp(v, -this.aids.spin, this.aids.spin)); this._ck = ''; this.renderControls(); } };
     for (const b of this.controls.querySelectorAll('[data-a="next"]')) b.onclick = () => { if (this.sim.nextRack()) { this.pullEvents(); this._ck = ''; this.renderControls(); } };
   }
 
@@ -327,6 +387,8 @@ export default class EightballView {
     if (e.t === 'rack') {
       d.balls = e.balls.map((b) => (b[2] ? [b[0], b[1]] : null));
       this.initOrient();
+      const v = VENUES[Math.min(e.n - 1, VENUES.length - 1)];
+      if (v !== this.venue) { this.venue = v; this.prerender(); }
       this.banner = { text: e.retry ? `Rematch · ${'❤️'.repeat(e.lives)}` : `Rack ${e.n} of ${MAX_RACKS}`, sub: `${e.bot.icon} ${e.bot.name}${e.breaker === 1 ? ' breaks' : ' · you break'}`, t0: now, dur: 1800 };
       sfx.shuffle();
       this.wait = 500;
@@ -512,11 +574,11 @@ export default class EightballView {
       const b = this.disp.balls[hit.ball];
       let nx = b[0] - ex, ny = b[1] - ey; const nl = Math.hypot(nx, ny) || 1; nx /= nl; ny /= nl;
       const dot = ux * nx + uy * ny;
-      const guide = (this.sim.level >= 6 ? 120 : this.sim.level >= 4 ? 220 : 380) * (0.35 + 0.65 * dot); // the top bots give you less help
+      const guide = (this.sim.level >= 6 ? 120 : this.sim.level >= 4 ? 220 : 380) * this.aids.guide * (0.35 + 0.65 * dot); // the top bots give you less help; the cue's Aim stretches it
       ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(this.tx(b[0] + nx * R), this.ty(b[1] + ny * R)); ctx.lineTo(this.tx(b[0] + nx * (R + guide)), this.ty(b[1] + ny * (R + guide))); ctx.stroke();
       let tx = ux - dot * nx, ty = uy - dot * ny; const tl = Math.hypot(tx, ty);
-      if (tl > 0.05 && this.sim.level < 7) { tx /= tl; ty /= tl; ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(this.tx(ex + tx * R), this.ty(ey + ty * R)); ctx.lineTo(this.tx(ex + tx * 160 * (1 - dot)), this.ty(ey + ty * 160 * (1 - dot))); ctx.stroke(); }
+      if (tl > 0.05 && this.sim.level < 7) { tx /= tl; ty /= tl; ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(this.tx(ex + tx * R), this.ty(ey + ty * R)); ctx.lineTo(this.tx(ex + tx * 160 * this.aids.guide * (1 - dot)), this.ty(ey + ty * 160 * this.aids.guide * (1 - dot))); ctx.stroke(); }
     }
     ctx.restore();
   }
@@ -580,10 +642,12 @@ export default class EightballView {
   }
 
   /** The cue: chalked tip, ferrule, maple shaft, joint, dark butt with inlays. `gap` = tip distance from the cue ball (world units). */
-  cueStick(ctx, c, aim, gap) {
+  cueStick(ctx, c, aim, gap, alpha = 1, look = this.cue.c) {
     const [ux, uy] = aim;
+    const L = look;
     const k = this.k, len = Math.min(TH * 0.95, 1750) * k;
     ctx.save();
+    ctx.globalAlpha = alpha;
     ctx.translate(this.tx(c.x - ux * (R + gap)), this.ty(c.y - uy * (R + gap)));
     ctx.rotate(Math.atan2(-uy, -ux)); // +x runs from the tip to the butt
     const w0 = Math.max(2.4, 9 * k), w1 = Math.max(5.5, 26 * k);
@@ -591,14 +655,15 @@ export default class EightballView {
     const seg = (a, b, fill) => { ctx.fillStyle = fill; ctx.beginPath(); ctx.moveTo(a * len, -half(a)); ctx.lineTo(b * len, -half(b)); ctx.lineTo(b * len, half(b)); ctx.lineTo(a * len, half(a)); ctx.closePath(); ctx.fill(); };
     const shade = (b, c0, c1) => { const g = ctx.createLinearGradient(0, -half(b), 0, half(b)); g.addColorStop(0, c1); g.addColorStop(0.35, c0); g.addColorStop(1, c1); return g; };
     ctx.save(); ctx.translate(5, 8); ctx.globalAlpha = 0.28; seg(0, 1, '#000'); ctx.restore(); // shadow on the cloth
-    seg(0, 0.008, '#3d8bd9');
-    seg(0.008, 0.03, shade(0.03, '#fbf6e6', '#cfc6ad'));
-    seg(0.03, 0.62, shade(0.62, '#f3d7a0', '#b98a4a'));
-    seg(0.62, 0.64, shade(0.64, '#ececf2', '#8d8d96'));
-    seg(0.64, 1, shade(1, '#3d1f0f', '#120904'));
-    ctx.fillStyle = '#e9c46a';
-    for (let i = 0; i < 4; i++) { const a = 0.7 + i * 0.05; ctx.beginPath(); ctx.moveTo(a * len, 0); ctx.lineTo((a + 0.02) * len, -half(a) * 0.7); ctx.lineTo((a + 0.04) * len, 0); ctx.lineTo((a + 0.02) * len, half(a) * 0.7); ctx.closePath(); ctx.fill(); }
-    seg(0.93, 0.95, '#e9c46a');
+    seg(0, 0.008, L.tip);
+    seg(0.008, 0.03, shade(0.03, L.fer, '#bdb59e'));
+    seg(0.03, 0.62, shade(0.62, L.s0, L.s1));
+    seg(0.62, 0.64, shade(0.64, L.joint, '#55555e'));
+    seg(0.64, 1, shade(1, L.b0, L.b1));
+    seg(0.8, 0.9, shade(0.9, L.wrap, '#000'));
+    ctx.fillStyle = L.inlay;
+    for (let i = 0; i < 2; i++) { const a = 0.68 + i * 0.05; ctx.beginPath(); ctx.moveTo(a * len, 0); ctx.lineTo((a + 0.02) * len, -half(a) * 0.7); ctx.lineTo((a + 0.04) * len, 0); ctx.lineTo((a + 0.02) * len, half(a) * 0.7); ctx.closePath(); ctx.fill(); }
+    seg(0.93, 0.95, L.inlay);
     seg(0.985, 1, '#111');
     ctx.restore();
   }
@@ -617,11 +682,17 @@ export default class EightballView {
         const a = lerp(a0, a1, e); aim = [Math.cos(a), Math.sin(a)];
       } else if (t < b.aimMs + b.pullMs) gap = 14 + ease.outCubic((t - b.aimMs) / b.pullMs) * 170 * b.pow;
       else gap = lerp(14 + 170 * b.pow, -6, clamp((t - b.aimMs - b.pullMs) / STRIKE_MS, 0, 1));
-      this.cueStick(ctx, c, aim, gap);
+      this.cueStick(ctx, c, aim, gap, 1, BOT_CUE);
     } else if (this.strike) {
       const t = clamp((now - this.strike.t0) / STRIKE_MS, 0, 1);
       this.cueStick(ctx, c, this.strike.aim, lerp(14 + 170 * this.strike.from, -6, ease.outCubic(t)));
     } else if (this.myAim) this.cueStick(ctx, c, this.aim, 14 + 170 * this.power);
+    else if (this.follow) {
+      // follow-through: the cue carries on a little past where the ball was, then fades away
+      const f = this.follow, t = (now - f.t0) / FOLLOW_MS;
+      if (t >= 1 || !f.at) this.follow = null;
+      else if (t > 0) this.cueStick(ctx, f.at, f.aim, lerp(-6, -10 - 40 * f.power, ease.outCubic(Math.min(1, t * 2))), 1 - ease.outCubic(t));
+    }
   }
 
   // ------------------------------------------------------------ controls drawn on the table's edges
@@ -682,7 +753,7 @@ export default class EightballView {
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(c.x - c.r, c.y); ctx.lineTo(c.x + c.r, c.y); ctx.moveTo(c.x, c.y - c.r); ctx.lineTo(c.x, c.y + c.r); ctx.stroke();
-    ctx.beginPath(); ctx.arc(c.x, c.y, c.r * 0.8, 0, Math.PI * 2); ctx.setLineDash([4, 5]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(c.x, c.y, c.r * this.aids.spin, 0, Math.PI * 2); ctx.setLineDash([4, 5]); ctx.stroke(); ctx.setLineDash([]);
     ctx.fillStyle = '#e8262b'; ctx.beginPath(); ctx.arc(c.x + this.spin[0] * c.r, c.y - this.spin[1] * c.r, 10, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
     ctx.font = `800 13px ${FONT}`; ctx.fillStyle = 'rgba(255,255,255,0.85)';
@@ -772,7 +843,8 @@ export function hud(sim) {
 }
 
 export const HOW = `<div class="tip">🎱 <b>8-ball:</b> pocket all your balls (solids 1–7 or stripes 9–15 – whichever you pot first), then sink the <b>8</b> to win the rack.</div>
-<div class="tip">🎯 <b>Drag</b> anywhere on the table to aim: the line shows the ball you'll hit and where it goes. Roll the <b>FINE</b> wheel on the right for tiny adjustments.</div>
+<div class="tip">🎯 <b>Drag</b> anywhere on the table and the cue turns with your finger (slower near the cue ball, for precision); <b>tap</b> a spot to point straight at it. Roll the <b>FINE</b> wheel on the right for tiny adjustments.</div>
+<div class="tip">🎱 <b>Cues:</b> tap the cue button under the table to open the rack. Each cue trades <b>Aim</b> (guide length), <b>Force</b> (hardest hit) and <b>Spin</b> (how far off-centre you can strike). Every hall on the ladder has its own table.</div>
 <div class="tip">💪 <b>Pull the cue</b> on the left edge down – further is harder – and <b>let go</b> to shoot. Slide back up to the top to cancel.</div>
 <div class="tip">🌀 Tap the <b>cue ball</b> in the top corner for spin: hit high for <b>follow</b>, low for <b>draw</b> (back spin), left/right to bend the bounce off cushions.</div>
 <div class="tip">❌ <b>Fouls</b> give your opponent <b>ball in hand</b>: scratching, hitting the wrong ball first (the aim turns red), missing everything, or no ball touching a cushion after contact. Sink the 8 early and you lose the rack!</div>

@@ -2237,6 +2237,7 @@ async function arcadeMenu(id) {
       ...(id === 'chess' ? [{ label: `🧩 Daily puzzle${load().chessPuzzles?.days?.[dayKey()] ? ' ✓' : ''}`, value: 'pz-daily', cls: 'green' }, { label: '🧩 Practice puzzles', value: 'pz-more', cls: 'blue' }, { label: '🤖 Play a sea-creature bot', value: 'cpu', cls: 'blue' }, { label: '👥 Pass & play · 2 players', value: 'party', cls: 'blue' }] : []),
       ...(id === 'bluff' ? [{ label: '🌐 Play online with friends', value: 'online', cls: 'blue' }, { label: '👥 Pass & play · 2–4 players', value: 'party', cls: 'blue' }] : []),
       ...(id === 'carrom' ? [{ label: '👥 Pass & play · 2 players', value: 'local-carrom', cls: 'blue' }] : []),
+      ...(id === 'eightball' ? [{ label: '🎱 Cue rack', value: 'cues', cls: 'blue' }] : []),
       ...(id === 'eels' ? [2, 3, 4].map((n) => ({ label: `👥 Pass & play · ${n} players`, value: `local-${n}`, cls: 'blue' })) : []),
       ...(id === 'tictac' ? [{ label: '👥 Pass & play · classic', value: 'local', cls: 'blue' }, { label: '👥 Pass & play · fading shells', value: 'local-fade', cls: 'blue' }] : []),
       ...(g.board ? [{ label: '🌐 Play a friend online', value: 'friend', cls: 'blue' }] : []),
@@ -2249,6 +2250,7 @@ async function arcadeMenu(id) {
   else if (r === 'daily') playArcade(id, { daily: true });
   else if (r === 'lb') showLeaderboard(id + 'Daily');
   else if (r === 'how') { await arcadeHow(id); arcadeMenu(id); }
+  else if (r === 'cues') { const { cueShop } = await import('./arcade/pool-cues.js'); await cueShop(); arcadeMenu(id); }
   else if (r === 'friend') versusMenu(id);
   else if (r === 'online') bluffOnlineMenu();
   else if (r === 'cpu') (id === 'chess' ? chessSetup() : ludoVsComputer());

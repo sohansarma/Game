@@ -1116,3 +1116,22 @@ body:has(.screen.immersive.active) #toasts { top: 40%; }
 @keyframes pop-in { from { transform: scale(.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 .quiz-review { text-align: left; max-height: 120px; overflow-y: auto; }
 .quiz-review div { margin-top: 4px; }
+/* Reef Pool cue button + cue rack */
+.pl-controls:has(.pl-cue) { flex-direction: row; justify-content: center; gap: 8px; }
+.pl-controls:has(.pl-cue) .pl-note { flex: 1; font-size: .74rem; text-align: left; }
+.pl-cue { flex: none; white-space: nowrap; font-size: .78rem; padding: 6px 10px; }
+.cue-list { display: flex; flex-direction: column; gap: 8px; max-height: 52vh; overflow-y: auto; padding: 2px; }
+.cue-card { display: grid; grid-template-columns: 1fr auto; grid-template-areas: 'art art' 'meta price' 'stats stats'; gap: 6px 10px; align-items: center; text-align: left; padding: 10px 12px; border-radius: 16px; border: 2px solid rgba(255,255,255,.12); background: rgba(255,255,255,.06); color: inherit; cursor: pointer; }
+.cue-card.on { border-color: #7cff9b; background: rgba(124,255,155,.1); }
+.cue-art { grid-area: art; height: 12px; border-radius: 0 6px 6px 0; clip-path: polygon(0 35%, 100% 0, 100% 100%, 0 65%);
+  background: linear-gradient(90deg, var(--tip) 0 1.2%, var(--fer) 1.2% 4%, var(--s0) 4% 35%, var(--s1) 35% 62%, var(--joint) 62% 64.5%, var(--b0) 64.5% 70%, var(--inlay) 70% 72%, var(--b0) 72% 80%, var(--wrap) 80% 90%, var(--inlay) 90% 92%, var(--b1) 92% 100%);
+  box-shadow: inset 0 -3px 4px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.35); }
+.cue-meta { grid-area: meta; display: flex; flex-direction: column; }
+.cue-meta small { opacity: .75; font-size: .75rem; }
+.cue-price { grid-area: price; font-weight: 900; font-size: .85rem; color: #ffe27a; }
+.cue-card.on .cue-price { color: #7cff9b; }
+.cue-stats { grid-area: stats; display: flex; gap: 10px; flex-wrap: wrap; }
+.cue-stat { display: flex; align-items: center; gap: 5px; font-size: .72rem; font-weight: 800; opacity: .9; }
+.cue-stat i { display: flex; gap: 2px; }
+.cue-stat b { width: 9px; height: 9px; border-radius: 2px; background: rgba(255,255,255,.15); }
+.cue-stat b.on { background: linear-gradient(#ffe27a, #f5a623); }
