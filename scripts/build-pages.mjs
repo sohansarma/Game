@@ -60,13 +60,39 @@ const INTRO = {
   pickleball: 'Pickleball with the real rules (two-bounce rule, kitchen, side-out or rally scoring) against eight sea pros.',
 };
 
+/** What people in the US, UK and elsewhere type into search for each game:
+ *  `q` goes in the page title, `aka` lists the other names the game goes by
+ *  (UK and US names differ for several), `genre` feeds the structured data. */
+const SEO = {
+  chess: { q: 'Chess Online Free – vs Computer or Friends', aka: 'Chess vs computer, chess puzzles, two-player chess', genre: 'Board game' },
+  ludo: { q: 'Ludo Online Free – vs Bots or Friends', aka: 'Ludo, a cross-and-circle race game for 2–4 players', genre: 'Board game' },
+  bluff: { q: 'Bluff Card Game Online Free (Cheat / I Doubt It)', aka: 'Cheat (UK), I Doubt It, Bluff', genre: 'Card game' },
+  stack: { q: 'Stack Tower Game Online Free', aka: 'Stacker, tower stacking game, block stack', genre: 'Arcade' },
+  tictac: { q: 'Tic-Tac-Toe Online Free (Noughts and Crosses)', aka: 'Noughts and crosses (UK), tic-tac-toe (US), XO', genre: 'Board game' },
+  eels: { q: 'Snakes and Ladders Online Free', aka: 'Snakes and ladders, chutes and ladders style race to 100', genre: 'Board game' },
+  quiz: { q: 'Trivia Quiz Online Free – General Knowledge', aka: 'Pub quiz, general knowledge quiz, trivia game', genre: 'Trivia' },
+  words: { q: 'Vocabulary Quiz Online Free – Learn New Words', aka: 'Word meaning quiz, vocabulary builder, SAT and GCSE style word practice', genre: 'Word game' },
+  solitaire: { q: 'Solitaire Online Free – Classic Klondike', aka: 'Klondike solitaire, patience (UK), card solitaire', genre: 'Card game' },
+  wordreef: { q: 'Word Puzzle Game Online Free – Swipe Letters', aka: 'Word search, letter swipe, word connect', genre: 'Word game' },
+  carrom: { q: 'Carrom Board Game Online Free', aka: 'Carrom, carom board, finger billiards', genre: 'Board game' },
+  teenpatti: { q: 'Teen Patti Online Free (3 Card Brag) – No Real Money', aka: 'Three card brag (UK), flash, flush', genre: 'Card game' },
+  reefrush: { q: 'Colour Match Card Game Online Free', aka: 'Crazy eights style shedding card game', genre: 'Card game' },
+  slicesplash: { q: 'Fruit Slicing Game Online Free', aka: 'Fruit slice, swipe-to-slice arcade game', genre: 'Arcade' },
+  eightball: { q: '8 Ball Pool Online Free – vs Computer', aka: 'Eight-ball, pool, billiards', genre: 'Sports' },
+  shadowtide: { q: 'Fighting Game Online Free – Silhouette Duels', aka: 'One-on-one fighting game, shadow fight style duels', genre: 'Fighting' },
+  pickleball: { q: 'Pickleball Game Online Free – Real Rules', aka: 'Pickleball, paddle sport game', genre: 'Sports' },
+};
+
+/** A <script type="application/ld+json"> block (escaped so it can't close the tag). */
+const ld = (obj) => `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, '\\u003c')}</script>`;
+
 // Cloudflare serves about.html at /about (and redirects the .html address), so
 // canonical links and the sitemap use the clean form.
 const clean = (file) => file.replace(/index\.html$/, '').replace(/\.html$/, '');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const NAV = [['/games/', 'Games'], ['/about.html', 'About'], ['/contact.html', 'Contact'], ['/privacy.html', 'Privacy']];
 
-function page({ file, title, description, body, depth = 0, current = '' }) {
+function page({ file, title, description, body, depth = 0, current = '', head = '' }) {
   const url = SITE + '/' + clean(file);
   const up = depth ? '../' : '';
   return `<!doctype html>
@@ -83,7 +109,9 @@ ${AD_CLIENT ? `<meta name="google-adsense-account" content="${AD_CLIENT}">\n` : 
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${url}">
 <meta property="og:image" content="${SITE}/icons/og.png">
-<link rel="icon" href="${up}icons/icon.svg" type="image/svg+xml">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="${SITE}/icons/og.png">
+${head ? head + '\n' : ''}<link rel="icon" href="${up}icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="${up}icons/apple-touch-icon.png">
 <meta name="theme-color" content="#071a33">
 <link rel="stylesheet" href="${up}css/pages.css">
@@ -117,18 +145,42 @@ for (const g of ARCADE) {
   }
   if (!how) throw new Error(`No "How to play" text for ${g.id}: add it to EXTRA_HOW in scripts/build-pages.mjs`);
   if (!INTRO[g.id]) throw new Error(`No intro for ${g.id}: add it to INTRO in scripts/build-pages.mjs`);
+  if (!SEO[g.id]) throw new Error(`No search title for ${g.id}: add it to SEO in scripts/build-pages.mjs`);
   games.push({ ...g, how });
 }
 
 for (const g of games) {
+  const seo = SEO[g.id];
+  const url = `${SITE}/games/${g.id}`;
+  const description = `${INTRO[g.id]} Free to play in your browser on Tidepop: no download, no sign-up.`;
   add(`games/${g.id}.html`, page({
     file: `games/${g.id}.html`, depth: 1, current: '/games/',
-    title: `${g.title} – how to play | Tidepop`,
-    description: `${INTRO[g.id]} Free to play in your browser on Tidepop.`,
+    title: `Play ${seo.q} | Tidepop`,
+    description,
+    head: ld({
+      '@context': 'https://schema.org',
+      '@graph': [
+        {
+          '@type': 'VideoGame', name: g.title, url, description, genre: seo.genre, alternateName: seo.aka,
+          image: `${SITE}/icons/og.png`, inLanguage: 'en', isAccessibleForFree: true,
+          gamePlatform: ['Web browser', 'Android', 'iOS'], applicationCategory: 'GameApplication', operatingSystem: 'Any',
+          playMode: ['SinglePlayer', 'MultiPlayer'],
+          offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+          publisher: { '@type': 'Organization', name: 'Tidepop', url: SITE + '/' },
+        },
+        {
+          '@type': 'BreadcrumbList', itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Games', item: `${SITE}/games/` },
+            { '@type': 'ListItem', position: 2, name: g.title, item: url },
+          ],
+        },
+      ],
+    }),
     body: `
 <p class="muted"><a href="/games/">All games</a> › ${esc(g.title)}</p>
 <h1>${g.icon} ${esc(g.title)}</h1>
 <p class="lead">${esc(INTRO[g.id])}</p>
+<p class="muted">Also known as: ${esc(seo.aka)}.</p>
 <a class="play" href="/#play-${g.id}">▶ Play ${esc(g.title)} free</a>
 <h2>How to play</h2>
 ${g.how.trim()}
@@ -145,7 +197,7 @@ ${g.how.trim()}
 
 add('games/index.html', page({
   file: 'games/index.html', depth: 1, current: '/games/',
-  title: 'All games – Tidepop',
+  title: 'Free Online Games – No Download, Play in Your Browser | Tidepop',
   description: `Every game on Tidepop, with how-to-play guides: ${games.map((g) => g.title).join(', ')} and Shell Swap.`,
   body: `
 <h1>All games</h1>
@@ -357,7 +409,7 @@ add('privacy.html', page({
 const urls = ['', 'games/', ...games.map((g) => `games/${g.id}.html`), 'about.html', 'contact.html', 'privacy.html', 'terms.html'];
 add('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.map((u) => `  <url><loc>${SITE}/${clean(u)}</loc></url>`).join('\n')}
+${urls.map((u) => `  <url><loc>${SITE}/${clean(u)}</loc><lastmod>${UPDATED}</lastmod></url>`).join('\n')}
 </urlset>
 `);
 
