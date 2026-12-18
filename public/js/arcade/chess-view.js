@@ -12,6 +12,7 @@ import { pieceSprite } from './chess-pieces.js';
 import { sfx, haptic } from '../audio.js';
 import { woodTexture, softShadow } from './table.js';
 import { fitText } from './fx.js';
+import { ladderMove } from './chess-ai.js';
 
 const LIGHT = '#f0d9b5', DARK = '#b58863';
 const START_COUNT = { p: 8, n: 2, b: 2, r: 2, q: 1 };
@@ -59,7 +60,8 @@ export default class ChessView {
   }
 
   get game() {
-    return this.sim.game;
+    // between ladder games the finished game stays on show for a moment
+    return this.hold?.game || this.sim.game;
   }
   get bottomSide() {
     return this.flip ? 'b' : 'w';
@@ -76,7 +78,7 @@ export default class ChessView {
     this.H = rect.height;
     this.barH = 56;
     const avail = Math.min(rect.width - 8, rect.height - this.barH * 2 - 16);
-    this.frame = Math.max(14, Math.round(avail * 0.05));
+    this.frame = Math.max(11, Math.round(avail * 0.035));
     const size = Math.floor((avail - this.frame * 2) / 8) * 8;
     this.cell = size / 8;
     this.size = size;
@@ -109,9 +111,9 @@ export default class ChessView {
       const [x, y] = local(e);
       if (this.promo) return this.pickPromotion(x, y);
       const i = this.squareAt(x, y);
-      if (i >= 0 && this.thinking && this.sim.botSide && !this.sim.over) {
-        const p = this.game.board[i];
-        const mineSide = this.sim.botSide === 'w' ? 'b' : 'w';
+      if (i >= 0 && this.thinking && !this.holding && (this.sim.botSide || this.sim.ladderState) && !this.sim.over) {
+        const p = (this.shown || this.game.board)[i];
+        const mineSide = this.sim.botSide ? (this.sim.botSide === 'w' ? 'b' : 'w') : this.sim.mySide;
         if (this.premove?.from !== undefined && this.premove.to === undefined && i !== this.premove.from && !(p && colorOf(p) === mineSide)) { this.premove.to = i; sfx.tap(); return; }
         if (p && colorOf(p) === mineSide) { this.premove = { from: i }; sfx.tap(); return; }
         this.premove = null; // tap elsewhere cancels it
@@ -208,6 +210,7 @@ export default class ChessView {
     const preview = this.game.clone();
     const hm = preview.play(uci);
     if (!hm) { sfx.bad(); return; }
+    if (this.sim.ladderState && !preview.result()) { this.submitLadder(uci, before, preview, hm, dropped); return; }
     const res = this.sim.move(uci);
     if (!res.ok) { sfx.bad(); return; }
     haptic(10);
@@ -225,10 +228,35 @@ export default class ChessView {
     });
   }
 
+  /** Ranked ladder: show your move at once while the bot thinks in a worker (no frozen board). */
+  async submitLadder(uci, before, preview, hm, dropped) {
+    this.thinking = true;
+    haptic(10);
+    const st = this.sim.ladderState();
+    const job = ladderMove([...st.ucis, uci], st.level, st.s);
+    const t0 = performance.now();
+    this.animate(before, hm, preview.board, dropped, () => { this.shown = preview.board.slice(); this.renderControls(); });
+    this.renderControls();
+    const pre = await job;
+    while (this.anim && !this.destroyed) await new Promise((r) => setTimeout(r, 30));
+    const wait = (this.reduced ? 120 : 320) - (performance.now() - t0);
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    if (this.destroyed) return;
+    const res = this.sim.move(uci, pre);
+    if (!res.ok) { this.thinking = false; this.shown = this.game.board.slice(); sfx.bad(); this.renderControls(); return; }
+    this.afterHalfMove(res, preview);
+    this.thinking = false;
+    this.animate(preview.board, res.ai, res.end ? this.boardBeforeReset(preview, res.ai) : this.game.board.slice(), false, () => {
+      this.afterHalfMove(res, null, true);
+      this.firePremove();
+    });
+  }
+
   // when the ladder starts a new game, show the final position of the old one first
   boardBeforeReset(preview, ai) {
     const g = preview.clone();
     g.play(ai.uci || name(ai.from) + name(ai.to) + (ai.promo || ''));
+    this.pendingFinal = g;
     return g.board.slice();
   }
 
@@ -288,18 +316,22 @@ export default class ChessView {
     if (roundOver && !this.sim.over) {
       const won = res.end.winner && res.end.winner === this.sim.mySide;
       won ? sfx.win() : res.end.winner ? sfx.lose() : sfx.coin();
+      const fin = this.pendingFinal || preview;
+      this.hold = fin ? { game: fin, end: res.end, won, t0: performance.now() } : null;
+      this.pendingFinal = null;
       this.hooks.onRound?.(res.end, this.sim);
       this.thinking = true;
       this.renderControls();
       setTimeout(() => {
         if (this.destroyed) return;
+        this.hold = null;
         this.thinking = false;
         this.shown = this.game.board.slice();
         const h = this.game.history[this.game.history.length - 1];
         this.lastMove = h ? [sqIndex(h.uci.slice(0, 2)), sqIndex(h.uci.slice(2, 4))] : null;
         this.renderControls();
         this.hooks.onChange?.(this.sim);
-      }, this.reduced ? 400 : 1800);
+      }, this.reduced ? 900 : 2600);
       return;
     }
     if (!preview || final) this.shown = this.game.board.slice();
@@ -345,7 +377,7 @@ export default class ChessView {
         else if (a === 'hint') {
           // the hint thinks in the worker, so the board never freezes
           b.disabled = true;
-          const done = (h) => { b.disabled = false; if (h) { this.hint = [sqIndex(h.slice(0, 2)), sqIndex(h.slice(2, 4))]; sfx.special(); } };
+          const done = (h) => { b.disabled = false; if (h) { this.hint = h.length === 2 ? [sqIndex(h)] : [sqIndex(h.slice(0, 2)), sqIndex(h.slice(2, 4))]; sfx.special(); } };
           if (s.hintAsync) s.hintAsync().then(done); else done(s.hint());
         }
         else if (a === 'draw') this.hooks.onDraw?.();
@@ -453,19 +485,30 @@ export default class ChessView {
     // legal-move markers
     for (const t of this.targets) {
       const [x, y] = this.xy(t);
-      ctx.fillStyle = 'rgba(20,60,25,0.42)';
+      // dark green with a pale rim: readable on light and dark squares alike
+      ctx.fillStyle = 'rgba(16,70,28,0.6)';
+      ctx.strokeStyle = 'rgba(255,250,230,0.55)';
+      ctx.lineWidth = 1.5;
       if (board[t]) {
         ctx.beginPath();
         ctx.arc(x + C / 2, y + C / 2, C * 0.48, 0, Math.PI * 2);
-        ctx.arc(x + C / 2, y + C / 2, C * 0.39, 0, Math.PI * 2, true);
+        ctx.arc(x + C / 2, y + C / 2, C * 0.38, 0, Math.PI * 2, true);
         ctx.fill();
       } else {
         ctx.beginPath();
-        ctx.arc(x + C / 2, y + C / 2, C * 0.15, 0, Math.PI * 2);
+        ctx.arc(x + C / 2, y + C / 2, C * 0.17, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
       }
     }
-    if (this.hint) this.arrow(this.hint[0], this.hint[1], 'rgba(255,170,0,0.8)');
+    if (this.hint?.length === 2) this.arrow(this.hint[0], this.hint[1], 'rgba(255,170,0,0.8)');
+    else if (this.hint) {
+      // piece-only hint: a pulsing ring round the piece to move
+      const [hx, hy] = this.xy(this.hint[0]);
+      ctx.strokeStyle = `rgba(255,170,0,${0.55 + 0.35 * Math.sin(performance.now() / 180)})`;
+      ctx.lineWidth = C * 0.09;
+      ctx.beginPath(); ctx.arc(hx + C / 2, hy + C / 2, C * 0.44, 0, Math.PI * 2); ctx.stroke();
+    }
     // a queued premove: outlined squares (and an arrow once it has a target)
     if (this.premove) {
       const mark = (i) => { const [x, y] = this.xy(i); ctx.strokeStyle = 'rgba(80,170,255,0.95)'; ctx.lineWidth = 3; ctx.strokeRect(x + 2, y + 2, C - 4, C - 4); };
@@ -511,7 +554,8 @@ export default class ChessView {
       });
     }
     this.drawBars(now);
-    if (this.thinking) {
+    if (this.hold) this.drawHoldBanner(now);
+    if (this.thinking && !this.hold) {
       ctx.fillStyle = 'rgba(255,240,215,0.85)';
       ctx.font = '600 12px system-ui, sans-serif';
       ctx.textAlign = 'center';
@@ -536,6 +580,30 @@ export default class ChessView {
     ctx.lineTo(bx - Math.cos(ang + 0.5) * C * 0.45, by - Math.sin(ang + 0.5) * C * 0.45);
     ctx.closePath();
     ctx.fill();
+  }
+
+  /** The result of the ladder game that just ended, over the final position. */
+  drawHoldBanner(now) {
+    const ctx = this.ctx, h = this.hold, e = h.end;
+    const k = Math.min(1, (now - h.t0) / 250);
+    const left = `${e.lives} life${e.lives === 1 ? '' : 's'} left`;
+    const title = h.won ? `🏆 ${e.reason || 'You win'}!` : e.lost ? `💔 ${e.winner ? e.reason : 'Third draw'} · ${left}` : `🤝 ${e.reason || 'Draw'}`;
+    const sub = h.won ? `+${e.gained} · next: ${this.sim.opponent}` : e.lost ? `Rematch – ${this.sim.opponent} again` : `+${e.gained} · draw ${this.sim.draws}/2 on this rung – win to climb`;
+    const w = Math.min(this.size * 0.9, 300), bh = 64;
+    const x = this.ox + (this.size - w) / 2, y = this.oy + this.size / 2 - bh / 2;
+    ctx.save();
+    ctx.globalAlpha = k;
+    ctx.translate(this.ox + this.size / 2, y + bh / 2);
+    ctx.scale(0.85 + 0.15 * k, 0.85 + 0.15 * k);
+    ctx.translate(-(this.ox + this.size / 2), -(y + bh / 2));
+    ctx.fillStyle = 'rgba(20,12,6,0.9)';
+    roundRect(ctx, x, y, w, bh, 16); ctx.fill();
+    ctx.strokeStyle = h.won ? '#e2c27a' : 'rgba(255,255,255,0.3)'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
+    fitText(ctx, title, this.ox + this.size / 2, y + 24, w - 20, 19, '800 {s}px ui-rounded, system-ui, sans-serif');
+    ctx.fillStyle = '#ffe3a3';
+    fitText(ctx, sub, this.ox + this.size / 2, y + 46, w - 20, 13, '700 {s}px system-ui, sans-serif');
+    ctx.restore();
   }
 
   /** Player bars: name, captured pieces, material edge, clock. */
@@ -586,8 +654,9 @@ export default class ChessView {
   drawBar(side, y, captured, edge, now) {
     const ctx = this.ctx;
     const x = 6, w = this.W - 12, h = this.barH;
-    const toMove = this.game.turn === side && !this.sim.over;
-    const names = this.sim.names || { [this.sim.mySide || 'w']: 'You', [this.sim.mySide === 'b' ? 'w' : 'b']: this.sim.opponent ? `${this.sim.opponent}` : 'Bot' };
+    const toMove = this.game.turn === side && !this.sim.over && !this.hold;
+    const opp = this.hold ? LEVELS[Math.min(this.hold.end.level, LEVELS.length) - 1].name : this.sim.opponent;
+    const names = this.sim.names || { [this.sim.mySide || 'w']: 'You', [this.sim.mySide === 'b' ? 'w' : 'b']: opp ? `${opp}` : 'Bot' };
     const clock = this.sim.clock;
     const clockW = clock ? 96 : 0;
     const tagW = Math.min(170, w - clockW - 10);
@@ -609,12 +678,19 @@ export default class ChessView {
     ctx.font = '600 11px system-ui, sans-serif';
     ctx.fillStyle = toMove ? '#e2c27a' : 'rgba(255,255,255,0.6)';
     const colourName = side === 'w' ? 'White' : 'Black';
-    ctx.fillText(toMove ? (this.game.inCheck() ? 'in check!' : 'to move') : nm === colourName ? 'waiting' : colourName, x + kingSize + 8, y + h * 0.7);
+    const mated = (this.hold || this.sim.over) && this.game.turn === side && this.game.inCheck() && !this.game.moves().length;
+    ctx.fillText(mated ? 'checkmated' : toMove ? (this.game.inCheck() ? 'in check!' : 'to move') : nm === colourName ? 'waiting' : colourName, x + kingSize + 8, y + h * 0.7);
     // captured pieces lying on the table, overlapping like real pieces set aside
     const pc = Math.min(30, h * 0.6);
     let cx = x + tagW + 8;
     const maxX = x + w - clockW - 36 - pc; // leave room for the +N label
     const step = captured.length > 1 ? Math.min(pc * 0.62, (maxX - cx) / (captured.length - 1)) : 0;
+    if (captured.length && side === 'w') {
+      // black pieces vanish on dark wood: lay them on a pale felt strip
+      ctx.fillStyle = 'rgba(255,240,215,0.22)';
+      roundRect(ctx, cx - 4, y + h * 0.5 - pc / 2 - 2, (captured.length - 1) * step + pc + 8, pc + 4, 8);
+      ctx.fill();
+    }
     for (const t of captured) {
       softShadow(ctx, cx + pc * 0.55, y + h * 0.5 + pc * 0.38, pc * 0.32, pc * 0.1, 0.4);
       ctx.drawImage(pieceSprite(t, side !== 'w', Math.round(pc * this.dpr)), cx, y + h * 0.5 - pc / 2, pc, pc);
@@ -678,12 +754,12 @@ function roundRect(ctx, x, y, w, h, r) {
 export function hud(sim) {
   return [
     { label: 'Score', value: sim.score.toLocaleString('en-US'), big: true },
-    { label: 'Ladder', value: `🪜 ${sim.wins} win${sim.wins === 1 ? '' : 's'}` },
-    { label: 'Opponent', value: `${sim.opponent}` },
+    { label: 'Rung', value: `🪜 ${sim.aiLevel}/${LEVELS.length}` },
+    { label: 'Lives', value: `${'❤️'.repeat(Math.max(0, sim.lives))}${'🖤'.repeat(Math.max(0, 2 - sim.lives))}` },
   ];
 }
 
 export const HOW = `<div class="tip">♟️ <b>Drag</b> a piece, or <b>tap</b> it and tap a highlighted square. Dots show legal moves, rings show captures. When a pawn reaches the last rank you choose its promotion.</div>
-<div class="tip">🪜 <b>Ladder (ranked):</b> pick your colour and beat sea bots that get stronger every win: ${LEVELS.map((l) => l.name).join(' → ')}. A draw keeps your spot, a loss ends the run.</div>
+<div class="tip">🪜 <b>Ladder (ranked):</b> pick your colour and climb 8 sea bots: ${LEVELS.map((l) => l.name).join(' → ')}. You have <b>2 lives</b> – a loss costs one and you face the same bot again. Two draws per bot are fine (+10 × rung), a third counts as a loss. Beat the Leviathan to clear the ladder (+1000).</div>
 <div class="tip">🤖 <b>Vs computer:</b> six levels from Beginner to Master, optional chess clocks, takebacks and hints. 👥 <b>Friends:</b> pass & play (with clocks) or online with a code.</div>
 <div class="tip">📜 Full rules: castling, en passant, promotion, check, checkmate, stalemate, threefold repetition, 50-move rule and insufficient material.</div>`;

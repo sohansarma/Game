@@ -341,11 +341,12 @@ function quiesce(g, alpha, beta, budget, depth) {
  * at all, so running out of budget never mixes deep and shallow scores.
  * noise > 0 scores every move exactly (personality); noise 0 uses alpha-beta.
  */
-function rootScores(g, depth, noise, max) {
+function rootScores(g, depth, noise, max, timed = true) {
   let moves = ordered(g, g.moves());
   if (!moves.length) return [];
   let done = null;
-  const budget = { n: 0, max, stop: false, until: Date.now() + 2500 };
+  // the ranked ladder is replayed by the server: node budget only, never the clock
+  const budget = { n: 0, max, stop: false, until: timed ? Date.now() + 2500 : 0 };
   for (let d = 0; d <= depth; d++) {
     const scores = [];
     let alpha = -Infinity;
@@ -400,11 +401,15 @@ function pick(scores, noise, rng) {
 }
 
 export const LEVELS = [
-  { name: 'Hermit Crab', depth: 0, noise: 220 },
-  { name: 'Sea Turtle', depth: 1, noise: 90 },
-  { name: 'Octopus', depth: 2, noise: 35 },
-  { name: 'Shark', depth: 2, noise: 0 },
-  { name: 'Kraken', depth: 3, noise: 0 },
+  // eight rungs; every bot at least sees mate-in-one and stalemate (depth ≥ 1)
+  { name: 'Hermit Crab', depth: 1, noise: 260 },
+  { name: 'Starfish', depth: 1, noise: 120 },
+  { name: 'Pufferfish', depth: 2, noise: 70 },
+  { name: 'Seahorse', depth: 2, noise: 35 },
+  { name: 'Moray Eel', depth: 2, noise: 0 },
+  { name: 'Barracuda', depth: 3, noise: 25 },
+  { name: 'Swordfish', depth: 3, noise: 0 },
+  { name: 'Leviathan', depth: 4, noise: 0, budget: 40000 },
 ];
 
 // Levels for casual "play vs computer" (not replayed by the server, so the
@@ -459,13 +464,15 @@ export function casualMove(g, level, rng) {
 /** Deterministic AI move for the side to move (ranked ladder, replayed by the server). */
 export function aiMove(g, level, rng) {
   const L = LEVELS[Math.min(level, LEVELS.length) - 1];
-  const noise = L.noise || (g.ply < 6 ? 30 : 0); // a little opening variety for the strongest bots
-  return pick(rootScores(g, L.depth, noise, 25000), noise, rng)?.uci || null;
+  // the strongest bots vary their first moves, so a memorised line won't replay the same game
+  const noise = L.noise || (g.ply < 12 ? 30 : 0);
+  return pick(rootScores(g, L.depth, noise, L.budget || 25000, false), noise, rng)?.uci || null;
 }
 
 // ---------------------------------------------------------------- ladder sim (ranked)
-// Score per game: win = 100 x level + bonus for speed + material edge;
-// draw = 30 x level. A loss ends the run.
+// Score per game: win = 100 x rung + bonus for speed + material edge; draw = 10 x rung.
+// Eight rungs. You have 2 lives: a loss costs one and you face the same bot again.
+// Two draws on a rung are fine; a third counts as a loss. Beat rung 8 to clear the ladder (+1000).
 class ChessLadder {
   constructor(seed) {
     this.seed = seed >>> 0;
@@ -492,6 +499,8 @@ class ChessLadder {
     this.level = 1;
     this.points = 0;
     this.wins = 0;
+    this.lives = 2;
+    this.draws = 0; // on this rung
     this.over = false;
     this.overReason = '';
     this.last = null; // last game result summary
@@ -499,7 +508,7 @@ class ChessLadder {
   }
   get score() { return this.points; }
   get aiLevel() { return Math.min(this.level, LEVELS.length); }
-  get opponent() { return LEVELS[this.aiLevel - 1].name + (this.level > LEVELS.length ? ` +${this.level - LEVELS.length}` : ''); }
+  get opponent() { return LEVELS[this.aiLevel - 1].name; }
 
   newGame() {
     this.game = new Chess();
@@ -511,15 +520,26 @@ class ChessLadder {
     }
   }
 
-  /** Your move; the AI replies immediately. */
-  move(uci) {
+  /** What a worker needs to compute the bot's reply exactly as move() would. */
+  ladderState() {
+    return { ucis: this.game.history.map((h) => h.uci), level: this.aiLevel, s: this.rng.s };
+  }
+
+  /** Your move; the AI replies immediately. `pre` = { uci, s } from a worker
+   *  that ran aiMove on the same position and rng (the server never passes it). */
+  move(uci, pre = null) {
     if (this.over || this.game.turn !== this.mySide) return { ok: false };
+    const s0 = this.rng.s;
     const mv = this.game.play(uci);
     if (!mv) return { ok: false };
     this.log.push(['m', uci]);
     const out = { ok: true, human: mv };
     if (!this.checkEnd(out)) {
-      const reply = aiMove(this.game, this.aiLevel, this.rng);
+      let reply = null;
+      if (pre && pre.s0 === s0 && typeof pre.uci === 'string' && Number.isInteger(pre.s) && this.game.moves().some((m) => name(m.from) + name(m.to) + (m.promo || '') === pre.uci)) {
+        reply = pre.uci;
+        this.rng.s = pre.s >>> 0;
+      } else reply = aiMove(this.game, this.aiLevel, this.rng);
       out.ai = this.game.play(reply);
       this.checkEnd(out);
     }
@@ -532,19 +552,27 @@ class ChessLadder {
     const L = this.level;
     let gained = 0;
     const me = this.mySide, them = me === 'w' ? 'b' : 'w';
+    let lost = r.winner === them, cleared = false;
     if (r.winner === me) {
-      gained = 100 * L + Math.max(0, 80 - this.game.ply) * 2 + Math.max(0, this.game.material(me) - this.game.material(them)) * 5;
+      gained = 100 * L + Math.max(0, 80 - this.game.ply) * 2 + Math.min(20, Math.max(0, this.game.material(me) - this.game.material(them))) * 5;
       this.wins++;
-      this.level++;
+      this.draws = 0;
+      if (L >= LEVELS.length) { cleared = true; gained += 1000; } else this.level++;
     } else if (r.winner === null) {
-      gained = 30 * L;
+      this.draws++;
+      if (this.draws > 2) lost = true; // no farming draws
+      else gained = 10 * L;
     }
+    if (lost) { this.lives--; this.draws = 0; }
     this.points += gained;
-    this.last = { ...r, gained, level: L };
+    this.last = { ...r, gained, level: L, lost, cleared, lives: this.lives };
     out.end = this.last;
-    if (r.winner === them) {
+    if (cleared) {
       this.over = true;
-      this.overReason = `${r.reason}! ${this.wins} win${this.wins === 1 ? '' : 's'} on the ladder`;
+      this.overReason = `🏆 Ladder cleared – all ${LEVELS.length} bots beaten`;
+    } else if (lost && this.lives <= 0) {
+      this.over = true;
+      this.overReason = `You were ${r.winner === them ? r.reason.toLowerCase() + 'd' : 'held to a third draw'} · ${this.wins} win${this.wins === 1 ? '' : 's'} on the ladder`;
     } else {
       this.newGame();
     }
@@ -558,6 +586,24 @@ class ChessLadder {
     this.overReason = `Resigned · ${this.wins} win${this.wins === 1 ? '' : 's'} on the ladder`;
   }
   quit() { this.resign(); }
+}
+
+/** Server check: people need time to think and tap; a log computed offline in a blink is refused. */
+function checkTiming(log, ts) {
+  if (!Array.isArray(ts) || ts.length !== log.length) return 'missing timing – please update the game';
+  let prev = 0, first = null, moves = 0;
+  for (let i = 0; i < log.length; i++) {
+    const t = ts[i];
+    if (!Number.isInteger(t) || t < prev || t > 12 * 3600e3) return 'bad timing';
+    if (log[i][0] === 'm') {
+      if (first === null) first = t;
+      else if (t - prev < 250) return 'too fast';
+      moves++;
+    }
+    prev = t;
+  }
+  if (moves > 10 && prev - first < (moves - 1) * 1200) return 'too fast';
+  return null;
 }
 
 function replay(seed, log) {
@@ -579,7 +625,9 @@ export default {
   icon: '♟️',
   tagline: 'Bot ladder · puzzles · play friends',
   color: ['#a1887f', '#263238'],
-  maxLog: 3000,
+  maxLog: 2000,
+  firstTry: true,
+  checkTiming,
   shellsPer: 15,
   milestone: 1000,
   board: true,

@@ -1,5 +1,6 @@
 // Runs the chess bot off the main thread so the board never freezes.
-import { Chess, casualMoveScored, scoreAll } from './chess.js';
+import { Chess, casualMoveScored, scoreAll, aiMove } from './chess.js';
+import { Rng } from '../rng.js';
 import { findPuzzle } from './chess-puzzles.js';
 
 const rngOf = () => ({ next: Math.random });
@@ -10,6 +11,14 @@ self.onmessage = (e) => {
     if (kind === 'puzzle') { self.postMessage({ id, puzzle: findPuzzle(seed, !!multi) }); return; }
     const g = new Chess();
     for (const u of ucis) g.play(u);
+    if (kind === 'ladder') {
+      // the ranked bot: same deterministic search and rng as the sim, so the result is identical
+      const rng = new Rng(0);
+      rng.s = e.data.s >>> 0;
+      const uci = aiMove(g, level, rng);
+      self.postMessage({ id, uci, s: rng.s, s0: e.data.s >>> 0 });
+      return;
+    }
     if (kind === 'review') {
       // for every move: the engine's best move and how much the played move gave away
       const out = [];

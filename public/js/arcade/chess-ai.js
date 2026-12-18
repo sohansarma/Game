@@ -48,6 +48,12 @@ export async function botMove(ucis, level) {
   return { uci: m?.uci || null, score: m?.score ?? 0 };
 }
 
+/** The ranked ladder bot's reply, worked out in the worker (null: compute it on the main thread). */
+export async function ladderMove(ucis, level, s) {
+  const r = await ask({ kind: 'ladder', ucis, level, s }, 20000);
+  return r.error || !r.uci ? null : { uci: r.uci, s: r.s, s0: r.s0 };
+}
+
 /** A hint (the move a strong bot would play), computed off the main thread. */
 export async function hintMove(ucis, level) {
   const r = await ask({ kind: 'move', ucis, level }, 15000);

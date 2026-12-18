@@ -101,7 +101,9 @@ function tryPosition(g0) {
     g.play(reply.uci);
     cur = nxt;
   }
-  return { side, line, accept, theme: best.v >= MATE ? 'Mate' : 'Win material', value: best.v };
+  // name the theme after where the line really ends (a "win material" line can finish in mate)
+  const mates = best.v >= MATE || g.result()?.reason === 'Checkmate';
+  return { side, line, accept, theme: mates ? 'Mate' : 'Win material', value: best.v };
 }
 
 /** A puzzle you play on the normal chess board (same API as the casual sims). */
@@ -125,6 +127,15 @@ export class ChessPuzzleSim {
   move(uci) {
     if (!this.canMove()) return { ok: false };
     const ok = this.puzzle.accept[this.step / 2] || [this.puzzle.line[this.step]];
+    if (!ok.includes(uci) && !ok.includes(uci.slice(0, 4)) && this.alsoWins(uci)) {
+      // a different move that wins just as well: that's a solve too
+      const human = this.game.play(uci);
+      if (!human) return { ok: false };
+      this.moves.push(uci);
+      this.over = true;
+      this.result = { winner: this.mySide, reason: 'Puzzle solved', alt: true };
+      return { ok: true, human, end: this.result };
+    }
     if (!ok.includes(uci) && !ok.includes(uci.slice(0, 4))) {
       this.mistakes++;
       this.onWrong?.(this.mistakes);
@@ -148,10 +159,23 @@ export class ChessPuzzleSim {
     }
     return out;
   }
+  /** Is uci (not in the answer list) at least as strong as the puzzle's own move? */
+  alsoWins(uci) {
+    const sc = scoreAll(this.game, 2, 20000);
+    const mine = sc.find((x) => x.uci === uci || x.uci.slice(0, 4) === uci);
+    const want = this.puzzle.line[this.step];
+    const ref = sc.find((x) => x.uci === want);
+    if (!mine || !ref) return false;
+    if (mine.v >= MATE) return true; // mate is always a solve
+    return mine.v >= 250 && mine.v >= ref.v - 30;
+  }
+  /** First hint shows which piece; a second one shows the whole move. */
   hint() {
     if (!this.canMove()) return null;
     this.hintsUsed++;
-    return this.puzzle.line[this.step];
+    const m = this.puzzle.line[this.step];
+    if (this.hintStep !== this.step) { this.hintStep = this.step; return m.slice(0, 2); }
+    return m;
   }
   resign() { this.over = true; this.result = { winner: null, reason: 'Gave up' }; }
 }

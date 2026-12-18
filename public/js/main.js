@@ -2274,6 +2274,7 @@ function applyTable(el, id) {
   const on = id === 'chess' || id === 'ludo' || id === 'bluff' || id === 'carrom';
   el.classList.toggle('table-mode', on);
   el.classList.toggle('ludo-clean', id === 'ludo');
+  el.classList.toggle('table-hud', id === 'ludo' || id === 'chess');
   el.classList.toggle('bluff-clean', id === 'bluff');
   // the canvas games fill the whole screen: a slim floating HUD on top, buttons floating at the bottom
   el.classList.toggle('immersive', IMMERSIVE.has(id));
@@ -3520,6 +3521,7 @@ async function endArcade(run) {
     buttons: [
       { label: run.challenge && score <= run.challenge.score ? '⚔️ Rematch (same run)' : '↻ Play again', value: run.challenge && score <= run.challenge.score ? 'rematch' : 'again', cls: 'green' },
       { label: '⚔️ Challenge a friend', value: 'challenge', cls: 'blue' },
+      ...(run.id === 'chess' && run.sim.game?.history?.length > 6 ? [{ label: '📈 Review last game', value: 'review', cls: 'blue' }] : []),
       ...(run.daily ? [{ label: '📤 Share', value: 'share', cls: 'ghost' }] : []),
       { label: '🏆 Leaderboard', value: 'lb', cls: 'ghost' },
       ...(cozyActive() && isNightTime() ? [{ label: '🌙 Tuck in for the night', value: 'tuck', cls: 'ghost' }] : []),
@@ -3547,6 +3549,7 @@ async function endArcade(run) {
   }
   else if (r === 'share') { await shareText(`${g.icon} Tidepop ${g.title} daily ${run.key}\nScore: ${fmt(score)}${rank ? ` · Rank #${rank}` : ''}\nBeat me: ${location.origin}${location.pathname}?ref=score`); showHub(); }
   else if (r === 'lb') showLeaderboard(board);
+  else if (r === 'review') { await chessReview(run.sim); arcadeMenu('chess'); }
   else if (r === 'tuck') { showHub(); goodNight(); }
   else showHub();
 }
