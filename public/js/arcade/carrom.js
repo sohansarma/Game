@@ -71,12 +71,16 @@ export class Board {
     const side = this.turn;
     const len = Math.sqrt(dx * dx + dy * dy);
     if (this.over || !this.canPlace(side, x) || !(len > 0) || !(power >= 1 && power <= 100)) return { ok: false };
+    if ((side === 0 ? -dy : dy) <= 0) return { ok: false }; // the striker goes forward, never back over your own line
+    const brk = this.shots[0] + this.shots[1] === 0;
     const st = this.striker;
     st.on = true; st.x = x; st.y = BASE[side];
     const v = (MAXV * power) / 100;
     st.vx = (dx / len) * v; st.vy = (dy / len) * v;
+    st.m = brk ? 2.4 : 1.6; // a heavier break scatters the flower
     this.shots[side]++;
     const sim = this.run(record);
+    st.m = 1.6;
     return { ok: true, side, ...this.rules(side, sim), frames: sim.frames, hits: sim.hits };
   }
 
@@ -127,7 +131,9 @@ export class Board {
       for (const b of bodies) {
         if (!b.on) continue;
         b.vx *= FRICTION; b.vy *= FRICTION;
-        if (b.vx * b.vx + b.vy * b.vy < STOP * STOP) { b.vx = 0; b.vy = 0; } else moving = true;
+        const sp = b.vx * b.vx + b.vy * b.vy;
+        if (sp < 0.25) { b.vx *= 0.9; b.vy *= 0.9; } // a short roll-out instead of a long crawl
+        if (sp < STOP * STOP) { b.vx = 0; b.vy = 0; } else moving = true;
       }
       if (record) frames.push(bodies.map((b) => (b.on ? [b.id, Math.round(b.x * 10) / 10, Math.round(b.y * 10) / 10] : [b.id, -1, -1])));
       if (!moving) break;
@@ -167,6 +173,7 @@ export class Board {
       // everything you sank this shot comes back, plus one coin you'd banked
       for (const s of sunk) if (s.kind === mine || s.kind === 'q') { this.returnCoin(this.coin(s.id)); returned.push(s.id); }
       this.pocketed[theirs] += opp;
+      if (!this.left(theirs)) for (const k of sunk) if (k.kind === theirs && !this.left(theirs)) { this.pocketed[theirs]--; this.returnCoin(this.coin(k.id)); returned.push(k.id); }
       if (this.pocketed[mine] > 0) {
         const c = this.coins.find((k) => !k.on && k.kind === mine && !returned.includes(k.id));
         if (c) { this.pocketed[mine]--; this.returnCoin(c); returned.push(c.id); }
@@ -184,6 +191,19 @@ export class Board {
         this.queen.pending = -1;
       }
       if (own) again = true;
+      // your last coin can't go down while the queen is still out: it comes back and the turn passes
+      if (!this.left(mine) && this.coins[0].on) {
+        const c = sunk.filter((k) => k.kind === mine).map((k) => this.coin(k.id))[0];
+        if (c) { this.pocketed[mine]--; this.returnCoin(c); returned.push(c.id); notes.push('queen-first'); again = false; }
+      }
+      // sinking the other side's last coin is a foul: it comes back, plus one of yours
+      if (!this.left(theirs) && opp) {
+        const c = sunk.filter((k) => k.kind === theirs).map((k) => this.coin(k.id))[0];
+        this.pocketed[theirs]--; this.returnCoin(c); returned.push(c.id);
+        const mineBack = this.coins.find((k) => !k.on && k.kind === mine && !returned.includes(k.id));
+        if (mineBack && this.pocketed[mine] > 0) { this.pocketed[mine]--; this.returnCoin(mineBack); returned.push(mineBack.id); }
+        notes.push('their-last'); again = false;
+      }
     }
     // a finished side wins the board
     if (!this.left(mine)) { this.over = true; this.winner = side; }
@@ -214,7 +234,11 @@ function clear(board, ax, ay, bx, by, r, skip) {
 export function botShot(board, skill, rng) {
   const side = board.turn, y = BASE[side];
   const mine = COLOR[side];
-  const targets = board.coins.filter((c) => c.on && (c.kind === mine || (c.kind === 'q' && board.pocketed[mine] > 0)));
+  const queenOut = board.coins[0].on, last = board.left(mine) === 1;
+  // the queen once you've a coin banked; with one coin left and the queen out, only the queen
+  let targets = board.coins.filter((c) => c.on && ((c.kind === mine && !(last && queenOut)) || (c.kind === 'q' && board.pocketed[mine] > 0)));
+  if (!targets.length) targets = board.coins.filter((c) => c.on && (c.kind === mine || c.kind === 'q'));
+  const fwd = side === 0 ? -1 : 1;
   let best = null;
   for (let x = XMIN; x <= XMAX; x += 31) {
     if (!board.canPlace(side, x)) continue;
@@ -226,7 +250,7 @@ export function botShot(board, skill, rng) {
         let sx = gx - x, sy = gy - y;
         const d1 = Math.sqrt(sx * sx + sy * sy); sx /= d1; sy /= d1;
         const cut = sx * ux + sy * uy;           // 1 = dead straight
-        if (cut < 0.35) continue;
+        if (cut < 0.35 || sy * fwd < 0.05) continue;
         if (!clear(board, x, y, gx, gy, STRIKER_R, [c.id]) || !clear(board, c.x, c.y, px, py, COIN_R, [c.id])) continue;
         const score = cut * 2 - (d1 + d2) / 1400 + (c.kind === 'q' ? 0.15 : 0);
         if (!best || score > best.score) best = { score, x, dx: sx, dy: sy, d1, d2, cut };
@@ -237,8 +261,11 @@ export function botShot(board, skill, rng) {
     // nothing clean: blast at the nearest coin of ours
     const x = board.nearestPlace(side, XMIN + rng.int(XMAX - XMIN)) ?? SIZE / 2;
     const c = targets[0] || board.coins.find((k) => k.on);
-    const dx = c.x - x, dy = c.y - y;
-    return { x, dx: Math.round(dx * 100), dy: Math.round(dy * 100), power: 55 + rng.int(30) };
+    const dx = c.x - x;
+    let dy = c.y - y;
+    if (dy * fwd < 40) dy = 40 * fwd; // never backwards
+    const l = Math.sqrt(dx * dx + dy * dy) || 1;
+    return { x, dx: Math.round((dx / l) * 10000), dy: Math.round((dy / l) * 10000), power: 55 + rng.int(30) };
   }
   const err = 0.012 + (1 - skill) * 0.3;
   const n = (rng.next() + rng.next() - 1) * err;
@@ -249,7 +276,9 @@ export function botShot(board, skill, rng) {
 }
 
 // ---------------------------------------------------------------- ranked ladder
-const BOT_NAMES = ['Sleepy Seal', 'Sandy Crab', 'Captain Cod', 'Marlin Max', 'Admiral Orca'];
+export const LADDER = 8;
+const BOT_NAMES = ['Sleepy Seal', 'Sandy Crab', 'Captain Cod', 'Puffer Pete', 'Marlin Max', 'Barracuda Bo', 'Hammerhead Hal', 'Admiral Orca'];
+const SKILL = [0.45, 0.58, 0.68, 0.76, 0.83, 0.89, 0.94, 0.97];
 
 class CarromLadder {
   constructor(seed) {
@@ -267,7 +296,7 @@ class CarromLadder {
     this.newBoard();
   }
   get score() { return this.points; }
-  get skill() { return Math.min(0.97, 0.55 + this.boardNo * 0.09); }
+  get skill() { return SKILL[Math.min(SKILL.length - 1, this.boardNo - 1)]; }
   get botName() { return BOT_NAMES[Math.min(BOT_NAMES.length - 1, this.boardNo - 1)]; }
   get opponent() { return `Board ${this.boardNo} · ${this.botName}`; }
   newBoard() {
@@ -308,12 +337,15 @@ class CarromLadder {
     const won = b.winner === 0;
     let gained = 0;
     if (won) {
-      gained = 150 * this.boardNo + b.left('b') * 25 + (b.queen.by === 0 ? 75 : 0) + Math.max(0, 40 - b.shots[0]) * 5;
+      // a steady payout per board; the skill is in clearing it fast, with the queen and their coins left
+      gained = 150 + 50 * this.boardNo + b.left('b') * 25 + (b.queen.by === 0 ? 75 : 0) + Math.max(0, 40 - b.shots[0]) * 5;
+      if (this.boardNo >= LADDER) gained += 500;
       this.wins++;
     } else gained = b.pocketed.w * 10;
     this.points += gained;
     const end = { winner: won ? 0 : 1, gained, reason: won ? `Board ${this.boardNo} cleared` : `${this.botName} cleared the board`, board: this.boardNo };
-    if (won) this.newBoard();
+    if (won && this.boardNo >= LADDER) { this.over = true; this.overReason = '🏆 Ladder cleared – all 8 boards!'; }
+    else if (won) this.newBoard();
     else { this.over = true; this.overReason = `${this.botName} won board ${this.boardNo}`; }
     return end;
   }
@@ -325,6 +357,19 @@ class CarromLadder {
     this.overReason = `Left on board ${this.boardNo}`;
   }
   resign() { this.quit(); }
+}
+
+/** Every shot plays out on screen for over a second, so a run can't come in faster. */
+function checkTiming(log, ts) {
+  if (!Array.isArray(ts) || ts.length !== log.length) return 'missing timing – please update the game';
+  let prev = 0;
+  for (let i = 1; i < log.length; i++) {
+    const t = ts[i];
+    if (!Number.isInteger(t) || t < prev || t > 6 * 3600e3) return 'bad timing';
+    if (i > 1 && log[i][0] === 's' && t - prev < 800) return 'too fast';
+    prev = t;
+  }
+  return null;
 }
 
 function replay(seed, log) {
@@ -380,7 +425,8 @@ export default {
   icon: '🎯',
   tagline: 'Flick, cut & pocket · queen and all',
   color: ['#ffcc80', '#6d4c41'],
-  maxLog: 600,
+  maxLog: 900,
+  checkTiming,
   shellsPer: 40,
   milestone: 1500,
   create: (seed) => new CarromLadder(seed),

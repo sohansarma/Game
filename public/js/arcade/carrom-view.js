@@ -7,7 +7,7 @@
 //     ghost striker where it first touches a coin, and that coin's path
 //   • coins that drop into the pockets and fly over to the scorer's card
 // The sim works out each shot in full; the view replays the frames.
-import { SIZE, COIN_R, STRIKER_R, POCKETS, POCKET_R, BASE, XMIN, XMAX, COLOR, rack } from './carrom.js';
+import { SIZE, COIN_R, STRIKER_R, POCKETS, POCKET_R, BASE, XMIN, XMAX, COLOR, rack, LADDER } from './carrom.js';
 import { Particles, Shake, roundRect, fitCanvas, clamp, ease, fitText, playInsets } from './fx.js';
 import { sfx, haptic } from '../audio.js';
 
@@ -337,6 +337,8 @@ export default class CarromView {
     const len = Math.hypot(vx, vy);
     this.drag.finger = p;
     if (len < 10) { this.drag.aim = null; return; }
+    if ((this.side === 0 ? vy : -vy) >= -2) { this.drag.aim = null; this.drag.back = true; return; } // the striker only goes forward
+    this.drag.back = false;
     this.drag.aim = { dx: vx / len, dy: vy / len, power: clamp((len - 10) / (this.outer * 0.32), 0, 1), len };
     const step = Math.round(this.drag.aim.power * 10);
     if (step !== this.drag.step) { this.drag.step = step; if (step > 0) haptic(4); }
@@ -405,6 +407,8 @@ export default class CarromView {
     if (ev.notes.includes('queen-covered')) msgs.push(['👑 Queen covered!', '#ffd54f']);
     if (ev.notes.includes('queen-pending')) msgs.push(['👑 Now cover the queen!', '#ffd54f']);
     if (ev.notes.includes('queen-back')) msgs.push(['👑 Queen goes back', '#ffd1d1']);
+    if (ev.notes.includes('queen-first')) msgs.push(['👑 Pocket the queen before your last coin!', '#ffd1d1']);
+    if (ev.notes.includes('their-last')) msgs.push(['Foul – that was their last coin!', '#ffd1d1']);
     if (ev.foul) msgs.push([ev.returned.length ? 'Foul – a coin returns' : 'Foul!', '#ffd1d1']);
     else if (ev.again) msgs.push([(this.sim.party || ev.side === 0) ? 'Shoot again! 🎯' : `${this.name(ev.side)} goes again`, '#fff']);
     msgs.forEach(([m, c], i) => this.fx.text(this.W / 2, mid - 40 + i * 30, m, c, 22));
@@ -442,7 +446,7 @@ export default class CarromView {
   finish() { if (!this.overSent) { this.overSent = true; this.hooks.onOver?.(); } }
 
   banner() {
-    this.bannerCard = { text: `Board ${this.sim.boardNo}`, sub: this.sim.party ? `${this.board.turn ? 'Black' : 'White'} breaks` : `vs ${this.sim.botName} · you play white`, t0: performance.now() };
+    this.bannerCard = { text: this.sim.party ? `Board ${this.sim.boardNo}` : `Board ${this.sim.boardNo} of ${LADDER}`, sub: this.sim.party ? `${this.board.turn ? 'Black' : 'White'} breaks` : `vs ${this.sim.botName} · you play white`, t0: performance.now() };
   }
 
   renderControls() {
@@ -603,7 +607,7 @@ export default class CarromView {
     // name
     const tx = c.x + c.h * 0.95 - 4 + 4;
     const right = c.x + c.w - 10;
-    const scoreTxt = party ? `🏆 ${this.sim.tally[side]}` : side === 0 ? `⭐ ${this.sim.score.toLocaleString('en-US')}` : `Board ${this.sim.boardNo}`;
+    const scoreTxt = party ? `🏆 ${this.sim.tally[side]}` : side === 0 ? `⭐ ${this.sim.score.toLocaleString('en-US')}` : `Board ${this.sim.boardNo}/${LADDER}`;
     ctx.font = `800 ${Math.round(c.h * 0.26)}px ${FONT}`;
     const scoreW = Math.min(c.w * 0.32, ctx.measureText(scoreTxt).width + 20);
     ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
@@ -830,13 +834,13 @@ export function hud(sim) {
   if (sim.party) return [{ label: 'Board', value: String(sim.round), big: true }, { label: 'Wins', value: `⚪ ${sim.tally[0]} – ${sim.tally[1]} ⚫` }];
   return [
     { label: 'Score', value: sim.score.toLocaleString('en-US'), big: true },
-    { label: 'Board', value: `🎯 ${sim.boardNo}` },
+    { label: 'Board', value: `🎯 ${sim.boardNo}/${LADDER}` },
     { label: 'Coins', value: `⚪ ${b.pocketed.w}/9` },
   ];
 }
 
-export const HOW = `<div class="tip">🎯 You play the <b>white</b> coins from the bottom. Drag the <b>slider</b> under the board to place your striker, then <b>pull back</b> anywhere on the board and let go – the further you pull, the harder the shot.</div>
-<div class="tip">➡️ The arrow shows your shot, the ghost circle is where the striker first touches a coin, and the gold arrow shows where that coin will go.</div>
+export const HOW = `<div class="tip">🎯 You play the <b>white</b> coins from the bottom. Slide the striker along your line, then <b>pull back</b> from it (or anywhere on the board) and let go – the further you pull, the harder the shot. The striker always goes forward.</div>
+<div class="tip">➡️ The arrow shows your shot, the ghost circle is where the striker first touches a coin, and the coin's arrow turns <b>green</b> when it's heading for a pocket. No coin in the way? The dotted line shows the bounce.</div>
 <div class="tip">⚪ Pocket one of your coins and you shoot again. Pocket the striker and it's a <b>foul</b>: a coin of yours goes back to the centre.</div>
-<div class="tip">👑 The red queen needs <b>covering</b>: pocket one of your coins on the same shot or the next one, or she goes back. Covering her is worth a big bonus.</div>
-<div class="tip">🏆 Clear all 9 of your coins first to win the board and face a sharper bot. Fewer shots = more points.</div>`;
+<div class="tip">👑 The red queen needs <b>covering</b>: pocket one of your coins on the same shot or the next one, or she goes back. She must be pocketed before your last coin – and sinking their last coin is a foul.</div>
+<div class="tip">🏆 Clear all 9 of your coins first to win the board. ${LADDER} boards, each bot sharper than the last – clear them all for a +500 bonus. Fewer shots = more points.</div>`;
