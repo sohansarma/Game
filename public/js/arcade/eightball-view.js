@@ -482,7 +482,7 @@ export default class EightballView {
       if (now - b.t0 >= b.aimMs + b.pullMs + STRIKE_MS) { this.botAnim = null; this.aim = b.to; this.play(b.e); this._ck = ''; }
     } else if (this.playing) {
       const p = this.playing;
-      const step = this.reduced ? 6 : 2; // 2 ticks per frame keeps shots snappy
+      const step = this.reduced ? 6 : p.i > 420 ? 3 : 2; // 2 ticks per frame; a long roll-out plays a touch quicker
       for (let s = 0; s < step && p.i < p.frames.length; s++) {
         const f = p.frames[p.i];
         this.disp.balls = f.map((bb) => (bb ? [bb[0], bb[1]] : null));

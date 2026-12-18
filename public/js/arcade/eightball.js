@@ -32,8 +32,9 @@ export const POCKETS = [
 export const HEAD_Y = TH * 0.75;           // head string: cue ball in hand on the break goes behind it
 export const FOOT = { x: TW / 2, y: TH * 0.27 };
 
-const SUB = 3, ROLL = 0.9992, DEC = 0.05, STOP = 0.07;
-const WALL_E = 0.8, BALL_E = 0.96, MAX_TICKS = 1800, MAX_SHOTS = 70;
+// Cloth friction: a ball rolls on and on like on a real table (a medium shot runs 2–3 lengths).
+const SUB = 3, ROLL = 0.9993, DEC = 0.02, STOP = 0.05;
+const WALL_E = 0.8, BALL_E = 0.96, MAX_TICKS = 3000, MAX_SHOTS = 70;
 // Natural roll. A struck cue ball first slides, then friction turns that into rolling the further
 // it travels (a hard shot slides for longer). `roll` is its spin along the way it's going:
 // 0 = sliding (stun), 1 = rolling naturally, >1 extra top spin, <0 back spin. When it hits a ball,
@@ -385,7 +386,7 @@ export function botShot(rack, side, skill, rng) {
     let [dx, dy] = norm(best.gx - cue.x, best.gy - cue.y);
     const off = (rng.next() + rng.next() - 1) * noise * (1 + best.d1 / 900);
     dx += -dy * off; dy += dx * off;
-    const need = Math.sqrt(0.14 * (best.d1 + best.d2)) * (1.12 + (1 - skill) * 0.5) + 2;
+    const need = Math.sqrt(0.06 * (best.d1 + best.d2)) * (1.12 + (1 - skill) * 0.5) + 2;
     const power = Math.max(120, Math.min(1000, powerFor(need) + Math.round((rng.next() - 0.5) * (1 - skill) * 160)));
     return { dx: Math.round(dx * 10000), dy: Math.round(dy * 10000), power, sx: 0, sy: skill > 0.8 && best.cut > 0.9 ? 18 : 0 };
   }
@@ -398,7 +399,7 @@ export function botShot(rack, side, skill, rng) {
   }
   const tgt = near ? near.b : t.balls.find((b) => b.on && b.id !== 0) || { x: TW / 2, y: TH / 2 };
   const [dx, dy] = norm(tgt.x - cue.x, tgt.y - cue.y);
-  const need = Math.sqrt(0.14 * (Math.sqrt(near ? near.d : 250000) + 500)) * 1.25 + 2;
+  const need = Math.sqrt(0.06 * (Math.sqrt(near ? near.d : 250000) + 500)) * 1.25 + 2;
   return { dx: Math.round(dx * 10000), dy: Math.round(dy * 10000), power: Math.min(1000, powerFor(need) + Math.round(rng.next() * 60)), sx: 0, sy: 0 };
 }
 
