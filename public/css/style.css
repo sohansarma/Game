@@ -903,7 +903,8 @@ body.reduced-motion .rs-fish { display: none; }
 .wr-ctl { display: flex; flex-direction: column; gap: 6px; width: 100%; }
 .wr-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .wr-left { font-weight: 800; font-size: .9rem; }
-.wr-chips { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; min-height: 26px; }
+.wr-chips { display: flex; gap: 6px; justify-content: center; flex-wrap: nowrap; overflow: hidden; min-height: 26px; }
+.wr-chip { flex: 0 0 auto; }
 .wr-chip { background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.3); border-radius: 999px; padding: 3px 10px; font-weight: 900; font-size: .8rem; letter-spacing: .04em; animation: quiz-pop .4s cubic-bezier(.34,1.56,.64,1) both; }
 .wr-chip small { font-weight: 700; opacity: .8; }
 

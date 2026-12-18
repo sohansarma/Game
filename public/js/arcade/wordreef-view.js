@@ -4,9 +4,11 @@
 // timer, soft sounds, gentle drifting background bubbles.
 import { COLS, ROWS, VALUE, adjacent, lenMult, useDict } from './wordreef.js';
 import DICT from './wordreef-dict.js';
+import COMMON from './wordreef-common.js';
 
 useDict(DICT);
-import { Particles, Shake, ease, roundRect, fitCanvas, clamp, fitText } from './fx.js';
+import { Particles, Shake, ease, roundRect, fitCanvas, clamp, fitText, playInsets } from './fx.js';
+const EVERYDAY = new Set(COMMON.split(' '));
 import { sfx, haptic } from '../audio.js';
 
 const TIERS = [
@@ -72,11 +74,15 @@ export default class WordReefView {
   resize() {
     const { W, H, dpr } = fitCanvas(this.canvas);
     this.W = W; this.H = H; this.dpr = dpr;
-    this.top = Math.min(84, H * 0.16);
-    const size = Math.min(W - 16, H - this.top - 10);
+    // full screen: the live word sits under the HUD, the reef fills the middle, buttons float below
+    const ins = playInsets(this.canvas, 96);
+    this.T = ins.top;
+    const avail = H - ins.top - ins.bottom;
+    this.top = Math.min(84, Math.max(64, avail * 0.14));
+    const size = Math.min(W - 10, avail - this.top - 6);
     this.cell = size / COLS;
     this.gx = (W - size) / 2;
-    this.gy = this.top + Math.max(0, (H - this.top - size * ROWS / COLS) / 2 - 4);
+    this.gy = ins.top + this.top + Math.max(0, (avail - this.top - size * ROWS / COLS) / 2 - 4);
   }
   center(i) { return { x: this.gx + ((i % COLS) + 0.5) * this.cell, y: this.gy + (Math.floor(i / COLS) + 0.5) * this.cell }; }
   cellAt(px, py, strict) {
@@ -115,7 +121,7 @@ export default class WordReefView {
     this.dragging = false;
     const path = this.path;
     this.path = [];
-    if (path.length < 3) return;
+    if (path.length < 2 || this.word(path).length < 3) return; // a Qu bubble counts as two letters
     const res = this.sim.play(path);
     if (!res.ok) {
       this.flash = { text: res.reason === 'unknown' ? `“${(res.word || '').toUpperCase()}” isn't in our reef` : res.reason === 'repeat' ? `“${(res.word || '').toUpperCase()}” – already found this dive` : 'Too short', ok: false, t0: performance.now() };
@@ -162,7 +168,7 @@ export default class WordReefView {
       if (big) { sfx.special(); if (!this.reduced) this.fx.stars(mid.x, mid.y, 12, this.cell * 1.5); }
       if (res.word.length >= 7) { sfx.fanfare(3); if (!this.reduced) this.fx.confetti(this.W, this.H, 90); }
     }, path.length * 70);
-    const praise = res.word.length >= 8 ? 'Legendary!' : res.word.length >= 7 ? 'Incredible!' : res.word.length >= 6 ? 'Brilliant!' : res.word.length >= 5 ? 'Great word! 🟡 pearl' : res.word.length === 4 ? 'Nice!' : '';
+    const praise = (res.word.length >= 8 ? 'Legendary!' : res.word.length >= 7 ? 'Incredible!' : res.word.length >= 6 ? 'Brilliant!' : res.word.length >= 5 ? 'Great word!' : res.word.length === 4 ? 'Nice!' : '') + (res.word.length >= 5 ? ' +🟡 pearl' : '') + (res.golds ? ` · pearl ×${2 ** res.golds}!` : '');
     this.flash = { text: `${res.word.toUpperCase()}${praise ? ` · ${praise}` : ''}`, ok: true, t0: now };
     haptic(big ? 25 : 12);
     this.hooks.onChange?.(this.sim);
@@ -186,17 +192,21 @@ export default class WordReefView {
 
   hint() {
     if (this.sim.over || this.hints <= 0) return;
-    const w = this.sim.findWord(4, 7) || this.sim.findWord(3, 3);
+    // the longest everyday word (up to 6 letters) on the board – never an obscure one
+    const all = this.sim.findWords(3, 6);
+    const pick = (list) => list.sort((a, b) => b.word.length - a.word.length)[0];
+    const w = pick(all.filter((x) => EVERYDAY.has(x.word) && x.word.length >= 4)) || pick(all.filter((x) => EVERYDAY.has(x.word))) || pick(all);
     if (!w) { this.flash = { text: 'Stuck? Try a shuffle 🔀', ok: false, t0: performance.now() }; return; }
     this.hints--;
-    this.hintPath = { cells: w.path.slice(0, 2), t0: performance.now() };
+    this.hintPath = { cells: w.path.slice(), t0: performance.now() };
+    this.flash = { text: `💡 A ${w.word.length}-letter word – follow the glow`, ok: true, t0: performance.now() };
     sfx.tap();
     this.renderControls();
   }
 
   renderControls() {
     const s = this.sim;
-    const chips = s.found.slice(-4).reverse().map((f) => `<span class="wr-chip">${f.word.toUpperCase()} <small>+${f.gained}</small></span>`).join('');
+    const chips = s.found.slice(-3).reverse().map((f) => `<span class="wr-chip">${f.word.toUpperCase()} <small>+${f.gained}</small></span>`).join('');
     this.controls.innerHTML = `<div class="wr-ctl">
       <div class="wr-row"><button class="btn sm ghost" data-a="shuffle" ${s.shuffles && !s.over ? '' : 'disabled'}>🔀 Shuffle ×${s.shuffles}</button>
       <span class="wr-left">🫧 <b>${s.turns}</b> left</span>
@@ -245,7 +255,7 @@ export default class WordReefView {
     ctx.clip();
     const sel = new Set(this.path);
     const bad = this.badPath && now - this.badPath.t0 < 400 ? new Set(this.badPath.cells) : null;
-    const hint = this.hintPath && now - this.hintPath.t0 < 4000 ? this.hintPath.cells : null;
+    const hint = this.hintPath && now - this.hintPath.t0 < 6000 ? this.hintPath.cells : null;
     this.sim.grid.forEach((t, i) => {
       const d = this.disp.get(t.id);
       if (!d) return;
@@ -255,7 +265,7 @@ export default class WordReefView {
       if (bad?.has(i)) x += Math.sin((now - this.badPath.t0) / 25) * 4;
       if (!this.reduced && !sel.has(i)) { y += Math.sin(now / 900 + i * 1.7) * 1.5; s *= 1 + Math.sin(now / 1100 + i) * 0.015; }
       if (this.swirl && now - this.swirl < 500) { const u = (now - this.swirl) / 500; s *= 0.6 + 0.4 * ease.outBack(u); }
-      this.drawBubble(t, x, y, this.cell * 0.44 * s, sel.has(i), hint?.includes(i) ? (hint.indexOf(i) === 0 ? 2 : 1) : 0, now);
+      this.drawBubble(t, x, y, this.cell * 0.44 * s, sel.has(i), hint?.includes(i) ? hint.indexOf(i) + 1 : 0, now);
     });
     this.drawTrail(now);
     // popping ghosts
@@ -285,8 +295,16 @@ export default class WordReefView {
     ctx.shadowColor = 'transparent';
     ctx.lineWidth = on ? 3 : 1.5; ctx.strokeStyle = on ? '#ffffff' : 'rgba(255,255,255,0.6)'; ctx.stroke();
     if (hint) {
-      ctx.lineWidth = 3; ctx.strokeStyle = `rgba(255,236,120,${0.5 + 0.5 * Math.sin(now / 150)})`;
+      ctx.lineWidth = 3; ctx.strokeStyle = `rgba(255,236,120,${0.5 + 0.5 * Math.sin(now / 150 - hint * 0.6)})`;
       ctx.beginPath(); ctx.arc(x, y, R + 4, 0, Math.PI * 2); ctx.stroke();
+      // the order to swipe in
+      ctx.fillStyle = '#ffe066'; ctx.beginPath(); ctx.arc(x - R * 0.68, y - R * 0.68, R * 0.3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#3a2a00'; ctx.font = `900 ${Math.round(R * 0.36)}px ui-rounded, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(hint), x - R * 0.68, y - R * 0.66);
+    } else if (t.gold) {
+      ctx.fillStyle = '#ff8f00'; ctx.beginPath(); ctx.arc(x - R * 0.66, y - R * 0.66, R * 0.32, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = `900 ${Math.round(R * 0.3)}px ui-rounded, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('×2', x - R * 0.66, y - R * 0.64);
     }
     // glossy highlight
     ctx.fillStyle = 'rgba(255,255,255,0.55)';
@@ -312,7 +330,7 @@ export default class WordReefView {
     const p = this.path;
     if (p.length < 2) return;
     const { ctx } = this;
-    const ok = p.length >= 3 && this.sim.check(p).ok;
+    const ok = this.word(p).length >= 3 && this.sim.check(p).ok;
     ctx.save();
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.strokeStyle = ok ? 'rgba(105,240,174,0.6)' : 'rgba(255,255,255,0.5)';
@@ -326,12 +344,12 @@ export default class WordReefView {
 
   drawWord(now) {
     const { ctx, W } = this;
-    const y = this.top / 2;
+    const y = (this.T || 0) + this.top / 2;
     ctx.save();
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if (this.path.length) {
       const w = this.word(this.path).replace('QU', 'QU');
-      const ok = this.path.length >= 3 && this.sim.check(this.path).ok;
+      const ok = this.word(this.path).length >= 3 && this.sim.check(this.path).ok;
       const len = w.length;
       const fs = Math.min(40, (W - 40) / Math.max(4, len) * 1.5);
       roundRect(ctx, W / 2 - Math.min(W - 20, len * fs * 0.75 + 40) / 2, y - fs * 0.75, Math.min(W - 20, len * fs * 0.75 + 40), fs * 1.5, fs * 0.75);

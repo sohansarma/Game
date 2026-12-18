@@ -2269,7 +2269,7 @@ async function arcadeMenu(id) {
 
 /** Chess, Ludo & Bluff are played on a real-looking wooden table instead of the arcade frame. */
 const TABLE_THEME = '#24170f';
-const IMMERSIVE = new Set(['teenpatti', 'reefrush', 'slicesplash', 'eightball', 'shadowtide', 'carrom']);
+const IMMERSIVE = new Set(['teenpatti', 'reefrush', 'slicesplash', 'eightball', 'shadowtide', 'carrom', 'wordreef']);
 function applyTable(el, id) {
   const on = id === 'chess' || id === 'ludo' || id === 'bluff' || id === 'carrom';
   el.classList.toggle('table-mode', on);

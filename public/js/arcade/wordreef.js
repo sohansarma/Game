@@ -137,8 +137,9 @@ class WordReef {
   findWord(minLen = 3, maxLen = 6) {
     let best = null;
     const prefixes = prefixSet();
+    const done = new Set(this.found.map((f) => f.word));
     const dfs = (path, str) => {
-      if (str.length >= minLen && isWord(str) && (!best || str.length > best.word.length)) best = { path: path.slice(), word: str };
+      if (str.length >= minLen && isWord(str) && !done.has(str) && (!best || str.length > best.word.length)) best = { path: path.slice(), word: str };
       if (str.length >= maxLen || !prefixes.has(str)) return;
       const last = path[path.length - 1];
       for (let i = 0; i < COLS * ROWS; i++) {
@@ -148,6 +149,24 @@ class WordReef {
     };
     for (let i = 0; i < COLS * ROWS; i++) dfs([i], this.grid[i].ch.toLowerCase());
     return best;
+  }
+
+  /** Every word on the board right now (one path each), not yet found this dive. */
+  findWords(minLen = 3, maxLen = 7) {
+    const out = new Map();
+    const prefixes = prefixSet();
+    const done = new Set(this.found.map((f) => f.word));
+    const dfs = (path, str) => {
+      if (str.length >= minLen && !out.has(str) && !done.has(str) && isWord(str)) out.set(str, path.slice());
+      if (str.length >= maxLen || !prefixes.has(str)) return;
+      const last = path[path.length - 1];
+      for (let i = 0; i < COLS * ROWS; i++) {
+        if (path.includes(i) || !adjacent(last, i)) continue;
+        path.push(i); dfs(path, str + this.grid[i].ch.toLowerCase()); path.pop();
+      }
+    };
+    for (let i = 0; i < COLS * ROWS; i++) dfs([i], this.grid[i].ch.toLowerCase());
+    return [...out].map(([word, path]) => ({ word, path }));
   }
 }
 
