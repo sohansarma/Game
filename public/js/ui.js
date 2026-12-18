@@ -67,6 +67,19 @@ export function currentScreen() {
 let modalResolve = null;
 let lastFocus = null;
 
+// A sheet taller than the screen scrolls, and its button bar then needs a backdrop so text
+// doesn't show through it. `.scrolls` says so; it's kept up to date as content or screen size change.
+let overflowWatch = null;
+function watchOverflow(sheet) {
+  const check = () => sheet.classList.toggle('scrolls', sheet.scrollHeight > sheet.clientHeight + 1);
+  check();
+  if (!overflowWatch && typeof ResizeObserver === 'function') {
+    overflowWatch = new ResizeObserver(check);
+    overflowWatch.observe(sheet);
+    new MutationObserver(check).observe(sheet, { childList: true, subtree: true });
+  }
+}
+
 /**
  * Open a modal sheet. `buttons` = [{ label, value, cls }]. Returns a promise
  * with the chosen value (or null when dismissed). `onOpen(sheet)` lets the
@@ -109,7 +122,8 @@ export function modal(html, { buttons = [], dismissable = true, onOpen, row = fa
       }
     };
     onOpen?.(sheet);
-    const first = $('input:not([readonly]):not([type=checkbox]):not([type=range]), button:not([disabled]), select, textarea', sheet);
+    watchOverflow(sheet);
+    const first =$('input:not([readonly]):not([type=checkbox]):not([type=range]), button:not([disabled]), select, textarea', sheet);
     (first || sheet).focus({ preventScroll: true });
   });
 }

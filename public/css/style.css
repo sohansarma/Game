@@ -229,7 +229,7 @@ body.reduced-motion .level-node.current, body.reduced-motion .level-node.current
 .modal.open { display: flex; }
 .sheet {
   width: 100%; max-width: 420px; max-height: calc(100% - 20px); overflow-y: auto; border-radius: 26px; padding: 22px 18px;
-  background: linear-gradient(180deg, #1f5fbf, #123a80); border: 3px solid rgba(255,255,255,.35);
+  background: linear-gradient(180deg, #1f5fbf, #123a80); border: 3px solid rgba(255,255,255,.35); --sheet-end: #123a80;
   box-shadow: 0 20px 50px rgba(0,0,0,.45); text-align: center; animation: pop .25s cubic-bezier(.2,1.6,.4,1);
 }
 @keyframes pop { from { transform: scale(.85); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -483,7 +483,7 @@ body.cozy {
 body.cozy #bg .bubbles { opacity: .15; }
 body.cozy .hot-card { background: linear-gradient(90deg, #b8603c, #c99230); box-shadow: 0 6px 18px rgba(0,0,0,.35); }
 body.cozy .btn, body.cozy .game-card .tag, body.cozy .seg-btn.on { filter: saturate(.75) brightness(.92); }
-body.cozy .modal .sheet { background: linear-gradient(180deg, #2a2440, #1c1830); border-color: rgba(255,222,180,.2); }
+body.cozy .modal .sheet { background: linear-gradient(180deg, #2a2440, #1c1830); --sheet-end: #1c1830; border-color: rgba(255,222,180,.2); }
 body.cozy .logo { text-shadow: 0 0 22px rgba(255,190,110,.25); }
 
 /* ---- Pip the otter ---- */
@@ -550,10 +550,10 @@ body[data-vibe="snow"] .cozy-vignette { background: radial-gradient(130% 100% at
 body.cozy[data-vibe="ocean"] .hot-card { background: linear-gradient(90deg, #1f5f8a, #3d86a6); }
 body.cozy[data-vibe="forest"] .hot-card { background: linear-gradient(90deg, #3c6b34, #8a8a2e); }
 body.cozy[data-vibe="snow"] .hot-card { background: linear-gradient(90deg, #6a6fa6, #b38a6a); }
-body.cozy[data-vibe="ocean"] .modal .sheet { background: linear-gradient(180deg, #0b3150, #061d33); }
-body.cozy[data-vibe="forest"] .modal .sheet { background: linear-gradient(180deg, #16352a, #0b1d16); }
-body.cozy[data-vibe="snow"] .modal .sheet { background: linear-gradient(180deg, #343c62, #232945); }
-body.cozy[data-vibe="fire"] .modal .sheet, body.cozy[data-vibe="rainfire"] .modal .sheet { background: linear-gradient(180deg, #3a2218, #24140e); }
+body.cozy[data-vibe="ocean"] .modal .sheet { background: linear-gradient(180deg, #0b3150, #061d33); --sheet-end: #061d33; }
+body.cozy[data-vibe="forest"] .modal .sheet { background: linear-gradient(180deg, #16352a, #0b1d16); --sheet-end: #0b1d16; }
+body.cozy[data-vibe="snow"] .modal .sheet { background: linear-gradient(180deg, #343c62, #232945); --sheet-end: #232945; }
+body.cozy[data-vibe="fire"] .modal .sheet, body.cozy[data-vibe="rainfire"] .modal .sheet { background: linear-gradient(180deg, #3a2218, #24140e); --sheet-end: #24140e; }
 
 /* vibe picker */
 .vibe-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
@@ -616,7 +616,12 @@ body.cozy[data-vibe="forest"] { --panel: rgba(8, 24, 17, 0.74); }
 body.cozy .btn, body.cozy .game-card .tag, body.cozy .seg-btn.on { filter: none; }
 
 /* vibe sheet: Done always reachable */
-.modal .sheet > .actions { position: sticky; bottom: -1px; padding-top: 10px; background: inherit; }
+/* Buttons stay in reach while a long sheet scrolls. The bar runs edge to edge over the sheet's own
+   side and bottom padding (22px 18px), so nothing shows below or beside it. Only when the sheet really scrolls (.scrolls, set in ui.js)
+   does it get a backdrop, which fades in to the sheet's bottom colour instead of repainting the
+   gradient as a mismatched box. */
+.modal .sheet > .actions { position: sticky; bottom: -22px; margin: 18px -18px -22px; padding: 14px 18px 22px; border-radius: 0 0 23px 23px; }
+.modal .sheet.scrolls > .actions { background: linear-gradient(to bottom, transparent, var(--sheet-end, #123a80) 14px); }
 .cube-scramble, .cube-moves { font-family: ui-monospace, Menlo, monospace; text-align: center; padding: 4px 8px; border-radius: 10px; background: rgba(0,0,0,.18); max-width: 100%; overflow-wrap: anywhere; }
 
 /* Ludo: house rules sheet + reactions */
@@ -945,32 +950,32 @@ body.reduced-motion .rs-fish { display: none; }
 body.cozy[data-vibe="xmas"] #bg { background: linear-gradient(180deg,#0d1f1a 0%,#12342a 55%,#1d4a38 100%); }
 body.cozy[data-vibe="xmas"] { --panel: rgba(16, 44, 34, 0.82); --line: rgba(255, 215, 170, 0.22); --gold: #ff6b5f; --muted: #cfe3d4; }
 body.cozy[data-vibe="xmas"] .hot-card { background: linear-gradient(90deg,#b3261e,#2f7d4f); }
-body.cozy[data-vibe="xmas"] .modal .sheet { background: linear-gradient(180deg,#1b4a38,#0f2a20); }
+body.cozy[data-vibe="xmas"] .modal .sheet { background: linear-gradient(180deg,#1b4a38,#0f2a20); --sheet-end: #0f2a20; }
 body[data-vibe="xmas"] .cozy-lamp { background: radial-gradient(90% 60% at 50% 0%, rgba(255,120,100,.16), transparent 65%), radial-gradient(100% 50% at 50% 110%, rgba(255,210,120,.12), transparent 70%); }
 body.cozy[data-vibe="newyear"] #bg { background: linear-gradient(180deg,#07061a 0%,#141033 55%,#2a1b4d 100%); }
 body.cozy[data-vibe="newyear"] { --panel: rgba(26, 20, 60, 0.82); --line: rgba(255, 220, 140, 0.22); --gold: #ffd76a; --muted: #cfc8ee; }
 body.cozy[data-vibe="newyear"] .hot-card { background: linear-gradient(90deg,#5b3fb3,#d29a2c); }
-body.cozy[data-vibe="newyear"] .modal .sheet { background: linear-gradient(180deg,#2d2366,#191340); }
+body.cozy[data-vibe="newyear"] .modal .sheet { background: linear-gradient(180deg,#2d2366,#191340); --sheet-end: #191340; }
 body[data-vibe="newyear"] .cozy-lamp { background: radial-gradient(90% 60% at 50% 0%, rgba(255,215,106,.14), transparent 65%); }
 body.cozy[data-vibe="diwali"] #bg { background: linear-gradient(180deg,#14070d 0%,#2a0f1c 55%,#3d1a14 100%); }
 body.cozy[data-vibe="diwali"] { --panel: rgba(54, 22, 24, 0.82); --line: rgba(255, 190, 90, 0.24); --gold: #ffb347; --muted: #efcdb0; }
 body.cozy[data-vibe="diwali"] .hot-card { background: linear-gradient(90deg,#b8451c,#d6962a); }
-body.cozy[data-vibe="diwali"] .modal .sheet { background: linear-gradient(180deg,#4a1d22,#2a1014); }
+body.cozy[data-vibe="diwali"] .modal .sheet { background: linear-gradient(180deg,#4a1d22,#2a1014); --sheet-end: #2a1014; }
 body[data-vibe="diwali"] .cozy-lamp { background: radial-gradient(110% 50% at 50% 115%, rgba(255,160,60,.2), transparent 70%); }
 body.cozy[data-vibe="holi"] #bg { background: linear-gradient(180deg,#1a0f2e 0%,#2a1244 55%,#3b1a4f 100%); }
 body.cozy[data-vibe="holi"] { --panel: rgba(44, 24, 72, 0.8); --line: rgba(255, 200, 240, 0.24); --gold: #ffd23a; --muted: #e4d2f2; }
 body.cozy[data-vibe="holi"] .hot-card { background: linear-gradient(90deg,#e0287a,#f0a020); }
-body.cozy[data-vibe="holi"] .modal .sheet { background: linear-gradient(180deg,#43206e,#26123f); }
+body.cozy[data-vibe="holi"] .modal .sheet { background: linear-gradient(180deg,#43206e,#26123f); --sheet-end: #26123f; }
 body[data-vibe="holi"] .cozy-lamp { background: radial-gradient(80% 50% at 20% 0%, rgba(255,60,150,.14), transparent 65%), radial-gradient(80% 50% at 85% 100%, rgba(40,210,230,.14), transparent 65%); }
 body.cozy[data-vibe="eid"] #bg { background: linear-gradient(180deg,#041a1c 0%,#08323a 55%,#0d4a4a 100%); }
 body.cozy[data-vibe="eid"] { --panel: rgba(8, 44, 48, 0.82); --line: rgba(255, 225, 150, 0.22); --gold: #f5d27a; --muted: #bfdcd6; }
 body.cozy[data-vibe="eid"] .hot-card { background: linear-gradient(90deg,#14786f,#c79a2c); }
-body.cozy[data-vibe="eid"] .modal .sheet { background: linear-gradient(180deg,#0f4a50,#082c30); }
+body.cozy[data-vibe="eid"] .modal .sheet { background: linear-gradient(180deg,#0f4a50,#082c30); --sheet-end: #082c30; }
 body[data-vibe="eid"] .cozy-lamp { background: radial-gradient(90% 60% at 74% 8%, rgba(255,235,170,.16), transparent 65%); }
 body.cozy[data-vibe="lunar"] #bg { background: linear-gradient(180deg,#1a0508 0%,#3a0a10 55%,#4d1410 100%); }
 body.cozy[data-vibe="lunar"] { --panel: rgba(64, 14, 18, 0.82); --line: rgba(255, 210, 110, 0.26); --gold: #ffd25a; --muted: #f0cbb8; }
 body.cozy[data-vibe="lunar"] .hot-card { background: linear-gradient(90deg,#b3141b,#d49a22); }
-body.cozy[data-vibe="lunar"] .modal .sheet { background: linear-gradient(180deg,#5a1218,#340a0e); }
+body.cozy[data-vibe="lunar"] .modal .sheet { background: linear-gradient(180deg,#5a1218,#340a0e); --sheet-end: #340a0e; }
 body[data-vibe="lunar"] .cozy-lamp { background: radial-gradient(100% 55% at 50% 0%, rgba(255,70,50,.16), transparent 65%); }
 /* the same two panel tints every vibe sets further down (over the scene / over the game) */
 body.cozy[data-vibe="xmas"] { --panel: rgba(12, 40, 30, 0.5); }
