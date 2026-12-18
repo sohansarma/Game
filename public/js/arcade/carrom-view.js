@@ -8,7 +8,7 @@
 //   • coins that drop into the pockets and fly over to the scorer's card
 // The sim works out each shot in full; the view replays the frames.
 import { SIZE, COIN_R, STRIKER_R, POCKETS, POCKET_R, BASE, XMIN, XMAX, COLOR, rack } from './carrom.js';
-import { Particles, Shake, roundRect, fitCanvas, clamp, ease, fitText } from './fx.js';
+import { Particles, Shake, roundRect, fitCanvas, clamp, ease, fitText, playInsets } from './fx.js';
 import { sfx, haptic } from '../audio.js';
 
 const TICKS_PER_SEC = 160;
@@ -81,19 +81,26 @@ export default class CarromView {
   resize() {
     const { W, H, dpr } = fitCanvas(this.canvas);
     this.W = W; this.H = H; this.dpr = dpr;
-    const cardH = clamp(Math.round(H * 0.08), 52, 64);
-    const sliderH = 46, gap = clamp(Math.round(H * 0.018), 6, 14);
-    let outer = Math.min(W - 10, H - cardH * 2 - sliderH - gap * 4);
+    const cardH = clamp(Math.round(H * 0.07), 48, 60);
+    const sliderH = 44, gap = clamp(Math.round(H * 0.012), 5, 10);
+    // full screen: the top card shares the pause button's row, the board runs edge to edge
+    const ins = playInsets(this.canvas, 26);
+    const r = this.canvas.getBoundingClientRect();
+    const pb = this.canvas.closest('.screen')?.querySelector('#ar-pause')?.getBoundingClientRect();
+    const top = pb && pb.height ? Math.max(0, pb.top - r.top) : 6;
+    const pauseR = pb && pb.width ? pb.right - r.left + 6 : 0;
+    const bottom = H - ins.bottom;
+    let outer = Math.min(W - 4, bottom - top - cardH * 2 - sliderH - gap * 3);
     outer = Math.max(outer, Math.min(W, H) * 0.55);
     const total = cardH * 2 + sliderH + outer + gap * 3;
-    let y = Math.max(0, (H - total) / 2);
+    const spare = Math.max(0, bottom - top - total);
     const x0 = (W - outer) / 2;
-    // leave room for the pause button in the top-left corner
-    const cardX = y < 50 ? Math.max(x0, 54) : x0;
+    let y = top;
     this.cards = [];
-    this.cards[1] = { x: cardX, y, w: x0 + outer - cardX, h: cardH };
-    y += cardH + gap;
-    this.frame = outer * 0.06;
+    const cx0 = Math.max(x0, pauseR || x0);
+    this.cards[1] = { x: cx0, y, w: x0 + outer - cx0, h: cardH };
+    y += cardH + gap + spare / 2;
+    this.frame = outer * 0.035;
     this.s = (outer - this.frame * 2) / SIZE;
     this.ox = x0 + this.frame;
     this.oy = y + this.frame;
@@ -101,7 +108,7 @@ export default class CarromView {
     this.bx = x0; this.by = y;
     y += outer + gap;
     this.slider = { x: x0 + outer * 0.06, y, w: outer * 0.88, h: sliderH };
-    y += sliderH + gap;
+    y += sliderH + gap + spare / 2;
     this.cards[0] = { x: x0, y, w: outer, h: cardH };
     this.sprites.clear();
     this.bake();
@@ -299,7 +306,8 @@ export default class CarromView {
     if (this.inSlider(p)) { this.drag = { mode: 'slide' }; this.moveP(e); return; }
     const x = this.ux(p.x), y = this.uy(p.y);
     const by = BASE[this.side];
-    if (Math.abs(y - by) < 50 && Math.abs(x - this.placeX) < 70) this.drag = { mode: 'place' };
+    // on the striker: a sideways drag places it, a pull away from the line aims from it
+    if (Math.abs(y - by) < 50 && Math.abs(x - this.placeX) < 70) this.drag = { mode: 'pick', start: { x: this.px(this.placeX), y: this.py(by) }, at: p };
     else this.drag = { mode: 'aim', start: p };
     this.moveP(e);
   }
@@ -318,6 +326,11 @@ export default class CarromView {
     if (!this.drag) return;
     const p = this.pt(e);
     if (this.drag.mode === 'slide') { this.setPlace(this.sliderU(p.x)); return; }
+    if (this.drag.mode === 'pick') {
+      const dx = p.x - this.drag.at.x, dy = p.y - this.drag.at.y;
+      if (Math.hypot(dx, dy) < 8) return;
+      this.drag.mode = Math.abs(dx) > Math.abs(dy) * 1.4 ? 'place' : 'aim';
+    }
     if (this.drag.mode === 'place') { this.setPlace(this.ux(p.x)); return; }
     // slingshot: pull back from wherever you touched; the shot goes the other way
     const vx = this.drag.start.x - p.x, vy = this.drag.start.y - p.y;
@@ -334,6 +347,7 @@ export default class CarromView {
     this.lastTick = null;
     if (!d || d.mode !== 'aim' || !d.aim || d.aim.power < 0.06) return;
     const power = Math.max(1, Math.round(d.aim.power * 100));
+    this.prevPlace = Math.round(this.placeX);
     const res = this.sim.shoot(Math.round(this.placeX), Math.round(d.aim.dx * 10000), Math.round(d.aim.dy * 10000), power);
     if (!res.ok) { sfx.bad(); return; }
     haptic(15);
@@ -394,7 +408,8 @@ export default class CarromView {
     if (ev.foul) msgs.push([ev.returned.length ? 'Foul – a coin returns' : 'Foul!', '#ffd1d1']);
     else if (ev.again) msgs.push([(this.sim.party || ev.side === 0) ? 'Shoot again! 🎯' : `${this.name(ev.side)} goes again`, '#fff']);
     msgs.forEach(([m, c], i) => this.fx.text(this.W / 2, mid - 40 + i * 30, m, c, 22));
-    this.placeX = this.board.striker.x;
+    // shooting again from the same side? keep the striker where you had it
+    this.placeX = ev.again && !ev.foul && this.prevPlace !== undefined && ev.side === this.board.turn && (this.sim.party || ev.side === 0) && this.board.canPlace(ev.side, this.prevPlace) ? this.prevPlace : this.board.striker.x;
     if (!this.busy) this.fixPlace();
     this.hooks.onChange?.(this.sim);
     this.renderControls();
@@ -460,7 +475,7 @@ export default class CarromView {
       if (ts !== this.turnSide) {
         if (this.turnSide !== undefined && !this.board.over && !this.sim.over) {
           const mine = this.sim.party || ts === 0;
-          if (mine) this.fx.text(this.W / 2, this.py(500), this.sim.party ? `${ts ? '⚫ Black' : '⚪ White'}'s turn` : 'Your turn!', '#fff', 24);
+          if (mine) this.fx.text(this.W / 2, this.cards[this.sim.party && ts === 1 ? 1 : 0].y + (this.sim.party && ts === 1 ? this.cards[1].h + 20 : -18), this.sim.party ? `${ts ? '⚫ Black' : '⚪ White'}'s turn` : 'Your turn!', '#fff', 24);
         }
         this.turnSide = ts;
       }
@@ -657,7 +672,11 @@ export default class CarromView {
     if (!aim || aim.power < 0.02) return;
     const sx = this.placeX, sy = BASE[bot ? 1 : this.side];
     let best = null;
-    for (const c of this.board.coins) {
+    // the bot aims at the coins as they look now, not where its shot will leave them
+    const coins = bot && this.lastFrame
+      ? this.lastFrame.filter(([id, x]) => x >= 0 && id !== 99).map(([id, x, y]) => ({ x, y, on: true, kind: this.board.coins[id]?.kind }))
+      : this.board.coins;
+    for (const c of coins) {
       if (!c.on) continue;
       const fx = c.x - sx, fy = c.y - sy;
       const t = fx * aim.dx + fy * aim.dy;
@@ -675,6 +694,32 @@ export default class CarromView {
       len = Math.min(tx, ty);
     }
     const ex = sx + aim.dx * len, ey = sy + aim.dy * len;
+    // no coin in the way: show one cushion bounce (and what it would hit)
+    let bounce = null;
+    if (!best && len < 4000) {
+      const hitX = Math.abs(ex - STRIKER_R) < 1 || Math.abs(ex - (SIZE - STRIKER_R)) < 1;
+      const bdx = hitX ? -aim.dx : aim.dx, bdy = hitX ? aim.dy : -aim.dy;
+      let bl = 260 + 200 * aim.power, bc = null;
+      for (const c of coins) {
+        if (!c.on) continue;
+        const fx = c.x - ex, fy = c.y - ey, t = fx * bdx + fy * bdy;
+        if (t <= 0) continue;
+        const d2 = fx * fx + fy * fy - t * t, rr = (COIN_R + STRIKER_R) ** 2;
+        if (d2 > rr) continue;
+        const h = t - Math.sqrt(rr - d2);
+        if (h < bl) { bl = h; bc = c; }
+      }
+      bounce = { dx: bdx, dy: bdy, len: bl, c: bc };
+    }
+    // does the hit coin head for a pocket?
+    let potted = false;
+    if (best) {
+      const nx = best.c.x - ex, ny = best.c.y - ey, nl = Math.hypot(nx, ny) || 1;
+      for (const [qx, qy] of POCKETS) {
+        const fx = qx - best.c.x, fy = qy - best.c.y, t = fx * nx / nl + fy * ny / nl;
+        if (t > 0 && Math.abs(fx * ny / nl - fy * nx / nl) < POCKET_R * 0.7) potted = true;
+      }
+    }
     const hue = 120 - aim.power * 120;
     const col = `hsl(${hue}, 95%, 55%)`;
     ctx.save();
@@ -700,7 +745,13 @@ export default class CarromView {
     if (best) {
       const nx = best.c.x - ex, ny = best.c.y - ey, nl = Math.hypot(nx, ny) || 1;
       const L = 90 + 230 * aim.power;
-      this.arrow(best.c.x + (nx / nl) * COIN_R, best.c.y + (ny / nl) * COIN_R, nx / nl, ny / nl, L, '#ffd54f', 4);
+      this.arrow(best.c.x + (nx / nl) * COIN_R, best.c.y + (ny / nl) * COIN_R, nx / nl, ny / nl, L, potted ? '#69f0ae' : '#ffd54f', potted ? 5 : 4);
+    }
+    if (bounce) {
+      const bx2 = ex + bounce.dx * bounce.len, by2 = ey + bounce.dy * bounce.len;
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 2; ctx.setLineDash([4, 7]); ctx.lineDashOffset = -now / 40;
+      ctx.beginPath(); ctx.moveTo(this.px(ex), this.py(ey)); ctx.lineTo(this.px(bx2), this.py(by2)); ctx.stroke(); ctx.setLineDash([]);
+      if (bounce.c) { ctx.beginPath(); ctx.arc(this.px(bx2), this.py(by2), STRIKER_R * this.s, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.5; ctx.stroke(); }
     }
     // the big power arrow in front of the striker
     const AL = Math.min(len - 4, 60 + 220 * aim.power);
@@ -714,7 +765,8 @@ export default class CarromView {
       ctx.strokeStyle = col; ctx.lineWidth = 5;
       ctx.beginPath(); ctx.arc(X, Y, R, -Math.PI / 2, -Math.PI / 2 + aim.power * Math.PI * 2); ctx.stroke();
       // power % chip on the far side from the aim
-      const lx = X - aim.dx * (R + 22), ly = Y - aim.dy * (R + 22);
+      const lx = clamp(X - aim.dx * (R + 22), this.bx + this.outer * 0.16, this.bx + this.outer * 0.84);
+      const ly = clamp(Y - aim.dy * (R + 22), this.by + this.outer * 0.12, this.by + this.outer + 40);
       roundRect(ctx, lx - 24, ly - 12, 48, 24, 12);
       ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fill();
       ctx.fillStyle = '#fff'; ctx.font = `800 13px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
