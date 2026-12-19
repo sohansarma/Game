@@ -2270,7 +2270,8 @@ async function arcadeMenu(id) {
       ...(id === 'chess' ? [{ label: `🧩 Daily puzzle${load().chessPuzzles?.days?.[dayKey()] ? ' ✓' : ''}`, value: 'pz-daily', cls: 'green' }, { label: '🧩 Practice puzzles', value: 'pz-more', cls: 'blue' }, { label: '🤖 Play a sea-creature bot', value: 'cpu', cls: 'blue' }, { label: '👥 Pass & play · 2 players', value: 'party', cls: 'blue' }] : []),
       ...(id === 'bluff' ? [{ label: '🌐 Play online with friends', value: 'online', cls: 'blue' }, { label: '👥 Pass & play · 2–4 players', value: 'party', cls: 'blue' }] : []),
       ...(id === 'carrom' ? [{ label: '👥 Pass & play · 2 players', value: 'local-carrom', cls: 'blue' }] : []),
-      ...(id === 'eightball' ? [{ label: '🎱 Cue rack', value: 'cues', cls: 'blue' }] : []),
+      ...(id === 'eightball' ? [{ label: '🌐 Play a friend online', value: 'friend', cls: 'blue' }, { label: '🎱 Cue rack', value: 'cues', cls: 'blue' }] : []),
+      ...(id === 'wordreef' ? [{ label: '🌐 Word race with a friend', value: 'friend', cls: 'blue' }] : []),
       ...(id === 'pickleball' ? [{ label: '🤖 Friendly game · pick a pro & scoring', value: 'pb-friendly', cls: 'blue' }] : []),
       ...(id === 'words' ? [{ label: '📚 My words', value: 'wordbook', cls: 'blue' }] : []),
       ...(id === 'eels' ? [2, 3, 4].map((n) => ({ label: `👥 Pass & play · ${n} players`, value: `local-${n}`, cls: 'blue' })) : []),
@@ -2359,12 +2360,13 @@ function applyTable(el, id) {
 async function versusMenu(id) {
   const g = ARCADE_BY_ID[id];
   const recent = Object.entries(load().versus || {}).filter(([, v]) => v.game === id && Date.now() - v.at < 7 * 86400000);
+  const raceGame = RACE_GAMES.has(id);
   const r = await modal(`<h2>${g.icon} Play a friend</h2>
-    <p class="muted small">Friendly games aren't ranked – just bragging rights.</p>
+    <p class="muted small">${id === 'wordreef' ? 'You both get the same reef of letters on your own phones – 20 words each, the higher score wins.' : id === 'eightball' ? 'One table, two phones: take turns shooting, and every shot plays out on both screens.' : ''} Friendly games aren't ranked – just bragging rights.</p>
     ${recent.length ? `<div class="list">${recent.map(([code, v]) => `<button class="item" data-code="${code}"><span class="grow" style="text-align:left"><b>${code}</b> · ${v.role === 'host' ? 'you created' : 'you joined'}</span><span class="val">Resume ▶</span></button>`).join('')}</div>` : ''}`, {
     buttons: [
-      { label: '📱 Same device (pass & play)', value: 'local', cls: 'green' },
-      { label: '🌐 Create online match', value: 'create', cls: 'blue' },
+      ...(raceGame ? [] : [{ label: '📱 Same device (pass & play)', value: 'local', cls: 'green' }]),
+      { label: '🌐 Create online match', value: 'create', cls: raceGame ? 'green' : 'blue' },
       { label: '🔑 Join with a code', value: 'join', cls: 'blue' },
       { label: 'Back', value: 'back', cls: 'ghost' },
     ],
@@ -3104,7 +3106,29 @@ async function ludoParty(again) {
 
 async function createOnline(id) {
   let opts;
-  if (id === 'chess') {
+  if (id === 'eightball') {
+    let raceTo = load().poolRaceTo || 3;
+    const r = await modal(`<h2>🎱 Online pool</h2><p class="small">You break the first rack, then the break alternates. Win a rack by sinking your group and then the 8.</p>
+      <h3>First to</h3>
+      <div class="seg" role="group" aria-label="Racks to win">${[1, 2, 3, 5].map((n) => `<button class="seg-btn ${n === raceTo ? 'on' : ''}" data-n="${n}" aria-pressed="${n === raceTo}">${n} rack${n === 1 ? '' : 's'}</button>`).join('')}</div>`, {
+      buttons: [{ label: '▶ Create the table', value: 'go', cls: 'green' }, { label: 'Back', value: null, cls: 'ghost' }],
+      onOpen: (sheet) => {
+        for (const bt of $$('[data-n]', sheet)) bt.onclick = () => { raceTo = Number(bt.dataset.n); $$('[data-n]', sheet).forEach((x) => { x.classList.toggle('on', x === bt); x.setAttribute('aria-pressed', String(x === bt)); }); sfx.tap(); };
+      },
+    });
+    if (r !== 'go') return versusMenu(id);
+    update((d) => { d.poolRaceTo = raceTo; });
+    opts = { raceTo };
+  } else if (id === 'wordreef') {
+    const r = await modal(`<h2>🔤 Word race</h2>
+      <div class="tip">🫧 You and your friend get <b>the same letters</b>, each on your own phone.</div>
+      <div class="tip">✨ 20 words each. Your friend's score shows live as they play – the higher score wins.</div>
+      <div class="tip">⏳ No need to play at the same moment: finish whenever you like, the result waits for you both.</div>`, {
+      buttons: [{ label: '▶ Create the race', value: 'go', cls: 'green' }, { label: 'Back', value: null, cls: 'ghost' }],
+    });
+    if (r !== 'go') return versusMenu(id);
+    opts = {};
+  } else if (id === 'chess') {
     const side = await modal('<h2>♟️ Pick your colour</h2>', { buttons: [{ label: '♔ White (moves first)', value: 'w' }, { label: '♚ Black', value: 'b', cls: 'blue' }, { label: '🎲 Random', value: 'r', cls: 'ghost' }] });
     if (!side) return versusMenu(id);
     opts = { hostSide: side === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : side };
@@ -3174,6 +3198,7 @@ async function openOnline(code, justCreated) {
   let m;
   try { m = await api.matches.get(code); } catch { m = null; }
   if (!m || !m.me) { toast('That match has expired'); update((d) => { if (d.versus) delete d.versus[code]; }); return showHub(); }
+  if (RACE_GAMES.has(m.game)) return playOnlineRace(code, m, justCreated);
   const sim = rebuild(m, m.me);
   playVersus(m.game, sim, { code, role: m.me, match: m, justCreated });
 }
@@ -3386,12 +3411,195 @@ async function playVersus(id, sim, online, extra = {}) {
   }
 }
 
+// ------------------------------------------------------------------ online Reef Pool & Word Reef race
+// Same match store as Chess/Ludo: each phone only writes its own move list.
+// Pool: one table, shots in turn, replayed on both phones by the same physics.
+// Word Reef: both dive the same seeded reef at once; the friend's dive is
+// replayed here from their moves, so their score is live and can't be faked.
+const RACE_GAMES = new Set(['eightball', 'wordreef']);
+const wordAct = (s, a) => (!Array.isArray(a) ? false : a[0] === 'w' ? s.play(a[1]).ok : a[0] === 's' ? s.shuffle().ok : a[0] === 'q' ? (s.quit(), true) : false);
+
+async function playOnlineRace(code, m, justCreated) {
+  leaveGame();
+  try { history.pushState({ g: 1 }, ''); } catch { /* sandboxed */ }
+  const id = m.game;
+  const g = ARCADE_BY_ID[id];
+  const mod = await VIEWS[id]();                 // the Word Reef view also loads the dictionary
+  const engine = id === 'eightball' ? await import('./arcade/eightball.js') : await import('./arcade/wordreef.js');
+  const role = m.me;
+  const online = { code, role, match: m, justCreated };
+  const friend = () => esc((role === 'host' ? online.match.guestName : online.match.hostName) || 'your friend');
+  const mineOf = (mm) => (role === 'host' ? mm.hostMoves : mm.guestMoves) || [];
+  const theirsOf = (mm) => (role === 'host' ? mm.guestMoves : mm.hostMoves) || [];
+  let sim, rival = null, rivalApplied = 0;
+  if (id === 'eightball') {
+    sim = engine.poolRebuild(m, role, { them: (role === 'host' ? m.guestName : m.hostName) || 'Friend' });
+  } else {
+    sim = new engine.WordReef(m.seed);
+    for (const a of mineOf(m)) if (!sim.over && !wordAct(sim, a)) break;
+    rival = new engine.WordReef(m.seed);
+  }
+  const myList = () => (id === 'eightball' ? sim.mine : sim.log.slice(1));
+  const syncRival = (mm) => {
+    if (!rival) return [];
+    const list = theirsOf(mm), words = [];
+    while (rivalApplied < list.length && !rival.over) {
+      const n = rival.found.length;
+      if (!wordAct(rival, list[rivalApplied])) break;
+      rivalApplied++;
+      if (rival.found.length > n) words.push(rival.found[rival.found.length - 1]);
+    }
+    return words;
+  };
+  syncRival(m);
+  setBackground(g.color);
+  const run = { kind: 'versus', id, sim, online, race: true };
+  currentRun = run;
+  const el = showScreen('arcade', `
+    <div class="hud">
+      <button class="icon-btn" id="ar-pause" aria-label="Menu">⏸</button>
+      <div class="box grow arcade-hud" id="ar-hud"></div>
+    </div>
+    <div class="board-wrap"><canvas id="ar-canvas" aria-label="${esc(g.title)} board"></canvas></div>
+    <div id="ar-controls" class="arcade-controls"></div>
+    <div class="mode-label" id="ar-label"></div>`);
+  applyTable(el, id);
+  const refresh = () => {
+    const box = $('#ar-hud', el);
+    if (!box) return;
+    const joined = online.match.joined;
+    let stats, label;
+    if (id === 'eightball') {
+      stats = [
+        { label: 'Match', value: `🌐 ${code}`, big: true },
+        { label: 'Racks', value: `${sim.wins[0]}–${sim.wins[1]}` },
+        { label: 'Turn', value: sim.over ? '–' : sim.myTurn ? 'You' : friend() },
+      ];
+      label = joined ? `🎱 vs ${friend()} · first to ${sim.raceTo} · shots sync automatically` : `Waiting for a friend to join with code <b>${code}</b>`;
+    } else {
+      stats = [
+        { label: 'You', value: sim.score.toLocaleString('en-US'), big: true },
+        { label: 'Words left', value: `🫧 ${sim.turns}`, warn: sim.turns <= 3 },
+        { label: joined ? friend() : 'Friend', value: joined ? rival.score.toLocaleString('en-US') : '…' },
+      ];
+      label = joined
+        ? `🆚 ${friend()}: <b>${rival.score.toLocaleString('en-US')}</b> · ${rival.over ? 'finished' : `${rival.turns} words left`}${rival.best ? ` · best ${esc(rival.best.word.toUpperCase())}` : ''}`
+        : `Same letters for you both · waiting for a friend to join with code <b>${code}</b>`;
+    }
+    box.innerHTML = stats.map(hstatHtml).join('');
+    const lbl = $('#ar-label', el);
+    if (lbl) lbl.innerHTML = label;
+  };
+  // send my moves: one request at a time; anything that fails goes again on the next poll
+  let sent = mineOf(m).length, sending = false, warned = false;
+  const pushMine = () => {
+    const mine = myList();
+    if (sending || mine.length === sent) return;
+    sending = true;
+    const n = mine.length;
+    if (id === 'eightball') sim.pushedLen = n; // a placement that may be on its way is never rewritten
+    api.matches.push(code, mine.slice()).then(() => { sent = n; warned = false; }, () => { if (!warned) { warned = true; toast('Move not sent yet – check your connection'); } })
+      .finally(() => { sending = false; if (sent !== myList().length && !warned) pushMine(); });
+  };
+  update((d) => { d.versus = { ...(d.versus || {}), [code]: { game: id, role, at: Date.now() } }; });
+  startPlay(id);
+  view = new mod.default({
+    canvas: $('#ar-canvas', el),
+    controls: $('#ar-controls', el),
+    sim,
+    reducedMotion: load().settings.reducedMotion,
+    hooks: {
+      onChange: () => { refresh(); pushMine(); },
+      onRound: () => pushMine(),
+      onOver: () => endOnlineRace(run),
+      onQuit: async () => {
+        const word = id === 'wordreef';
+        const ok = await modal(`<h2>${word ? 'Surface early?' : 'Resign this match?'}</h2><p class="muted">${word ? 'Your dive ends with the score you have now.' : `${friend()} wins the match.`}</p>`, { buttons: [{ label: word ? '🫧 Surface' : '🏳️ Resign', value: true, cls: 'red' }, { label: 'Keep playing', value: false, cls: 'ghost' }], row: true });
+        if (!ok) return;
+        if (word) { sim.quit(); pushMine(); } else { api.matches.resign(code).catch(() => {}); sim.resign(0); }
+        endOnlineRace(run);
+      },
+    },
+  });
+  run.refresh = refresh;
+  run.rival = () => rival;
+  run.friend = friend;
+  $('#ar-pause', el).onclick = () => { sfx.tap(); versusPause(run); };
+  refresh();
+  const flush = () => { if (document.hidden) pushMine(); };
+  document.addEventListener('visibilitychange', flush);
+  run.stopFlush = () => document.removeEventListener('visibilitychange', flush);
+  if (justCreated) shareCode(code, id);
+  run.stopWatch = api.matches.watch(code, (mm) => {
+    if (!mm || currentRun !== run) return;
+    if (mm.joined && !online.match.joined) { online.match = mm; toast(`🎉 ${friend()} joined!`); sfx.win(); }
+    online.match = mm;
+    if (id === 'eightball') {
+      sim.setFriendName((role === 'host' ? mm.guestName : mm.hostName) || 'Friend');
+      if (sim.applyTheirs(theirsOf(mm)) && view?.pullEvents) view.pullEvents();
+      if (mm.resigned && mm.resigned !== role && !sim.over) { sim.resign(1); toast(`🏳️ ${friend()} resigned`); }
+    } else {
+      for (const w of syncRival(mm)) if (w.word.length >= 6 && !run.ended) toast(`🆚 ${friend()} found ${w.word.toUpperCase()} (+${w.gained})`);
+    }
+    refresh();
+    run.onRival?.();
+  }, 2500, () => pushMine());
+  // already finished this dive earlier (reopened from the menu): straight to the result
+  if (id === 'wordreef' && sim.over) endOnlineRace(run);
+}
+
+async function endOnlineRace(run) {
+  if (run.ended) return;
+  run.ended = true;
+  const { sim, id, online } = run;
+  const friend = run.friend;
+  if (!run.recorded) { run.recorded = true; noteGameEnd(id, false, 'versus'); }
+  const done = () => { run.stopWatch?.(); run.stopFlush?.(); update((d) => { if (d.versus) delete d.versus[online.code]; }); };
+  const finalButtons = [{ label: '🌐 New online match', value: 'again', cls: 'green' }, { label: '🕹️ Back to arcade', value: 'hub', cls: 'ghost' }];
+  const after = (r) => { if (r === 'again') versusMenu(id); else showHub(); };
+  if (id === 'eightball') {
+    done();
+    const r = sim.result || { winner: 1, reason: '' };
+    const won = r.winner === 0;
+    won ? sfx.win() : sfx.lose();
+    const out = await modal(`<h2>${won ? '🏆 You win the match!' : `${friend()} wins the match`}</h2>
+      <div class="big-score">${sim.wins[0]}–${sim.wins[1]}</div><p class="muted">${esc(r.reason)}</p>`, { dismissable: false, buttons: finalButtons });
+    return after(out);
+  }
+  // Word Reef: wait for the friend's dive to finish (their score keeps updating here)
+  const rival = run.rival();
+  const scores = () => `<div class="list">
+      <div class="item"><span class="grow" style="text-align:left"><b>You</b>${sim.best ? ` · best ${esc(sim.best.word.toUpperCase())}` : ''}</span><span class="val">${sim.score.toLocaleString('en-US')}</span></div>
+      <div class="item"><span class="grow" style="text-align:left"><b>${friend()}</b>${rival.best ? ` · best ${esc(rival.best.word.toUpperCase())}` : ''}${rival.over ? '' : ` · ${rival.turns} words left`}</span><span class="val">${rival.score.toLocaleString('en-US')}</span></div>
+    </div>`;
+  if (!rival.over) {
+    const r = await new Promise((resolve) => {
+      run.onRival = () => {
+        const box = document.querySelector('#race-wait');
+        if (box) box.innerHTML = scores();
+        if (rival.over) { run.onRival = null; closeModal('done'); }
+      };
+      modal(`<h2>🫧 You surfaced!</h2><p class="muted small">${online.match.joined ? `Waiting for ${friend()} to finish the same reef…` : `Waiting for a friend to join with code <b>${online.code}</b>…`}</p><div id="race-wait">${scores()}</div>`, {
+        dismissable: false,
+        buttons: [{ label: '🕹️ Back to arcade (result keeps)', value: 'hub', cls: 'ghost' }],
+      }).then(resolve);
+    });
+    run.onRival = null;
+    if (r !== 'done') { run.stopWatch?.(); run.stopFlush?.(); return showHub(); } // the match stays in "Play a friend" to come back to
+  }
+  done();
+  const a = sim.score, b = rival.score;
+  a > b ? sfx.win() : a < b ? sfx.lose() : sfx.coin();
+  const out = await modal(`<h2>${a > b ? '🏆 You win the race!' : a < b ? `${friend()} wins the race` : '🤝 A tie!'}</h2>${scores()}`, { dismissable: false, buttons: finalButtons });
+  return after(out);
+}
+
 function shareCode(code, id) {
   const g = ARCADE_BY_ID[id];
   const text = `${g.icon} Play ${g.title} with me on Tidepop! Tap to join my match (code ${code}):\n${inviteLink(code)}`;
   modal(`<h2>${g.icon} Match created!</h2><p>Send the invite to a friend: one tap and they're in. Or they can open Tidepop → ${esc(g.title)} → Play a friend → Join and type the code.</p>
     <div class="big-score" style="letter-spacing:8px">${code}</div>
-    <p class="muted small">You can start ${id === 'chess' ? 'if you play White' : 'right away'} – their moves appear here as soon as they play.</p>`, {
+    <p class="muted small">${id === 'eightball' ? 'You break first – take your shot, and theirs play out here as soon as they shoot.' : id === 'wordreef' ? 'Start diving right away – their score shows up here live as they play the same board.' : `You can start ${id === 'chess' ? 'if you play White' : 'right away'} – their moves appear here as soon as they play.`}</p>`, {
     buttons: [{ label: '💬 Invite on WhatsApp', value: 'wa', cls: 'green' }, { label: '📤 Share', value: 'share', cls: 'blue' }, { label: 'Got it', value: null, cls: 'ghost' }],
   }).then((r) => { if (r === 'wa') shareWhatsApp(text); else if (r === 'share') shareText(text); });
 }

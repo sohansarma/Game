@@ -333,8 +333,8 @@ export class Rack {
     if (out.foul) { this.fouls[side]++; this.inHand = true; this.turn = 1 - side; if (res.scratch) { const c = t.balls[0]; c.on = true; c.x = TW / 2; c.y = HEAD_Y + 100; } }
     else if (!out.continues) this.turn = 1 - side;
     if (this.total >= MAX_SHOTS && this.winner < 0) {
-      const a = this.remaining(0), b = this.remaining(1);
-      this.finish(this.groups[0] && a < b ? 0 : 1, 'time');
+      const a = this.remaining(0), b = this.remaining(1), tie = this.tieTo ?? 1;
+      this.finish(!this.groups[0] ? tie : a < b ? 0 : b < a ? 1 : tie, 'time');
     }
     this.last = out;
     return out;
@@ -564,6 +564,145 @@ function replay(seed, log) {
     return { ok: false, reason: 'unknown action', sim };
   }
   return { ok: true, sim };
+}
+
+// ------------------------------------------------------------------ online: you vs a friend
+/**
+ * Two people on one table, each on their own phone. A match is a race to N racks.
+ * Each player only writes their own actions (['h', x, y] = place the cue ball,
+ * ['s', dx, dy, power, sx, sy] = a shot); both phones replay the two lists in
+ * turn order through the same deterministic physics, so the tables never drift.
+ * Locally side 0 is always "you" and side 1 your friend; the host breaks rack 1
+ * and the break alternates.
+ */
+export class PoolVersus {
+  constructor({ seed, me = 'host', raceTo = 3, names = {} }) {
+    this.versus = true;
+    this.seed = seed >>> 0;
+    this.me = me === 'guest' ? 'guest' : 'host';
+    this.raceTo = [1, 2, 3, 5].includes(raceTo) ? raceTo : 3;
+    this.bot = { name: names.them || 'Friend', icon: '👤', skill: 0 };
+    this.level = 0;          // full aiming guides for both
+    this.lives = LIVES;
+    this.points = 0;
+    this.wins = [0, 0];
+    this.racks = 0;
+    this.mine = [];          // my actions, in order (what gets sent)
+    this.pushedLen = 0;      // how many of them the server already has
+    this.theirsApplied = 0;
+    this.events = [];
+    this.evN = 0;
+    this.record = false;
+    this.over = false;
+    this.result = null;      // { winner: 0 | 1, reason }
+    this.newRack();
+  }
+  get score() { return this.wins[0]; }
+  get myTurn() { return !this.over && this.rack && this.rack.winner < 0 && this.rack.turn === 0; }
+  get theirTurn() { return !this.over && this.rack && this.rack.winner < 0 && this.rack.turn === 1; }
+  setFriendName(n) { if (n) this.bot.name = n; }
+  push(e) { e.n = this.evN++; this.events.push(e); if (this.events.length > 200) this.events.splice(0, 100); }
+
+  newRack() {
+    const k = this.racks++;
+    const hostBreaks = k % 2 === 0;
+    const breaker = hostBreaks === (this.me === 'host') ? 0 : 1;
+    this.rack = new Rack(new Rng((this.seed ^ Math.imul(k + 1, 0x9e3779b1)) >>> 0), this.bot, breaker);
+    this.rack.tieTo = this.me === 'guest' ? 0 : 1; // a shot-clock tie goes to the guest, whoever is looking
+    this.push({ t: 'rack', n: k + 1, bot: this.bot, breaker, lives: 0, retry: false, balls: this.rack.table.balls.map((b) => [b.x, b.y, b.on]) });
+  }
+
+  /** One action for `side` (0 = me, 1 = friend). Returns a truthy result if it was legal. */
+  act(side, a) {
+    const r = this.rack;
+    if (this.over || !r || r.winner >= 0 || r.turn !== side || !Array.isArray(a)) return null;
+    if (a[0] === 'h') {
+      const [, x, y] = a;
+      if (!Number.isInteger(x) || !Number.isInteger(y) || !(r.inHand || r.moveable)) return null;
+      if (!r.place(x, y)) return null;
+      this.push({ t: 'place', side, x, y });
+      return true;
+    }
+    if (a[0] === 's') {
+      const [, dx, dy, power, sx, sy] = a;
+      for (const v of [dx, dy, power, sx, sy]) if (!Number.isInteger(v)) return null;
+      if (r.inHand || power < 1 || power > 1000 || Math.abs(sx) > 100 || Math.abs(sy) > 100 || (dx === 0 && dy === 0) || Math.abs(dx) > 10000 || Math.abs(dy) > 10000) return null;
+      const frames = this.record ? [] : null;
+      const res = r.shot(dx, dy, power, sx, sy, frames);
+      if (!res) return null;
+      this.push({ t: 'shot', side, aim: { dx, dy, power, sx, sy }, res, frames });
+      this.checkRack();
+      return res;
+    }
+    return null;
+  }
+
+  /** Your cue-ball placement (the view calls this). */
+  place(x, y) {
+    x = Math.round(x); y = Math.round(y);
+    if (!this.myTurn || !this.act(0, ['h', x, y])) return false;
+    // moving the ball again before the shot replaces the last placement, if it hasn't been sent yet
+    const last = this.mine[this.mine.length - 1];
+    if (last && last[0] === 'h' && this.mine.length > this.pushedLen) this.mine[this.mine.length - 1] = ['h', x, y];
+    else this.mine.push(['h', x, y]);
+    return true;
+  }
+
+  /** Your shot (the view calls this). */
+  shoot(dx, dy, power, sx = 0, sy = 0) {
+    if (!this.myTurn) return null;
+    const res = this.act(0, ['s', dx, dy, power, sx, sy]);
+    if (res) this.mine.push(['s', dx, dy, power, sx, sy]);
+    return res;
+  }
+
+  /** Play every friend's action we haven't played yet. Returns how many were played. */
+  applyTheirs(list) {
+    let n = 0;
+    while (this.theirsApplied < list.length && this.theirTurn) {
+      if (!this.act(1, list[this.theirsApplied])) break; // something out of sync: wait for a fresh copy
+      this.theirsApplied++;
+      n++;
+    }
+    return n;
+  }
+
+  checkRack() {
+    const r = this.rack;
+    if (r.winner < 0 || this.over) return;
+    const w = r.winner;
+    this.wins[w]++;
+    const reason = r.describe(this.bot.name);
+    this.push({ t: 'rackEnd', won: w === 0, gained: 0, reason, level: 0, lives: 0, wins: this.wins.slice(), versus: true });
+    if (this.wins[w] >= this.raceTo) { this.over = true; this.result = { winner: w, reason }; }
+    else this.newRack();
+  }
+
+  /** side 0 = I resign, 1 = my friend did. */
+  resign(side = 0) {
+    if (this.over) return;
+    this.over = true;
+    this.result = { winner: 1 - side, reason: side === 0 ? 'You resigned' : `${this.bot.name} resigned` };
+  }
+  nextRack() { return false; }
+}
+
+/** Rebuild an online pool match from both players' action lists. */
+export function poolRebuild(match, me, names = {}) {
+  const sim = new PoolVersus({ seed: match.seed, me, raceTo: match.opts?.raceTo, names });
+  const mine = (me === 'host' ? match.hostMoves : match.guestMoves) || [];
+  const theirs = (me === 'host' ? match.guestMoves : match.hostMoves) || [];
+  let i = 0;
+  for (let guard = 0; guard < 4000 && !sim.over; guard++) {
+    if (sim.rack.turn === 0) {
+      if (i >= mine.length || !sim.act(0, mine[i])) break;
+      i++;
+    } else if (!sim.applyTheirs(theirs)) break;
+  }
+  sim.mine = mine.slice();
+  sim.pushedLen = mine.length;
+  if (match.resigned && !sim.over) sim.resign(match.resigned === me ? 0 : 1);
+  return sim;
 }
 
 export default {

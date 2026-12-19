@@ -308,7 +308,19 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
 
   // ---- online matches (chess / ludo): each player only writes their own moves
   const MATCH_CODE = /^[A-HJ-NP-Z2-9]{5}$/;
-  const MATCH_GAMES = { chess: 400, ludo: 6000 };
+  // the most entries one player's move list may hold
+  const MATCH_GAMES = { chess: 400, ludo: 6000, eightball: 1200, wordreef: 40 };
+  const int = Number.isInteger;
+  const MOVE_OK = {
+    chess: (x) => typeof x === 'string' && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(x),
+    ludo: (x) => x === 'r' || (int(x) && x >= 0 && x < 4),
+    // Reef Pool: ['h', x, y] places the cue ball, ['s', dx, dy, power, sideSpin, topSpin] shoots
+    eightball: (x) => Array.isArray(x) && ((x[0] === 'h' && x.length === 3 && int(x[1]) && int(x[2]) && Math.abs(x[1]) < 3000 && Math.abs(x[2]) < 3000)
+      || (x[0] === 's' && x.length === 6 && x.slice(1).every((v) => int(v) && Math.abs(v) <= 10000))),
+    // Word Reef race: ['w', path] plays a word, ['s'] shuffles, ['q'] surfaces early
+    wordreef: (x) => Array.isArray(x) && ((x[0] === 'w' && x.length === 2 && Array.isArray(x[1]) && x[1].length <= 12 && x[1].every((v) => int(v) && v >= 0 && v < 36))
+      || ((x[0] === 's' || x[0] === 'q') && x.length === 1)),
+  };
   // Ludo can seat up to 4 people: host, guest (opposite – the host's partner in Team Up), guest2, guest3.
   const ROLES = ['host', 'guest', 'guest2', 'guest3'];
   const seatOfRole = (m, role) => { const hs = m.opts.hostColour || 0; return [hs, (hs + 2) % 4, (hs + 1) % 4, (hs + 3) % 4][ROLES.indexOf(role)]; };
@@ -345,7 +357,11 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
         const r = body.opts?.rules || {};
         const rules = { master: !!r.master, joda: !!r.joda, quick: !!r.quick, teams: !!r.teams && (!!body.opts?.bots || Number(body.opts?.players) === 4) };
         const players = Math.max(2, Math.min(4, Number(body.opts?.players) || 2));
-        const opts = body.game === 'chess' ? { hostSide: body.opts?.hostSide === 'b' ? 'b' : 'w' } : { bots: !!body.opts?.bots, hostColour: Number.isInteger(hc) && hc >= 0 && hc < 4 ? hc : 0, rules, players };
+        const raceTo = Number(body.opts?.raceTo);
+        const opts = body.game === 'chess' ? { hostSide: body.opts?.hostSide === 'b' ? 'b' : 'w' }
+          : body.game === 'eightball' ? { raceTo: [1, 2, 3, 5].includes(raceTo) ? raceTo : 3 }
+          : body.game === 'wordreef' ? {}
+          : { bots: !!body.opts?.bots, hostColour: Number.isInteger(hc) && hc >= 0 && hc < 4 ? hc : 0, rules, players };
         if (Object.keys(db.matches).length > 5000) throw fail(503, 'too many open matches');
         db.matches[code] = { code, game: body.game, seed, opts, host: { pid: body.playerId, moves: [] }, guest: null, at: now };
         store.dirty();
@@ -370,11 +386,11 @@ export function createApi(store, { now = () => new Date(), env = processEnv(), o
         const side = sideOf(m, body.playerId);
         if (!side) throw fail(403, 'not in this match');
         const mv = body.moves;
-        const okMove = m.game === 'chess' ? (x) => typeof x === 'string' && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(x) : (x) => x === 'r' || (Number.isInteger(x) && x >= 0 && x < 4);
+        const okMove = MOVE_OK[m.game];
         if (!Array.isArray(mv) || mv.length > MATCH_GAMES[m.game] || !mv.every(okMove)) throw fail(400, 'bad moves');
         if (m.game === 'ludo' && m.botFrom?.[seatOfRole(m, roleOf(m, body.playerId))] !== undefined) throw fail(409, 'A bot is playing your seat now');
         // moves are append-only: the new list must extend the stored one
-        if (mv.length < side.moves.length || side.moves.some((x, i) => x !== mv[i])) throw fail(409, 'moves out of sync');
+        if (mv.length < side.moves.length || side.moves.some((x, i) => (Array.isArray(x) ? JSON.stringify(x) !== JSON.stringify(mv[i]) : x !== mv[i]))) throw fail(409, 'moves out of sync');
         // Ludo dice are rolled here, when the roll is posted – nobody can work
         // out future rolls from the shared seed, and a posted roll can't be taken back.
         if (m.game === 'ludo') {

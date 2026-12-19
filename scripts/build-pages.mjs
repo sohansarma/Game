@@ -40,6 +40,11 @@ const EXTRA_HOW = {
 };
 
 /** Short, factual intros for the guide pages. */
+// games you can play against a friend online, with a short code
+const ONLINE = {
+  eightball: '<b>Play a friend online:</b> one table on two phones, first to 1, 2, 3 or 5 racks. Share a 5-letter code and take turns – every shot plays out on both screens.',
+  wordreef: '<b>Word race with a friend:</b> you both get the same letters on your own phones, 20 words each. Watch their score climb live – the higher score wins.',
+};
 const INTRO = {
   chess: 'Classic chess against a ladder of computer opponents, daily puzzles, and games with friends on the same device or online.',
   ludo: 'The family race game: roll, move your four tokens home, and send opponents back to the start. Play against bots or friends.',
@@ -188,7 +193,7 @@ ${g.how.trim()}
 <ul>
 <li><b>Daily challenge:</b> everyone gets the same start each day, so you can compare scores fairly.</li>
 <li><b>Weekly tournament and all-time board:</b> your best runs climb the leaderboards. Every score is checked by replaying the game on our server, so the boards stay fair.</li>
-<li><b>Challenge a friend:</b> send a link and your friend plays the exact same game you did.</li>
+${ONLINE[g.id] ? `<li>${ONLINE[g.id]}</li>\n` : ''}<li><b>Challenge a friend:</b> send a link and your friend plays the exact same game you did.</li>
 </ul>
 <p class="muted">Tidepop runs in any modern browser on phones, tablets and computers. No download or account is needed.</p>
 `,

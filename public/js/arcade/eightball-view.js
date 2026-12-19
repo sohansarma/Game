@@ -95,7 +95,9 @@ export default class EightballView {
     this.last = performance.now();
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
-    this.banner = { text: `Rack 1 vs ${sim.bot.icon} ${sim.bot.name}`, sub: 'Win a rack to meet a sharper bot', t0: performance.now(), dur: 2000 };
+    this.banner = sim.versus
+      ? { text: `🌐 vs ${sim.bot.name}`, sub: `First to ${sim.raceTo} rack${sim.raceTo === 1 ? '' : 's'} wins`, t0: performance.now(), dur: 2000 }
+      : { text: `Rack 1 vs ${sim.bot.icon} ${sim.bot.name}`, sub: 'Win a rack to meet a sharper bot', t0: performance.now(), dur: 2000 };
     this.pullEvents();
     this.renderControls();
   }
@@ -400,7 +402,7 @@ export default class EightballView {
     const key = [this.rack.moveable, this.myAim, this.myPlace, this.idle, this.sim.over, this.sim.pendingNext, this.rack.winner, !!this.playing, !!this.botAnim, this.rack.turn].join('|');
     if (key === this._ck) return;
     this._ck = key;
-    const bot = `${this.sim.bot.icon} ${this.sim.bot.name.split(' ')[0]}`;
+    const bot = this.sim.versus ? this.sim.bot.name : `${this.sim.bot.icon} ${this.sim.bot.name.split(' ')[0]}`;
     if (this.sim.pendingNext && this.idle) {
       const retry = this.rack.winner === 1;
       this.controls.innerHTML = `<div class="pl-controls"><button class="btn green pl-next" data-a="next">${retry ? `Try again vs ${bot} ▶` : `Next: ${bot} ▶`}</button></div>`;
@@ -409,7 +411,7 @@ export default class EightballView {
     } else if (this.myPlace) {
       this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">${this.rack.breakShot ? '🎱 Drag the cue ball behind the line and let go' : '✋ Ball in hand · drag it anywhere and let go'}</div></div>`;
     } else {
-      this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">${this.sim.over ? '' : this.botAnim || (this.playing && this.playing.side === 1) ? `${bot} is shooting…` : this.rack.turn === 1 && this.rack.winner < 0 ? `${bot} is lining up…` : ''}</div></div>`;
+      this.controls.innerHTML = `<div class="pl-controls"><div class="pl-note">${this.sim.over ? '' : this.botAnim || (this.playing && this.playing.side === 1) ? `${bot} is shooting…` : this.rack.turn === 1 && this.rack.winner < 0 ? (this.sim.versus ? `Waiting for ${bot}…` : `${bot} is lining up…`) : ''}</div></div>`;
     }
     for (const b of this.controls.querySelectorAll('[data-a="cue"]')) b.onclick = async () => { await cueShop(); if (!this.destroyed) { this.setCue(myCue()); const l = Math.hypot(this.spin[0], this.spin[1]); if (l > this.aids.spin) this.spin = this.spin.map((v) => (v * this.aids.spin) / l); this._ck = ''; this.renderControls(); } };
     for (const b of this.controls.querySelectorAll('[data-a="next"]')) b.onclick = () => { if (this.sim.nextRack()) { this.pullEvents(); this._ck = ''; this.renderControls(); } };
@@ -423,7 +425,9 @@ export default class EightballView {
       this.initOrient();
       const v = VENUES[Math.min(e.n - 1, VENUES.length - 1)];
       if (v !== this.venue) { this.venue = v; this.prerender(); }
-      this.banner = { text: e.retry ? `Rematch · ${'❤️'.repeat(e.lives)}` : `Rack ${e.n} of ${MAX_RACKS}`, sub: `${e.bot.icon} ${e.bot.name}${e.breaker === 1 ? ' breaks' : ' · you break'}`, t0: now, dur: 1800 };
+      this.banner = this.sim.versus
+        ? { text: `Rack ${e.n}`, sub: e.breaker === 1 ? `${this.sim.bot.name} breaks` : 'You break', t0: now, dur: 1800 }
+        : { text: e.retry ? `Rematch · ${'❤️'.repeat(e.lives)}` : `Rack ${e.n} of ${MAX_RACKS}`, sub: `${e.bot.icon} ${e.bot.name}${e.breaker === 1 ? ' breaks' : ' · you break'}`, t0: now, dur: 1800 };
       sfx.shuffle();
       this.wait = 500;
       this.aim = [0, -1];
@@ -440,10 +444,13 @@ export default class EightballView {
         this._ck = '';
       } else this.play(e);
     } else if (e.t === 'rackEnd') {
-      this.banner = e.won
+      this.banner = e.versus
+        ? (e.won ? { text: `🏆 Rack won! ${e.wins[0]}–${e.wins[1]}`, sub: e.reason, t0: now, dur: 2300, good: true } : { text: `💔 ${this.sim.bot.name} takes it · ${e.wins[0]}–${e.wins[1]}`, sub: e.reason, t0: now, dur: 2300 })
+        : e.won
         ? { text: `🏆 Rack won! +${e.gained}`, sub: e.reason, t0: now, dur: 2300, good: true }
         : { text: e.lives > 0 ? `💔 Rack lost · ${e.lives} ${e.lives === 1 ? 'life' : 'lives'} left` : '💔 Rack lost', sub: `${e.reason}${e.gained ? ` · +${e.gained}` : ''}`, t0: now, dur: 2300 };
       if (e.won) { sfx.win(); haptic([20, 40, 20]); if (!this.reduced) this.fx.confetti(this.W, this.H, 90); sfx.fanfare(Math.min(6, 3 + e.level)); } else sfx.lose();
+      if (e.versus) this.hooks.onChange?.(this.sim);
       this.wait = 1500;
     }
   }
@@ -831,7 +838,7 @@ export default class EightballView {
       const tx = flip ? ax - ar - 6 : ax + ar + 6;
       ctx.textAlign = flip ? 'right' : 'left';
       ctx.fillStyle = active ? '#ffe27a' : '#fff';
-      fitText(ctx, who === 0 ? 'You' : s.bot.name.split(' ')[0], tx, ay - 6, pw - ar * 2 - 16, 13, `900 {s}px ${FONT}`);
+      fitText(ctx, who === 0 ? 'You' : s.versus ? s.bot.name : s.bot.name.split(' ')[0], tx, ay - 6, pw - ar * 2 - 16, 13, `900 {s}px ${FONT}`);
       const onEight = group && r.remaining(who) === 0;
       ctx.font = `800 10px ${FONT}`; ctx.fillStyle = onEight ? '#ffe27a' : group ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.45)';
       ctx.fillText(onEight ? 'now the 8!' : group === 'solid' ? 'Solids' : group === 'stripe' ? 'Stripes' : 'open table', tx, ay + 8);
@@ -849,9 +856,15 @@ export default class EightballView {
     panel(1, left + pw + midW, true);
     const cx = left + pw + midW / 2;
     ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.font = `900 10px ${FONT}`; ctx.fillText(`RACK ${Math.min(MAX_RACKS, s.level + 1)}/${MAX_RACKS}`, cx, y + 11);
-    ctx.font = `10px ${FONT}`; ctx.fillText('❤️'.repeat(Math.max(0, s.lives)) + '🖤'.repeat(Math.max(0, LIVES - s.lives)), cx, y + 28);
-    ctx.fillStyle = '#ffe27a'; ctx.font = `900 16px ${FONT}`; ctx.fillText(String(s.points), cx, y + 47);
+    if (s.versus) {
+      ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.font = `900 10px ${FONT}`; ctx.fillText(`RACE TO ${s.raceTo}`, cx, y + 11);
+      ctx.font = `10px ${FONT}`; ctx.fillText(`🌐 rack ${s.racks}`, cx, y + 28);
+      ctx.fillStyle = '#ffe27a'; ctx.font = `900 18px ${FONT}`; ctx.fillText(`${s.wins[0]}–${s.wins[1]}`, cx, y + 47);
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.font = `900 10px ${FONT}`; ctx.fillText(`RACK ${Math.min(MAX_RACKS, s.level + 1)}/${MAX_RACKS}`, cx, y + 11);
+      ctx.font = `10px ${FONT}`; ctx.fillText('❤️'.repeat(Math.max(0, s.lives)) + '🖤'.repeat(Math.max(0, LIVES - s.lives)), cx, y + 28);
+      ctx.fillStyle = '#ffe27a'; ctx.font = `900 16px ${FONT}`; ctx.fillText(String(s.points), cx, y + 47);
+    }
     ctx.restore();
   }
 

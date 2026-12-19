@@ -101,6 +101,9 @@ API: `POST /api/account/{signup|login|logout|me|save|password|recover|delete}` (
 ## Play with and against friends
 
 - **⚔️ Challenge links.** Any arcade run can be sent as a link (`#ch-…`). Your friend plays the *exact same* run (same seed), sees whose score they're chasing, and gets a win, tie or loss result with a rematch button.
+- **🌐 Reef Pool and Word Reef online.** Create a match, send the 5-letter code (or the WhatsApp invite) and play on two phones.
+  - *Reef Pool*: one table, first to 1, 2, 3 or 5 racks. You take turns, and every shot plays out on both screens: each phone sends only its own shots and both replay them through the same deterministic physics.
+  - *Word Reef race*: you both get the same reef of letters, 20 words each, and see your friend's score live. Their dive is replayed on your phone from their moves, so it can't be faked. You don't have to play at the same moment: the result waits for you both.
 - **👥 Chess and Ludo against friends.**
   - *Pass and play* works on one device.
   - *Online* matches use a 5-letter code. Each player writes only their own moves, and both devices replay them through the same rules engine, so the games can't drift apart.
